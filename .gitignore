@@ -1,0 +1,17 @@
+# Rust build output
+/target/
+**/*.rs.bk
+
+# Local Odin runtime data (sessions, logs, caches) when run inside the repo
+/.odin/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Secrets: never commit
+.env
+.env.*
+!.env.example
