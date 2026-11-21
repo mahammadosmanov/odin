@@ -1,0 +1,238 @@
+//! The session log: one append-only JSONL file per thread.
+//!
+//! Line 1 is a header; every later line is a message or a finished turn.
+//! Nothing is ever rewritten, so a crash loses at most the line being written.
+
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use odin_protocol::{Message, StopReason, Usage};
+use serde::{Deserialize, Serialize};
+
+pub const FORMAT_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Entry {
+    Header {
+        version: u32,
+        thread: String,
+        cwd: PathBuf,
+        model: String,
+        created: u64,
+    },
+    Message {
+        message: Message,
+    },
+    Turn {
+        turn: u64,
+        stop: StopReason,
+        usage: Usage,
+    },
+}
+
+#[derive(Debug)]
+pub struct SessionLog {
+    file: File,
+    path: PathBuf,
+}
+
+impl SessionLog {
+    /// Creates a new log and writes its header.
+    pub fn create(path: PathBuf, header: &Entry) -> std::io::Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let file = OpenOptions::new()
+            .create_new(true)
+            .append(true)
+            .open(&path)?;
+        let mut log = Self { file, path };
+        log.append(header)?;
+        Ok(log)
+    }
+
+    /// Opens an existing log for appending and returns its entries.
+    pub fn open(path: PathBuf) -> std::io::Result<(Self, Vec<Entry>)> {
+        let text = std::fs::read_to_string(&path)?;
+        let segments: Vec<&str> = text.split_inclusive('\n').collect();
+        let mut entries = Vec::new();
+        let mut valid_len = 0;
+        for (number, segment) in segments.iter().enumerate() {
+            if segment.trim().is_empty() {
+                valid_len += segment.len();
+                continue;
+            }
+            let entry = serde_json::from_str::<Entry>(segment.trim_end())
+                .ok()
+                .filter(|_| segment.ends_with('\n'));
+            match entry {
+                Some(entry) => {
+                    entries.push(entry);
+                    valid_len += segment.len();
+                }
+                // A torn last line (crash while writing) is cut off below;
+                // damage anywhere else is an error, never silently skipped.
+                None if number + 1 == segments.len() => break,
+                None => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!("{}:{}: not a valid entry", path.display(), number + 1),
+                    ));
+                }
+            }
+        }
+        let file = OpenOptions::new().append(true).open(&path)?;
+        if valid_len < text.len() {
+            file.set_len(valid_len as u64)?;
+        }
+        Ok((Self { file, path }, entries))
+    }
+
+    pub fn append(&mut self, entry: &Entry) -> std::io::Result<()> {
+        let mut line = serde_json::to_vec(entry)?;
+        line.push(b'\n');
+        self.file.write_all(&line)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// `$XDG_DATA_HOME/odin`, else `~/.local/share/odin`.
+pub fn data_dir() -> PathBuf {
+    xdg_dir("XDG_DATA_HOME", ".local/share")
+}
+
+/// `$XDG_CONFIG_HOME/odin`, else `~/.config/odin`.
+pub fn config_dir() -> PathBuf {
+    xdg_dir("XDG_CONFIG_HOME", ".config")
+}
+
+fn xdg_dir(variable: &str, fallback: &str) -> PathBuf {
+    std::env::var_os(variable)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(fallback)))
+        .unwrap_or_else(|| PathBuf::from(".odin"))
+        .join("odin")
+}
+
+pub fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// A sortable, readable thread id: `20261122-153045-a1b2`.
+pub fn new_thread_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u128(now.as_nanos());
+    hasher.write_u32(std::process::id());
+    let (date, time) = date_time(now.as_secs());
+    format!("{date}-{time}-{:04x}", hasher.finish() & 0xffff)
+}
+
+/// UTC `("YYYYMMDD", "HHMMSS")` for Unix seconds.
+fn date_time(seconds: u64) -> (String, String) {
+    let (year, month, day) = civil_from_days((seconds / 86_400) as i64);
+    let rest = seconds % 86_400;
+    (
+        format!("{year:04}{month:02}{day:02}"),
+        format!("{:02}{:02}{:02}", rest / 3600, rest / 60 % 60, rest % 60),
+    )
+}
+
+/// UTC date `YYYY-MM-DD` for Unix seconds.
+pub fn iso_date(seconds: u64) -> String {
+    let (year, month, day) = civil_from_days((seconds / 86_400) as i64);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// Days since 1970-01-01 to a proleptic Gregorian date (Howard Hinnant's
+/// `civil_from_days` algorithm, <https://howardhinnant.github.io/date_algorithms.html>).
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates() {
+        assert_eq!(iso_date(0), "1970-01-01");
+        assert_eq!(iso_date(951_782_400), "2000-02-29");
+        assert_eq!(iso_date(1_795_305_600), "2026-11-22");
+        assert_eq!(
+            date_time(1_795_361_445),
+            ("20261122".into(), "153045".into())
+        );
+        let id = new_thread_id();
+        assert_eq!(id.len(), "20261122-153045-a1b2".len(), "{id}");
+    }
+
+    #[test]
+    fn log_round_trip_is_append_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.jsonl");
+        let header = Entry::Header {
+            version: FORMAT_VERSION,
+            thread: "t".into(),
+            cwd: "/w".into(),
+            model: "m".into(),
+            created: 1,
+        };
+        let mut log = SessionLog::create(path.clone(), &header).unwrap();
+        let message = Entry::Message {
+            message: Message::user_text("hi"),
+        };
+        log.append(&message).unwrap();
+        drop(log);
+        let (mut log, entries) = SessionLog::open(path.clone()).unwrap();
+        assert_eq!(entries, vec![header.clone(), message.clone()]);
+        log.append(&message).unwrap();
+        assert_eq!(SessionLog::open(path.clone()).unwrap().1.len(), 3);
+        assert!(
+            SessionLog::create(path.clone(), &header).is_err(),
+            "never overwrites"
+        );
+
+        // A torn last line from a crash is cut off; later appends stay valid.
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"{\"type\":\"mess")
+            .unwrap();
+        let (mut log, entries) = SessionLog::open(path.clone()).unwrap();
+        assert_eq!(entries.len(), 3);
+        log.append(&message).unwrap();
+        assert_eq!(SessionLog::open(path.clone()).unwrap().1.len(), 4);
+
+        // Damage in the middle is an error.
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(
+            &path,
+            text.replacen("\"type\":\"message\"", "\"type\":\"bad\"", 1),
+        )
+        .unwrap();
+        assert!(SessionLog::open(path).is_err());
+    }
+}

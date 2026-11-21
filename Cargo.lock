@@ -717,6 +717,21 @@ name = "odin-cli"
 version = "0.0.1"
 
 [[package]]
+name = "odin-core"
+version = "0.0.1"
+dependencies = [
+ "globset",
+ "odin-llm",
+ "odin-protocol",
+ "odin-tools",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "odin-llm"
 version = "0.0.1"
 dependencies = [
