@@ -1,0 +1,96 @@
+# Anthropic Messages API: constraints that shape a harness
+
+Evidence type: SUPPORTED by the locally installed `claude-api` skill
+(`~/.claude/skills/claude-api/`, model table "cached: 2026-09-25"). Files read on
+2026-11-22: `SKILL.md`, `shared/agent-design.md`, `shared/prompt-caching.md`,
+`shared/tool-use-concepts.md`, `curl/examples.md`. Rust has no official Anthropic
+SDK; the skill directs unsupported languages to the raw HTTP (cURL) shapes.
+Cite as "claude-api skill: <file>".
+
+## Wire basics (curl/examples.md)
+
+- Endpoint `POST https://api.anthropic.com/v1/messages`. Headers: `x-api-key`,
+  `anthropic-version: 2023-06-01`, `content-type: application/json`, optional
+  `anthropic-beta: <ids>`.
+- Streaming SSE event order: `message_start` → `content_block_start` →
+  `content_block_delta` (`text_delta`, `input_json_delta`, thinking deltas) →
+  `content_block_stop` → `message_delta` (stop_reason, usage) → `message_stop`.
+- Usage fields include `cache_creation_input_tokens` and `cache_read_input_tokens`.
+- OAuth credentials go in `Authorization: Bearer <token>` plus
+  `anthropic-beta: oauth-2025-04-20` (SKILL.md, Authentication).
+
+## Models and reasoning controls (SKILL.md)
+
+- Current IDs include `claude-opus-5-5` (default), `claude-sonnet-5-5`,
+  `claude-fable-5-1`, `claude-haiku-4-5`; 1M context for the 5.x family, 128K
+  max output. Use exact IDs; no date suffixes.
+- `thinking: {type: "adaptive"}`; depth via `output_config.effort`
+  (`low|medium|high|xhigh|max`). On Opus 5.5 thinking cannot be disabled and the
+  default effort is `medium`. `budget_tokens` returns 400 on 5.x models.
+- Thinking display is `"omitted"` by default on current models; set
+  `display: "summarized"` to stream a readable summary (otherwise users see a long pause).
+- Forced `tool_choice` (`any` / `tool`) returns 400 on Fable 5.1, Opus 5.5,
+  Sonnet 5.5. Use `auto` plus instructions, `strict: true`, or structured outputs.
+- Assistant prefill returns 400 on the 4.6+ family.
+- `stop_reason` values to handle: `end_turn`, `tool_use`, `max_tokens`,
+  `pause_turn` (server tools), `refusal` (check before reading content).
+- Models API (`GET /v1/models/{id}`) returns `max_input_tokens`, `max_tokens`,
+  `capabilities` — live capability discovery.
+
+## Append-only history is mandatory (SKILL.md, preserved thinking)
+
+- Thinking blocks are bound to the model and conversation. Editing earlier
+  turns invalidates them; accounts created on or after 2026-08-31 get a 400 on
+  edited history. The skill says: "Make every harness append-only".
+- Echo thinking blocks back unchanged when continuing on the same model.
+- Compaction must use the API's supported shapes (server-side compaction beta
+  `compact-2026-01-12`; keep-tail/background compaction under `compact-2026-09-04`).
+  Append the full `response.content` (not only text) so compaction blocks survive.
+
+## Prompt caching rules (shared/prompt-caching.md)
+
+- Caching is a prefix match over `tools` → `system` → `messages`. One changed
+  byte invalidates everything after it.
+- Keep the system prompt frozen. Put dynamic context (date, mode, git status)
+  later in `messages`: as a `{"role": "system"}` message where supported, else a
+  `<system-reminder>` text block in a user turn (agent-design.md).
+- Do not change tools or model mid-session. Serialize tools deterministically
+  (sort by name). Use tool search (`defer_loading`) or the
+  `mid-conversation-tool-changes-2026-07-01` beta (`tool_addition` /
+  `tool_removal`) instead of swapping the tool list.
+- Forks (compaction, subagents, side calls) must copy the parent's `system`,
+  `tools`, and `model` byte-for-byte, then append fork-specific content.
+- Silent invalidators: timestamps, UUIDs, unsorted JSON, per-user interpolation,
+  conditional system sections, per-user tool sets.
+- Each breakpoint looks back at most 20 block positions; add intermediate
+  breakpoints every ~15 positions in long turns. Max 4 breakpoints per request.
+- A cache entry is readable only after the first response begins streaming.
+  For fan-out, send one request, wait for the first token, then send the rest.
+- `thinking` or `effort` changes invalidate the messages cache; pin them per route.
+
+## Tool loop rules (shared/tool-use-concepts.md, agent-design.md)
+
+- Execute parallel `tool_use` blocks concurrently and return all `tool_result`
+  blocks in one user message; splitting them trains the model to stop parallel calls.
+- Failed tool → `tool_result` with `is_error: true`; never drop it.
+- For streamed client tools set `eager_input_streaming: true`, then strictly
+  parse and validate the accumulated JSON against the schema before running the
+  tool; on `max_tokens` or `refusal` stop reasons never execute that turn's tools;
+  on invalid JSON return an `is_error` result with the raw input.
+- Bash vs dedicated tools: start with bash for breadth; promote an action to a
+  dedicated tool when the harness must gate, render, audit, or parallelize it
+  (examples: edit tool with staleness check, question tool rendered as modal,
+  read-only grep/glob marked parallel-safe).
+- Context management options: context editing (`clear_tool_uses_20250919`,
+  beta `context-management-2025-06-27`) clears old tool results; compaction
+  summarizes; memory persists across sessions.
+
+## Lessons for Odin (coordinator analysis)
+
+- Design the session log as append-only events from day one; compaction and
+  "rewind" must create new branches, never rewrite sent history.
+- Build one request-assembly function that is deterministic (sorted tools,
+  frozen system prompt, stable JSON), and test it with a byte-equality snapshot.
+- Model metadata (context window, output cap) should come from the provider's
+  models endpoint or a pinned registry, not hard-coded constants.
+- Tool scheduler: parallel-safe tools run concurrently; results return in one message.
