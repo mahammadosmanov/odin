@@ -2,13 +2,13 @@
 
 Updated: 2026-11-22
 RPS protocol: `.rps/PROTOCOL.md` (starter 0.1.0)
-Stage: implementation (M0 + M1 done; M2 terminal UI next)
+Stage: implementation (M0 + M1 done; M2 terminal UI in progress, inline UI working)
 Profile: P1 (provisional: personal tool, one owner, no external users)
 
 ## Product and current objective
 
 Odin: a Rust AI agent harness (agent loop, tools, context, protocol-first
-engine, terminal UI). Objective now: M2 terminal UI (see `docs/PLAN.md` §8).
+engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` §8).
 
 ## Canonical document map
 
@@ -20,32 +20,42 @@ engine, terminal UI). Objective now: M2 terminal UI (see `docs/PLAN.md` §8).
 
 ## Important constraints and decisions
 
-- Decisions D1–D12 in `docs/PLAN.md` §10 (Rust, own provider clients,
-  protocol-first, ratatui, JSONL + SQLite, functional crate names, subprocess
+- Decisions D1–D13 in `docs/PLAN.md` §10 (Rust, own provider clients,
+  protocol-first, JSONL + SQLite, functional crate names, subprocess
   extensions first, no A2A, session tree, separate approval/sandbox axes,
-  plain-English commands, TUI before eval runner).
+  plain-English commands, TUI before eval runner, own inline renderer on
+  crossterm instead of ratatui).
 - Owner instruction (2026-11-22): work autonomously; do not ask; keep going.
   Local commits are checkpoints; no push, no paid API calls, no secrets read.
 - Tests never call real model APIs or the network.
 
 ## Active work
 
-- Change: M2 terminal UI (not started).
+- Change: M2 terminal UI. Done: engine interrupt/steer/queue, session
+  approvals, live mode changes, in-process protocol server (`serve`),
+  `odin-tui` inline renderer + editor + app, `odin` starts the TUI,
+  `--resume`/`--continue` with history replay.
+- Open in M2: fullscreen mode, cost in footer (needs a price table with a
+  source), session picker, `@` file mentions, notifications, owner check.
 - Workspace/branch/commit: `main`, local only (no remote).
-- Implementation status (M1 done): crates odin-protocol, odin-llm (Anthropic,
-  OpenAI-compatible, scripted; SSE), odin-tools (read/write/edit/bash/grep/glob),
-  odin-core (engine loop, guard, session log, AGENTS.md chain), odin-cli
-  (`odin exec`, `odin sessions`). Release binary 7.2 MB.
-- Uncommitted or parallel work: none.
+- Crates: odin-protocol, odin-llm, odin-tools, odin-core, odin-tui, odin-cli.
+- Uncommitted or parallel work: see `git status`.
 
 ## Verification evidence
 
-- 2026-11-22, commit 8750147: `cargo fmt --check` OK; `cargo clippy --all-targets -- -D warnings` OK;
-  `cargo test` 57 passed (protocol 3, llm 22, tools 10, core 16, cli e2e 3, plus
-  doc/empty suites). macOS 27.2.1 arm64, rustc 1.98.1.
-- End-to-end: `odin exec` against a local fake Anthropic SSE server over HTTP:
-  tool loop, thinking replay, request N is a byte prefix of request N+1.
-- Not run: any real provider call (no keys used by design). Not run: Linux build.
+- 2026-11-22, after commit a73d129: `cargo fmt --check` OK; `cargo clippy
+  --all-targets -- -D warnings` OK; `cargo test` 87 passed (protocol 4,
+  llm 22, tools 10, core 23, tui 24, cli e2e 4). macOS arm64, rustc 1.98.1.
+- TUI smoke test in the app's terminal panel (real terminal emulator) through
+  a PTY driver and a local fake Anthropic server (scratch files in
+  `/tmp/odin-bench/tui/`, not in the repo): streaming, steer delivered after
+  tool results, bash approval, edit diff + deny (file unchanged), Esc
+  interrupt (turn logged as `interrupted`), `/quit` with resume hint. Request N
+  stayed a byte prefix of request N+1.
+- Quality targets measured (release, 120×40 PTY): Q2 p95 4.9 ms; Q3 11.5 MB;
+  Q4 7.5 MB; Q5 0 full clears; Q9 round-trip test. Details: `docs/PLAN.md` §7.
+- Not run: any real provider call (no keys used by design); Linux build;
+  iTerm2/Ghostty/tmux/Zellij; resize in a real terminal (unit-tested only).
 
 ## Blockers / unknowns / risks
 
@@ -55,7 +65,8 @@ engine, terminal UI). Objective now: M2 terminal UI (see `docs/PLAN.md` §8).
 
 ## Next safe action
 
-M2 step 1: `odin-tui` crate with an inline renderer (ratatui + crossterm),
-input box, streaming agent text, tool lines, approval prompt, footer; `odin`
-with no subcommand starts it. Owner check when awake: run
-`ANTHROPIC_API_KEY=... odin exec "summarize this repo"` in a test folder.
+M2 next step: fullscreen mode behind the same app state (alternate screen,
+own scrolling, in-app search), or first `@` file mentions and the session
+picker. Owner check when awake: build (`cargo build --release`), then run
+`target/release/odin` in a test folder with `ANTHROPIC_API_KEY` set, and
+report anything that feels wrong (keys, colors, scrollback, approvals).

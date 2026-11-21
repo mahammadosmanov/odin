@@ -14,7 +14,7 @@ const FILE_NAMES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 
 pub fn preamble(cwd: &Path) -> String {
     let mut out = format!(
-        "<environment>\nWorking directory: {}\nPlatform: {} ({})\nShell: bash\nDate: {}\nGit repository: {}\n</environment>",
+        "<environment>\nWorking directory: {}\nPlatform: {} ({})\nShell: bash\nDate: {} (UTC)\nGit repository: {}\n</environment>",
         cwd.display(),
         std::env::consts::OS,
         std::env::consts::ARCH,

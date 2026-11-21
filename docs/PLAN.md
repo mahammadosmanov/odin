@@ -1,6 +1,6 @@
 # Odin — build plan
 
-Status: M0 and M1 done (headless core, `odin exec`); M2 (terminal UI) next. Updated 2026-11-22.
+Status: M0 and M1 done (headless core, `odin exec`); M2 (terminal UI) in progress: the inline UI works end to end. Updated 2026-11-22.
 RPS stage: planning → implementation. Profile: P1 (personal tool, one owner,
 no external users yet; provisional).
 
@@ -340,10 +340,17 @@ Quality bar, in priority order [Notes: ui_ux_patterns §5]: no flicker;
 byte-exact copy; scrollback that works in tmux, Zellij, and SSH; few prompts
 (through the sandbox); clear steer vs queue; visible raven work.
 
-- **Renderer**: frame diffing with synchronized output (DEC 2026). Two modes
-  from the start behind one interface: inline (history goes to native
-  scrollback, like the Codex hybrid) and fullscreen (alternate screen,
-  virtualized list, in-app search). Switch at runtime [Notes: ui_ux_patterns §1; rust_stack].
+- **Renderer**: frame diffing with synchronized output (DEC 2026). Two modes:
+  inline (history goes to native scrollback, like the Codex hybrid; built,
+  D13) and fullscreen (alternate screen, virtualized list, in-app search;
+  next). Switch at runtime [Notes: ui_ux_patterns §1; rust_stack].
+- **Copy**: transcript lines are logical lines that the terminal wraps, and
+  Markdown is styled in place (every character kept), so copied text is the
+  model's exact text (Q9).
+- **Untrusted text**: model and tool output is cleaned before it reaches the
+  terminal: escape sequences and control characters removed, bidirectional
+  override characters shown as `<U+202E>` (analysis: they can make a command
+  look different from what runs).
 - **Layout**: transcript; input box; footer with model, mode, context %, cost,
   cache hit %, and the action `Enter` will take now.
 - **Keys** (all keys are named actions in one file): `Enter` send / steer;
@@ -420,6 +427,15 @@ Claude Code binary ≈ 364 MB.
 | Q11 | Secrets in logs or model context (test fixtures with fake keys) | 0 found | M4 |
 | Q12 | Regression eval suite | ≥ 95% pass^3 | M3 |
 
+Measured 2026-11-22 (release build, macOS arm64, 120×40 pseudo-terminal that
+answers the terminal queries; harness kept outside the repo): Q2 p50 3.9 ms,
+p95 4.9 ms over 20 starts; Q3 11.5 MB RSS after resuming a 1,000-message
+thread; Q4 7.5 MB; Q5 0 full-screen clears and balanced synchronized-output
+markers while streaming 200 lines (233 frames, 625 bytes per frame), and a
+test keeps a frame under 4 ms after 10,000 transcript lines; Q9 round-trip
+test passes. Not measured: real terminals other than the app's terminal
+panel (iTerm2, Ghostty, tmux, Zellij), Linux.
+
 ---
 
 ## 8. Roadmap
@@ -433,7 +449,7 @@ Claude Code or Codex as the main implementer, with the owner reviewing
 |---|---|---|---|---|
 | **M0 Foundation** ✓ | Workspace, lints, SSE parser, plan, RPS files | Done 2026-11-22: fmt, clippy `-D warnings`, tests pass | 2 days | 0.5 day |
 | **M1 Headless core** ✓ | protocol types; Anthropic + OpenAI-compatible providers; engine loop; 6 core tools; guard with rules; JSONL log + resume; `odin exec` (text + JSON); scripted provider | Done 2026-11-22: 57 tests incl. end-to-end over HTTP against a fake server; byte-prefix stability verified. Real-API run: not done yet (owner) | 3–4 weeks | 4–6 days |
-| **M2 Terminal UI** | ratatui client; inline renderer first (fullscreen next); streaming Markdown; approvals; diff view; footer (model, mode, context %, cost, cache %); steer/queue/interrupt; resume picker | Q2–Q5, Q9 pass; daily use possible | 4–6 weeks | 1–2 weeks |
+| **M2 Terminal UI** (in progress) | terminal client; inline renderer first (fullscreen next); streaming Markdown; approvals; diff view; footer (model, mode, context %, cost, cache %); steer/queue/interrupt; resume picker | Q2–Q5, Q9 pass; daily use possible. Done 2026-11-22: inline renderer, Markdown, approvals with edit diffs, steer/queue/interrupt, footer (no cost yet), `--resume` / `--continue` with history; Q2–Q5 and Q9 measured (§7). Open: fullscreen mode, cost, session picker, `@` file mentions, owner's daily-use check | 4–6 weeks | 1–2 weeks |
 | **M3 Measure** | `odin-eval`: task format, record/replay, repeated trials with pass@k and pass^k, bash-only control mode; CI budgets for size, startup, memory | eval runner works on scripted tasks; owner runs the first real baseline; budgets enforced | 2–3 weeks | 4–7 days |
 | **M4 Safety** | Seatbelt (macOS) + bubblewrap/seccomp (Linux) sandbox; egress proxy with allowlist; secret stripping; protected paths; per-turn snapshots and rewind; audit log | Q10, Q11 pass; a planted-secret exfiltration test fails | 3–4 weeks | 1 week |
 | **M5 Context & compatibility** | skills (budgeted index + search); commands; hooks (10 events, hash trust); MCP via rmcp with tool-list hashing; compaction ladder; Responses API; `apply_patch` | the owner's ~500 skills load inside a fixed token budget; existing hook scripts run unchanged; compaction recall test passes | 4–6 weeks | 1–2 weeks |
@@ -487,6 +503,7 @@ of `eventsource-stream` (last release 2022). Own text input widget instead of
 | D10 | Approval mode and sandbox are separate settings | Codex model [Notes: claude_code_and_codex §5] | One combined "trust level" | Decided |
 | D11 | Keep functional crate names (`odin-core`, `odin-llm`, …); plain-English commands and labels; Norse names only for a few features, always with a plain label; publish (if ever) as "Odin agent harness" | Code and docs are read by agents and new contributors; plain names need no glossary. The report recommends `odin-<norse>` crate names, mainly because they are free on crates.io; that matters only for publishing, and `publish = false` | `odin-<norse>` crate names (report §"Norse names fit crates") | Decided; revisit before any crates.io release |
 | D12 | Build the terminal UI (M2) before the eval runner (M3) | The report orders evals first because harness changes break quality silently. Real-model evals need the owner's API key and budget approval, which the autonomous build cannot use; the scripted test suite guards loop invariants until then. A usable TUI lets the owner try Odin and run the first baseline | Evals first (report phase 0) | Decided 2026-11-22; evals move ahead of any prompt or default tuning |
+| D13 | Inline mode uses Odin's own line renderer on crossterm, without ratatui. Finished lines go once into native scrollback; the live area is redrawn from its first changed line inside DEC 2026 synchronized output | Ratatui's inline viewport cannot change height: issue ratatui/ratatui#984 "Allow the Inline ViewPort to be resized" is open since 2024-03-12 (checked 2026-11-22 via the GitHub API). The live area grows and shrinks all the time (input, approvals). Pi's renderer works this way [Notes: ui_ux_patterns §1]. Fewer dependencies (analysis) | ratatui `Viewport::Inline` + `insert_before` | Decided 2026-11-22; amends D4. Ratatui stays an option for the fullscreen mode |
 
 ---
 

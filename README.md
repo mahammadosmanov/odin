@@ -1,0 +1,50 @@
+# Odin
+
+A fast, small AI agent harness in Rust: an agent loop with six tools (read,
+write, edit, bash, grep, glob), a permission guard, append-only session
+logs, a headless mode, and an inline terminal UI. Status: early (milestone
+M2 of `docs/PLAN.md`). Local use only; nothing is published.
+
+## Build and run
+
+```bash
+cargo build --release
+```
+
+```bash
+ANTHROPIC_API_KEY=... target/release/odin
+```
+
+- `odin` starts the terminal UI in the current directory.
+- `odin exec "prompt"` runs one turn without a UI (`--json` for events).
+- `odin --continue` resumes the newest session in this directory;
+  `odin --resume <id>` resumes a given one; `odin sessions` lists them.
+- Providers: `--provider anthropic` (default when `ANTHROPIC_API_KEY` is
+  set), `openai` (any OpenAI-compatible API), `ollama` (`--model` needed).
+
+## Terminal UI keys
+
+| Key | Action |
+|---|---|
+| Enter | send; while a turn runs, the text joins it at the next tool boundary |
+| Tab | queue the text for after the current turn |
+| Esc | stop the turn (finished tool results are kept) |
+| Ctrl+J (also Shift+Enter or Alt+Enter where the terminal sends them) | new line |
+| Shift+Tab | approval mode: ask → accept-edits → read-only |
+| y / a / n | approve once / approve this exact action for the session / deny |
+| Ctrl+C | stop, then clear the input, then quit |
+
+Commands: `/help`, `/mode [name]`, `/new`, `/quit`.
+
+## Safety defaults
+
+Mode `ask`: reads inside the working directory run freely; edits, shell
+commands, and anything outside the directory need approval. `--allow` and
+`--deny` take rules such as `bash(cargo test*)` or `edit(src/**)`; deny wins,
+and allow patterns never cover chained shell commands. API key variables are
+removed from tool processes. There is no OS sandbox yet (milestone M4).
+
+## Docs
+
+`docs/PLAN.md` (plan and decisions), `docs/reports/` (research with
+sources), `docs/GLOSSARY.md` (themed names), `AGENTS.md` (agent rules).

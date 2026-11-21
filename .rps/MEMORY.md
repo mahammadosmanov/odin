@@ -13,3 +13,15 @@
   parser instead. Source: `.../rust_stack.md`.
 - 2026-11-22: Claude Code reads AGENTS.md natively since v2.1.277, so the repo
   needs no CLAUDE.md copy. Source: `.../claude_code_and_codex.md` §13.
+- 2026-11-22: Ratatui's inline viewport cannot change height (issue #984 open
+  since 2024-03-12), so the inline UI uses an own line renderer on crossterm
+  (D13). Rows are counted from display width; the renderer assumes terminals
+  reflow soft-wrapped lines on resize.
+- 2026-11-22: In this environment the terminal-panel tool refuses command
+  lines that assign `XDG_*` variables; put such launches in a script file.
+  Writing to a PTY master after the child exits can block on macOS; test
+  harnesses must check `waitpid` before writing again.
+- 2026-11-22: Allow patterns for shell commands must not match compound
+  commands (`cargo test && rm -rf ~`). Deny patterns over shell text stay
+  best effort ("a denylist over shell strings is structurally incomplete":
+  Hermes SECURITY.md, cited in `.../general_agents_and_security.md`).

@@ -385,3 +385,31 @@ fn resumed_threads_show_their_last_items() {
     );
     assert!(!app.running());
 }
+
+#[test]
+fn frame_cost_does_not_grow_with_the_transcript() {
+    // Q5 (docs/PLAN.md §7): < 4 ms per frame with 10,000 transcript lines.
+    let mut app = app();
+    let mut screen = crate::render::Screen::new(120, 40);
+    app.width = 120;
+    app.height = 40;
+    app.on_event(started("1-1", agent()));
+    for n in 0..10_000 {
+        app.on_event(delta(
+            "1-1",
+            &format!("line {n} with `code` and **bold** text\n"),
+        ));
+    }
+    screen.draw(&app.take_history(), &app.frame());
+    let start = Instant::now();
+    for n in 0..100 {
+        app.on_event(delta("1-1", &format!("tail {n} ")));
+        app.tick += 1;
+        screen.draw(&app.take_history(), &app.frame());
+    }
+    let per_frame = start.elapsed() / 100;
+    assert!(
+        per_frame < std::time::Duration::from_millis(4),
+        "{per_frame:?}"
+    );
+}
