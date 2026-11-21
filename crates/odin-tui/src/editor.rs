@@ -1,0 +1,339 @@
+//! The input box: a small multi-line editor with readline-style keys and
+//! prompt history.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use unicode_width::UnicodeWidthChar;
+
+use crate::style::{ACCENT, DIM, RESET};
+
+#[derive(Debug, Default)]
+pub struct Editor {
+    text: String,
+    /// Byte offset, always on a char boundary.
+    cursor: usize,
+    history: Vec<String>,
+    /// Index into `history` while browsing it.
+    browsing: Option<usize>,
+    /// The unsent text saved when browsing starts.
+    draft: String,
+}
+
+impl Editor {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    /// Takes the text out to send it, and remembers it in the history.
+    pub fn take(&mut self) -> String {
+        let text = std::mem::take(&mut self.text);
+        self.cursor = 0;
+        self.browsing = None;
+        if !text.trim().is_empty() && self.history.last() != Some(&text) {
+            self.history.push(text.clone());
+        }
+        text
+    }
+
+    /// Replaces the text; the cursor goes to the end.
+    pub fn set(&mut self, text: String) {
+        self.cursor = text.len();
+        self.text = text;
+        self.browsing = None;
+    }
+
+    /// Inserts text at the cursor. The caller cleans untrusted text first.
+    pub fn insert(&mut self, text: &str) {
+        self.text.insert_str(self.cursor, text);
+        self.cursor += text.len();
+    }
+
+    /// Handles an editing key; returns `false` for keys it does not use.
+    pub fn key(&mut self, key: KeyEvent) -> bool {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        match key.code {
+            KeyCode::Char('j') if ctrl => self.insert("\n"),
+            KeyCode::Enter => self.insert("\n"),
+            KeyCode::Char('a') if ctrl => self.cursor = self.line_start(),
+            KeyCode::Char('e') if ctrl => self.cursor = self.line_end(),
+            KeyCode::Char('b') if ctrl => self.cursor = self.prev(),
+            KeyCode::Char('f') if ctrl => self.cursor = self.next(),
+            KeyCode::Char('b') if alt => self.cursor = self.word_left(),
+            KeyCode::Char('f') if alt => self.cursor = self.word_right(),
+            KeyCode::Char('w') if ctrl => self.delete_to(self.word_left()),
+            KeyCode::Char('u') if ctrl => self.delete_to(self.line_start()),
+            KeyCode::Char('k') if ctrl => self.delete_to(self.line_end()),
+            KeyCode::Char('d') if ctrl => self.delete_to(self.next()),
+            KeyCode::Char('h') if ctrl => self.delete_to(self.prev()),
+            KeyCode::Char(c) if !ctrl && !alt && !c.is_control() => {
+                self.insert(c.encode_utf8(&mut [0; 4]));
+            }
+            KeyCode::Backspace if ctrl || alt => self.delete_to(self.word_left()),
+            KeyCode::Backspace => self.delete_to(self.prev()),
+            KeyCode::Delete => self.delete_to(self.next()),
+            KeyCode::Left if ctrl || alt => self.cursor = self.word_left(),
+            KeyCode::Right if ctrl || alt => self.cursor = self.word_right(),
+            KeyCode::Left => self.cursor = self.prev(),
+            KeyCode::Right => self.cursor = self.next(),
+            KeyCode::Home => self.cursor = self.line_start(),
+            KeyCode::End => self.cursor = self.line_end(),
+            KeyCode::Up => self.up(),
+            KeyCode::Down => self.down(),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Display rows (a `› ` prompt, then two-space indents) at most
+    /// `width - 1` columns wide, and the caret as (row, column).
+    pub fn render(&self, width: usize, placeholder: &str) -> (Vec<String>, (usize, usize)) {
+        let avail = width.saturating_sub(3).max(1);
+        let mut rows = vec![String::new()];
+        let mut used = 0;
+        let mut caret = None;
+        for (index, c) in self.text.char_indices() {
+            if c == '\n' {
+                if index == self.cursor {
+                    caret = Some((rows.len() - 1, used));
+                }
+                rows.push(String::new());
+                used = 0;
+                continue;
+            }
+            let w = c.width().unwrap_or(0);
+            if used + w > avail && used > 0 {
+                rows.push(String::new());
+                used = 0;
+            }
+            if index == self.cursor {
+                caret = Some((rows.len() - 1, used));
+            }
+            rows.last_mut().expect("one row").push(c);
+            used += w;
+        }
+        let caret = caret.unwrap_or_else(|| {
+            if used >= avail {
+                rows.push(String::new());
+                used = 0;
+            }
+            (rows.len() - 1, used)
+        });
+        if self.text.is_empty() {
+            rows[0] = format!("{DIM}{placeholder}{RESET}");
+        }
+        let rows = rows
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| {
+                if index == 0 {
+                    format!("{ACCENT}›{RESET} {row}")
+                } else {
+                    format!("  {row}")
+                }
+            })
+            .collect();
+        (rows, (caret.0, caret.1 + 2))
+    }
+
+    fn prev(&self) -> usize {
+        self.text[..self.cursor]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(index, _)| index)
+    }
+
+    fn next(&self) -> usize {
+        self.text[self.cursor..]
+            .chars()
+            .next()
+            .map_or(self.cursor, |c| self.cursor + c.len_utf8())
+    }
+
+    fn word_left(&self) -> usize {
+        let before = self.text[..self.cursor].trim_end();
+        before
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_whitespace())
+            .map_or(0, |(index, c)| index + c.len_utf8())
+    }
+
+    fn word_right(&self) -> usize {
+        let after = &self.text[self.cursor..];
+        let start = after.len() - after.trim_start().len();
+        after[start..]
+            .find(char::is_whitespace)
+            .map_or(self.text.len(), |index| self.cursor + start + index)
+    }
+
+    fn line_start(&self) -> usize {
+        self.text[..self.cursor]
+            .rfind('\n')
+            .map_or(0, |index| index + 1)
+    }
+
+    fn line_end(&self) -> usize {
+        self.text[self.cursor..]
+            .find('\n')
+            .map_or(self.text.len(), |index| self.cursor + index)
+    }
+
+    fn delete_to(&mut self, other: usize) {
+        let (start, end) = (self.cursor.min(other), self.cursor.max(other));
+        self.text.replace_range(start..end, "");
+        self.cursor = start;
+    }
+
+    /// Up: previous line, or older history on the first line.
+    fn up(&mut self) {
+        let start = self.line_start();
+        if start == 0 {
+            let index = self.browsing.unwrap_or(self.history.len());
+            if index == 0 {
+                return;
+            }
+            if self.browsing.is_none() {
+                self.draft = self.text.clone();
+            }
+            self.browsing = Some(index - 1);
+            self.text = self.history[index - 1].clone();
+            self.cursor = self.text.len();
+            return;
+        }
+        let column = self.text[start..self.cursor].chars().count();
+        let prev_start = self.text[..start - 1]
+            .rfind('\n')
+            .map_or(0, |index| index + 1);
+        self.cursor = column_in(&self.text, prev_start, start - 1, column);
+    }
+
+    /// Down: next line, or newer history (then the draft) on the last line.
+    fn down(&mut self) {
+        let end = self.line_end();
+        if end == self.text.len() {
+            let Some(index) = self.browsing else {
+                return;
+            };
+            if index + 1 < self.history.len() {
+                self.browsing = Some(index + 1);
+                self.text = self.history[index + 1].clone();
+            } else {
+                self.browsing = None;
+                self.text = std::mem::take(&mut self.draft);
+            }
+            self.cursor = self.text.len();
+            return;
+        }
+        let column = self.text[self.line_start()..self.cursor].chars().count();
+        let next_end = self.text[end + 1..]
+            .find('\n')
+            .map_or(self.text.len(), |index| end + 1 + index);
+        self.cursor = column_in(&self.text, end + 1, next_end, column);
+    }
+}
+
+/// Byte offset of char `column` in `text[start..end]`, clamped to `end`.
+fn column_in(text: &str, start: usize, end: usize, column: usize) -> usize {
+    text[start..end]
+        .char_indices()
+        .nth(column)
+        .map_or(end, |(index, _)| start + index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn ctrl(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+    }
+
+    fn typed(text: &str) -> Editor {
+        let mut editor = Editor::default();
+        for c in text.chars() {
+            editor.key(key(KeyCode::Char(c)));
+        }
+        editor
+    }
+
+    #[test]
+    fn readline_keys() {
+        let mut editor = typed("hello big world");
+        editor.key(ctrl('w'));
+        assert_eq!(editor.text(), "hello big ");
+        editor.key(KeyEvent::new(KeyCode::Left, KeyModifiers::ALT));
+        assert_eq!(editor.cursor, 6);
+        editor.key(ctrl('k'));
+        assert_eq!(editor.text(), "hello ");
+        editor.key(ctrl('a'));
+        editor.key(key(KeyCode::Char('>')));
+        assert_eq!(editor.text(), ">hello ");
+        editor.key(ctrl('e'));
+        editor.key(ctrl('u'));
+        assert_eq!(editor.text(), "");
+        let mut wide = typed("a\u{3000}b");
+        wide.key(ctrl('w'));
+        assert_eq!(
+            wide.text(),
+            "a\u{3000}",
+            "multi-byte space is a word boundary"
+        );
+    }
+
+    #[test]
+    fn multi_line_and_wide_characters() {
+        let mut editor = typed("ab");
+        editor.key(ctrl('j'));
+        editor.insert("日本語");
+        editor.key(key(KeyCode::Backspace));
+        assert_eq!(editor.text(), "ab\n日本");
+        editor.key(key(KeyCode::Up));
+        assert_eq!(editor.cursor, 2, "same column on the line above");
+        editor.key(key(KeyCode::Down));
+        assert_eq!(editor.cursor, editor.text().len());
+        let (rows, caret) = editor.render(80, "");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(caret, (1, 2 + 4));
+    }
+
+    #[test]
+    fn long_text_wraps_and_the_caret_follows() {
+        let editor = typed("abcdefgh");
+        // Width 8 leaves 5 columns for text.
+        let (rows, caret) = editor.render(8, "");
+        assert_eq!(rows.len(), 2);
+        assert!(rows[1].ends_with("fgh"));
+        assert_eq!(caret, (1, 2 + 3));
+        let full = typed("abcde");
+        let (rows, caret) = full.render(8, "");
+        assert_eq!(
+            (rows.len(), caret),
+            (2, (1, 2)),
+            "a full row moves the caret down"
+        );
+    }
+
+    #[test]
+    fn history_browsing_keeps_the_draft() {
+        let mut editor = typed("first");
+        editor.take();
+        editor.insert("second");
+        editor.take();
+        editor.insert("draft");
+        editor.key(key(KeyCode::Up));
+        assert_eq!(editor.text(), "second");
+        editor.key(key(KeyCode::Up));
+        assert_eq!(editor.text(), "first");
+        editor.key(key(KeyCode::Down));
+        editor.key(key(KeyCode::Down));
+        assert_eq!(editor.text(), "draft");
+    }
+}

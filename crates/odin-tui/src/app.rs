@@ -1,0 +1,725 @@
+//! The terminal UI state: engine events become lines, keys become ops.
+//! No I/O here, so every behaviour is testable without a terminal.
+
+use std::collections::VecDeque;
+use std::time::Instant;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use odin_protocol::{Answer, ApprovalRequest, Event, Item, Op, StopReason, Usage};
+
+use crate::editor::Editor;
+use crate::render::{Frame, clean, fit, rows, width_of};
+use crate::style::{ACCENT, BOLD, CODE, DIM, ERROR, ITALIC, OK, RESET, WARN};
+
+/// What the UI shows before the first turn.
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub model: String,
+    pub mode: String,
+    pub cwd: String,
+    /// Context window of the model in tokens, when known.
+    pub context_window: Option<u64>,
+}
+
+const MODES: &[&str] = &["ask", "accept-edits", "read-only"];
+const SPINNER: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+const PREVIEW_LINES: usize = 12;
+
+const HELP: &[&str] = &[
+    "enter send (steers a running turn) · tab queue for after the turn",
+    "ctrl+j or shift+enter newline · up/down history · esc stop the turn",
+    "shift+tab cycle mode (ask → accept-edits → read-only) · ctrl+c clear, then quit",
+    "approvals: y allow once · a allow this exact action for the session · n deny",
+    "/mode [name] · /new (new session) · /help · /quit",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Block {
+    Start,
+    User,
+    Text,
+    Tool,
+    Note,
+}
+
+#[derive(Debug)]
+struct Stream {
+    id: String,
+    reasoning: bool,
+    /// Text after the last line break; shown live, committed at the next one.
+    partial: String,
+    /// Inside a fenced code block.
+    code: bool,
+}
+
+#[derive(Debug)]
+pub struct App {
+    config: Config,
+    mode: String,
+    pub editor: Editor,
+    pub width: usize,
+    pub height: usize,
+    /// Lines for scrollback at the next frame.
+    history: Vec<String>,
+    last: Block,
+    running: Option<Instant>,
+    approval: Option<ApprovalRequest>,
+    /// Text sent while a turn runs, until the engine takes it.
+    pending: VecDeque<String>,
+    stream: Option<Stream>,
+    /// Running tool calls: (item id, label).
+    tools: Vec<(String, String)>,
+    total: Usage,
+    /// Tokens in the last model call: about the current context size.
+    context: u64,
+    pub thread_id: String,
+    /// Ops for the engine, sent by the event loop.
+    pub ops: Vec<Op>,
+    pub quit: bool,
+    pub tick: usize,
+}
+
+impl App {
+    pub fn new(config: Config, width: usize, height: usize) -> Self {
+        let header = format!(
+            "{BOLD}Odin{RESET}{DIM} · {} · {} · {}{RESET}",
+            config.model, config.mode, config.cwd
+        );
+        Self {
+            mode: config.mode.clone(),
+            config,
+            editor: Editor::default(),
+            width,
+            height,
+            history: vec![header, format!("{DIM}/help for keys and commands{RESET}")],
+            last: Block::Start,
+            running: None,
+            approval: None,
+            pending: VecDeque::new(),
+            stream: None,
+            tools: Vec::new(),
+            total: Usage::default(),
+            context: 0,
+            thread_id: String::new(),
+            ops: Vec::new(),
+            quit: false,
+            tick: 0,
+        }
+    }
+
+    pub fn running(&self) -> bool {
+        self.running.is_some()
+    }
+
+    /// Lines to write into scrollback now.
+    pub fn take_history(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.history)
+    }
+
+    /// Adds a blank line between blocks of different kinds.
+    fn block(&mut self, kind: Block) {
+        let same = kind == self.last && matches!(kind, Block::Tool | Block::Note);
+        if !same {
+            self.history.push(String::new());
+        }
+        self.last = kind;
+    }
+
+    fn note(&mut self, style: &str, text: &str) {
+        self.block(Block::Note);
+        for line in clean(text).lines() {
+            self.history.push(format!("{style}{line}{RESET}"));
+        }
+    }
+
+    pub fn on_event(&mut self, event: Event) {
+        match event {
+            Event::ThreadStarted { thread_id } => self.thread_id = thread_id,
+            Event::TurnStarted { .. } => self.running = Some(Instant::now()),
+            Event::ItemStarted {
+                item: Item::UserMessage { text },
+                ..
+            } => {
+                if self.pending.front() == Some(&text) {
+                    self.pending.pop_front();
+                }
+                self.block(Block::User);
+                let text = clean(&text);
+                let mut lines = text.split('\n');
+                let first = lines.next().unwrap_or_default();
+                self.history.push(format!("{ACCENT}›{RESET} {first}"));
+                self.history.extend(lines.map(|line| format!("  {line}")));
+            }
+            Event::ItemStarted {
+                item_id,
+                item: item @ (Item::AgentMessage { .. } | Item::Reasoning { .. }),
+            } => {
+                self.finish_stream();
+                self.block(Block::Text);
+                self.stream = Some(Stream {
+                    id: item_id,
+                    reasoning: matches!(item, Item::Reasoning { .. }),
+                    partial: String::new(),
+                    code: false,
+                });
+            }
+            Event::ItemDelta { item_id, delta } => {
+                if let Some(stream) = &mut self.stream
+                    && stream.id == item_id
+                {
+                    stream.partial.push_str(&delta);
+                    while let Some(at) = stream.partial.find('\n') {
+                        let line: String = stream.partial.drain(..=at).collect();
+                        self.history.push(style_line(
+                            &line[..at],
+                            &mut stream.code,
+                            stream.reasoning,
+                        ));
+                    }
+                }
+            }
+            Event::ItemCompleted {
+                item_id,
+                item: Item::AgentMessage { .. } | Item::Reasoning { .. },
+            } => {
+                if self
+                    .stream
+                    .as_ref()
+                    .is_some_and(|stream| stream.id == item_id)
+                {
+                    self.finish_stream();
+                }
+            }
+            Event::ItemStarted {
+                item_id,
+                item: Item::ToolCall { name, subject, .. },
+            } => {
+                let label = format!("{name} {}", first_line(&clean(&subject)));
+                self.tools.push((item_id, label));
+            }
+            Event::ItemCompleted {
+                item_id,
+                item:
+                    Item::ToolCall {
+                        name,
+                        subject,
+                        input,
+                        output,
+                        is_error,
+                    },
+            } => {
+                self.tools.retain(|(id, _)| *id != item_id);
+                self.block(Block::Tool);
+                let lines = tool_lines(
+                    &name,
+                    &subject,
+                    &input,
+                    output.as_deref().unwrap_or_default(),
+                    is_error,
+                    self.width,
+                );
+                self.history.extend(lines);
+            }
+            Event::ItemCompleted {
+                item: Item::UserMessage { .. },
+                ..
+            } => {}
+            Event::Usage { usage } => {
+                self.total += usage;
+                self.context = usage.input_tokens
+                    + usage.cache_read_tokens
+                    + usage.cache_write_tokens
+                    + usage.output_tokens;
+            }
+            Event::ApprovalRequested { request } => self.approval = Some(request),
+            Event::TurnCompleted { stop, .. } => {
+                self.finish_stream();
+                self.running = None;
+                self.tools.clear();
+                self.approval = None;
+                match stop {
+                    StopReason::Interrupted => {
+                        self.note(DIM, "■ interrupted");
+                        // The engine dropped what was sent meanwhile; give it back.
+                        let mut text: Vec<String> = self.pending.drain(..).collect();
+                        if !text.is_empty() {
+                            if !self.editor.is_empty() {
+                                text.push(self.editor.text().to_owned());
+                            }
+                            self.editor.set(text.join("\n"));
+                        }
+                    }
+                    StopReason::MaxTokens => {
+                        self.note(WARN, "The answer hit the output limit. Ask to continue.");
+                    }
+                    StopReason::Refusal => self.note(WARN, "The provider declined this request."),
+                    StopReason::RoundLimit => {
+                        self.note(WARN, "Stopped: too many tool rounds in one turn.");
+                    }
+                    _ => {}
+                }
+            }
+            Event::Error { message } => self.note(ERROR, &format!("✗ {message}")),
+        }
+    }
+
+    fn finish_stream(&mut self) {
+        if let Some(mut stream) = self.stream.take()
+            && !stream.partial.is_empty()
+        {
+            self.history.push(style_line(
+                &stream.partial,
+                &mut stream.code,
+                stream.reasoning,
+            ));
+        }
+    }
+
+    pub fn on_paste(&mut self, text: &str) {
+        if self.approval.is_none() {
+            self.editor.insert(&clean(text));
+        }
+    }
+
+    pub fn on_key(&mut self, key: KeyEvent) {
+        if key.kind == KeyEventKind::Release {
+            return;
+        }
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if let Some(request) = &self.approval {
+            let answer = match key.code {
+                KeyCode::Char('y') => Some(Answer::AllowOnce),
+                KeyCode::Char('a') => Some(Answer::AllowSession),
+                KeyCode::Char('n') => Some(Answer::Deny),
+                KeyCode::Esc => {
+                    self.ops.push(Op::Interrupt);
+                    None
+                }
+                KeyCode::Char('c') if ctrl => {
+                    self.ops.push(Op::Interrupt);
+                    None
+                }
+                _ => None,
+            };
+            if let Some(answer) = answer {
+                self.ops.push(Op::Approve {
+                    call_id: request.call_id.clone(),
+                    answer,
+                });
+                self.approval = None;
+            }
+            return;
+        }
+        match key.code {
+            KeyCode::Char('c') if ctrl => {
+                if self.running() {
+                    self.ops.push(Op::Interrupt);
+                } else if !self.editor.is_empty() {
+                    self.editor.set(String::new());
+                } else {
+                    self.quit = true;
+                }
+            }
+            KeyCode::Char('d') if ctrl && self.editor.is_empty() => self.quit = !self.running(),
+            KeyCode::Esc if self.running() => self.ops.push(Op::Interrupt),
+            KeyCode::BackTab => {
+                let next = MODES
+                    .iter()
+                    .position(|mode| *mode == self.mode)
+                    .map_or(MODES[0], |index| MODES[(index + 1) % MODES.len()]);
+                self.set_mode(next);
+            }
+            KeyCode::Enter if key.modifiers.is_empty() => self.submit(false),
+            KeyCode::Tab => self.submit(true),
+            _ => {
+                self.editor.key(key);
+            }
+        }
+    }
+
+    fn set_mode(&mut self, mode: &str) {
+        self.mode = mode.to_owned();
+        self.ops.push(Op::SetMode {
+            mode: mode.to_owned(),
+        });
+    }
+
+    fn submit(&mut self, queue: bool) {
+        if self.editor.text().trim().is_empty() {
+            return;
+        }
+        let text = self.editor.take();
+        if self.command(&text) {
+            return;
+        }
+        if self.running() {
+            self.pending.push_back(text.clone());
+            self.ops.push(if queue {
+                Op::Queue { text }
+            } else {
+                Op::Send { text }
+            });
+        } else {
+            self.ops.push(Op::Send { text });
+        }
+    }
+
+    /// Runs a slash command. Unknown `/words` are sent as normal text, so a
+    /// message may start with a path.
+    fn command(&mut self, text: &str) -> bool {
+        let Some(rest) = text.strip_prefix('/') else {
+            return false;
+        };
+        let (name, argument) = rest.split_once(' ').unwrap_or((rest, ""));
+        let argument = argument.trim();
+        match name {
+            "help" => {
+                self.block(Block::Note);
+                for line in HELP {
+                    self.history.push(format!("{DIM}{line}{RESET}"));
+                }
+            }
+            "mode" if argument.is_empty() => {
+                let text = format!("mode: {} (modes: {}, full)", self.mode, MODES.join(", "));
+                self.note(DIM, &text);
+            }
+            "mode" => {
+                if MODES.contains(&argument) || argument == "full" {
+                    self.set_mode(argument);
+                } else {
+                    self.note(ERROR, &format!("unknown mode `{argument}`"));
+                }
+            }
+            "new" if self.running() => self.note(WARN, "A turn is running. Press esc first."),
+            "new" => {
+                self.ops.push(Op::NewThread);
+                self.total = Usage::default();
+                self.context = 0;
+                self.note(DIM, "── new session ──");
+            }
+            "quit" | "exit" => self.quit = true,
+            _ => return false,
+        }
+        true
+    }
+
+    /// The live area: streaming text, running tools, queued input, an
+    /// approval question, the input box, and the footer.
+    pub fn frame(&self) -> Frame {
+        let width = self.width.max(10);
+        let mut lines = Vec::new();
+        if let Some(stream) = &self.stream
+            && !stream.partial.is_empty()
+        {
+            // Show the tail of a very long unfinished line; the whole line
+            // goes to scrollback when it ends.
+            let max = width * 3;
+            let text = clean(&stream.partial);
+            let text = if width_of(&text) > max {
+                let skip = text.chars().count().saturating_sub(max - 1);
+                format!("…{}", text.chars().skip(skip).collect::<String>())
+            } else {
+                text
+            };
+            lines.push(style_line(
+                &text,
+                &mut stream.code.clone(),
+                stream.reasoning,
+            ));
+        }
+        let spin = SPINNER[self.tick % SPINNER.len()];
+        for (_, label) in &self.tools {
+            lines.push(format!("{ACCENT}{spin}{RESET} {}", fit(label, width - 3)));
+        }
+        for text in &self.pending {
+            let line = format!("↳ {}", first_line(&clean(text)));
+            lines.push(format!("{DIM}{}{RESET}", fit(&line, width - 1)));
+        }
+        let cursor;
+        if let Some(request) = &self.approval {
+            lines.extend(approval_lines(request, width, self.height));
+            cursor = None;
+        } else {
+            lines.push(format!("{DIM}{}{RESET}", "─".repeat(width - 1)));
+            let placeholder = if self.running() {
+                "steer: type to add to the running turn"
+            } else {
+                "Ask Odin"
+            };
+            let (rows, (row, column)) = self.editor.render(width, placeholder);
+            cursor = Some((lines.len() + row, column));
+            lines.extend(rows);
+        }
+        lines.push(self.footer(width));
+        Frame { lines, cursor }
+    }
+
+    /// Status on the left, model and context on the right. Hints go
+    /// first when the line is too narrow, then the right side.
+    fn footer(&self, width: usize) -> String {
+        let (left, hint) = match self.running {
+            Some(start) => (
+                format!(
+                    "{ACCENT}{}{RESET} working {}s",
+                    SPINNER[self.tick % SPINNER.len()],
+                    start.elapsed().as_secs()
+                ),
+                " · esc stop · enter steer · tab queue",
+            ),
+            None => (mode_label(&self.mode), " · shift+tab mode · /help"),
+        };
+        let mut right = self.config.model.clone();
+        if let Some(window) = self.config.context_window.filter(|window| *window > 0) {
+            right.push_str(&format!(" · {}% context", self.context * 100 / window));
+        }
+        let input =
+            self.total.input_tokens + self.total.cache_read_tokens + self.total.cache_write_tokens;
+        if let Some(hit) = (self.total.cache_read_tokens * 100).checked_div(input) {
+            right.push_str(&format!(" · cache {hit}%"));
+        }
+        let full = format!("{left}{DIM}{hint}{RESET}");
+        for (left, right) in [
+            (&full, right.as_str()),
+            (&left, &right),
+            (&full, ""),
+            (&left, ""),
+        ] {
+            let used = width_of(left) + width_of(right);
+            if used + 2 <= width || right.is_empty() && used < width {
+                let gap = " ".repeat(width - 1 - used);
+                return format!("{left}{gap}{DIM}{right}{RESET}");
+            }
+        }
+        left
+    }
+}
+
+fn mode_label(mode: &str) -> String {
+    let color = match mode {
+        "full" => ERROR,
+        "accept-edits" => OK,
+        "read-only" => ACCENT,
+        _ => "",
+    };
+    format!("{color}{mode}{RESET}")
+}
+
+fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or_default()
+}
+
+/// Styles one line of Markdown and keeps every character, so copied text
+/// is exactly what the model wrote.
+fn style_line(line: &str, code: &mut bool, reasoning: bool) -> String {
+    let text = clean(line);
+    if reasoning {
+        return format!("{DIM}{ITALIC}{text}");
+    }
+    let trimmed = text.trim_start();
+    if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+        *code = !*code;
+        return format!("{DIM}{text}");
+    }
+    if *code {
+        return format!("{CODE}{text}");
+    }
+    if trimmed.starts_with('#') && trimmed.trim_start_matches('#').starts_with(' ') {
+        return format!("{BOLD}{ACCENT}{text}");
+    }
+    let mut out = String::with_capacity(text.len());
+    let (mut bold, mut span) = (false, false);
+    let style = |bold: bool, span: bool| {
+        format!(
+            "{RESET}{}{}",
+            if bold { BOLD } else { "" },
+            if span { CODE } else { "" }
+        )
+    };
+    let mut rest = text.as_str();
+    while let Some(c) = rest.chars().next() {
+        if c == '`' {
+            span = !span;
+            if span {
+                out.push_str(&style(bold, span));
+                out.push('`');
+            } else {
+                out.push('`');
+                out.push_str(&style(bold, span));
+            }
+            rest = &rest[1..];
+        } else if !span && rest.starts_with("**") {
+            bold = !bold;
+            if bold {
+                out.push_str(&style(bold, span));
+                out.push_str("**");
+            } else {
+                out.push_str("**");
+                out.push_str(&style(bold, span));
+            }
+            rest = &rest[2..];
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
+}
+
+/// A finished tool call: a status line and a short preview.
+fn tool_lines(
+    name: &str,
+    subject: &str,
+    input: &str,
+    output: &str,
+    is_error: bool,
+    width: usize,
+) -> Vec<String> {
+    let mark = if is_error {
+        format!("{ERROR}✗{RESET}")
+    } else {
+        format!("{OK}✓{RESET}")
+    };
+    let subject = clean(subject);
+    let mut lines = vec![format!(
+        "{mark} {BOLD}{name}{RESET} {}",
+        fit(first_line(&subject), width.saturating_sub(name.len() + 4))
+    )];
+    let input: serde_json::Value = serde_json::from_str(input).unwrap_or_default();
+    let output = clean(output);
+    let body: Vec<String> = if is_error {
+        head(&output, 6)
+            .into_iter()
+            .map(|line| format!("{ERROR}{line}"))
+            .collect()
+    } else {
+        match name {
+            "edit" => diff(
+                input["old_string"].as_str().unwrap_or_default(),
+                input["new_string"].as_str().unwrap_or_default(),
+            ),
+            "write" => {
+                let content = input["content"].as_str().unwrap_or_default();
+                vec![format!("{DIM}{} lines", content.lines().count())]
+            }
+            "bash" => {
+                let all: Vec<&str> = output.lines().collect();
+                let tail = &all[all.len().saturating_sub(5)..];
+                let mut lines: Vec<String> = Vec::new();
+                if all.len() > tail.len() {
+                    lines.push(format!("{DIM}… {} lines above", all.len() - tail.len()));
+                }
+                lines.extend(tail.iter().map(|line| format!("{DIM}{line}")));
+                lines
+            }
+            _ if output.lines().count() <= 1 => vec![format!("{DIM}{output}")],
+            _ => vec![format!("{DIM}{} lines", output.lines().count())],
+        }
+    };
+    let room = width.saturating_sub(5);
+    lines.extend(
+        body.into_iter()
+            .map(|line| format!("  {DIM}│{RESET} {}", fit_styled(&line, room))),
+    );
+    lines
+}
+
+/// The changed lines of an edit: common leading and trailing lines dropped.
+fn diff(old: &str, new: &str) -> Vec<String> {
+    let old: Vec<&str> = old.lines().collect();
+    let new: Vec<&str> = new.lines().collect();
+    let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let removed = &old[prefix..old.len() - suffix];
+    let added = &new[prefix..new.len() - suffix];
+    let mut lines: Vec<String> = removed
+        .iter()
+        .map(|line| format!("{ERROR}- {}", clean(line)))
+        .chain(added.iter().map(|line| format!("{OK}+ {}", clean(line))))
+        .collect();
+    if lines.len() > PREVIEW_LINES {
+        let more = lines.len() - PREVIEW_LINES;
+        lines.truncate(PREVIEW_LINES);
+        lines.push(format!("{DIM}… {more} more lines"));
+    }
+    lines
+}
+
+fn head(text: &str, count: usize) -> Vec<String> {
+    let all: Vec<&str> = text.lines().collect();
+    let mut lines: Vec<String> = all
+        .iter()
+        .take(count)
+        .map(|line| (*line).to_owned())
+        .collect();
+    if all.len() > count {
+        lines.push(format!("… {} more lines", all.len() - count));
+    }
+    lines
+}
+
+/// `fit` for a line that starts with one style code.
+fn fit_styled(line: &str, max: usize) -> String {
+    match line.strip_prefix('\x1b').and_then(|rest| rest.find('m')) {
+        Some(end) => {
+            let (style, text) = line.split_at(end + 2);
+            format!("{style}{}{RESET}", fit(text, max))
+        }
+        None => fit(line, max),
+    }
+}
+
+/// The question for an approval, with the full command or change.
+fn approval_lines(request: &ApprovalRequest, width: usize, height: usize) -> Vec<String> {
+    let mut lines = vec![format!(
+        "{WARN}{BOLD}Allow {}?{RESET} {DIM}{}{RESET}",
+        request.tool,
+        clean(&request.reason)
+    )];
+    let input: serde_json::Value = serde_json::from_str(&request.input).unwrap_or_default();
+    let mut body: Vec<String> = clean(&request.subject).lines().map(str::to_owned).collect();
+    match request.tool.as_str() {
+        "edit" => body.extend(diff(
+            input["old_string"].as_str().unwrap_or_default(),
+            input["new_string"].as_str().unwrap_or_default(),
+        )),
+        "write" => body.extend(
+            clean(input["content"].as_str().unwrap_or_default())
+                .lines()
+                .map(|line| format!("{OK}+ {line}")),
+        ),
+        _ => {}
+    }
+    // Budget terminal rows (long lines wrap), leaving room for the footer.
+    let inner = width.saturating_sub(2).max(1);
+    let budget = height.saturating_sub(6).max(3);
+    let total = body.len();
+    let mut used = 0;
+    for (index, line) in body.into_iter().enumerate() {
+        let need = rows(&line, inner);
+        if used + need > budget {
+            if index == 0 {
+                // One huge line: show its start.
+                let cut = fit_styled(&line, (budget - 1) * inner);
+                lines.push(format!("{WARN}│{RESET} {cut}{RESET}"));
+            }
+            lines.push(format!(
+                "{WARN}│ … more not shown ({total} lines in all){RESET}"
+            ));
+            break;
+        }
+        used += need;
+        lines.push(format!("{WARN}│{RESET} {line}{RESET}"));
+    }
+    lines.push(format!(
+        "{WARN}╰{RESET} {BOLD}y{RESET} allow once · {BOLD}a{RESET} allow for this session · {BOLD}n{RESET} deny · {BOLD}esc{RESET} stop"
+    ));
+    lines
+}
+
+#[cfg(test)]
+mod tests;

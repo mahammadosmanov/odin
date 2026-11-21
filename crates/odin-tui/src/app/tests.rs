@@ -1,0 +1,346 @@
+use super::*;
+
+fn app() -> App {
+    let mut app = App::new(
+        Config {
+            model: "claude-opus-5-5".into(),
+            mode: "ask".into(),
+            cwd: "/work".into(),
+            context_window: Some(1_000_000),
+        },
+        60,
+        24,
+    );
+    app.take_history();
+    app
+}
+
+/// Text without style codes, as a terminal copy returns it.
+fn plain(line: &str) -> String {
+    let mut out = String::new();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            for c in chars.by_ref() {
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn key(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+fn typed(app: &mut App, text: &str) {
+    app.on_paste(text);
+}
+
+fn started(id: &str, item: Item) -> Event {
+    Event::ItemStarted {
+        item_id: id.into(),
+        item,
+    }
+}
+
+fn delta(id: &str, text: &str) -> Event {
+    Event::ItemDelta {
+        item_id: id.into(),
+        delta: text.into(),
+    }
+}
+
+fn agent() -> Item {
+    Item::AgentMessage {
+        text: String::new(),
+    }
+}
+
+#[test]
+fn streamed_markdown_copies_back_byte_exact() {
+    let source = "# Plan\nUse **bold** and `code`:\n```rust\nfn main() {}\n```\nDone.";
+    let mut app = app();
+    app.on_event(started("1-1", agent()));
+    // Odd split points, like a real stream.
+    for piece in [
+        "# Pl",
+        "an\nUse **bo",
+        "ld** and `co",
+        "de`:\n```rust\nfn main() {}\n``",
+        "`\nDone.",
+    ] {
+        app.on_event(delta("1-1", piece));
+    }
+    assert_eq!(
+        plain(&app.frame().lines[0]),
+        "Done.",
+        "unfinished line is live"
+    );
+    app.on_event(Event::ItemCompleted {
+        item_id: "1-1".into(),
+        item: Item::AgentMessage {
+            text: source.into(),
+        },
+    });
+    let history = app.take_history();
+    let copied: Vec<String> = history[1..].iter().map(|line| plain(line)).collect();
+    assert_eq!(copied.join("\n"), source);
+    assert!(history[1].starts_with(BOLD), "heading is styled");
+    assert!(history[4].starts_with(CODE), "code block is styled");
+}
+
+#[test]
+fn untrusted_text_cannot_reach_the_terminal() {
+    let mut app = app();
+    app.on_event(Event::Error {
+        message: "bad \x1b]52;c;ZXZpbA==\x07 \x1b[2J news".into(),
+    });
+    app.on_event(started("1-1", agent()));
+    app.on_event(delta("1-1", "evil \x1b[H\x1b[2Jtext\n"));
+    for line in app.take_history() {
+        for (index, _) in line.match_indices('\x1b') {
+            assert!(
+                line[index..].starts_with("\x1b[")
+                    && !line[index..].starts_with("\x1b[2J")
+                    && !line[index..].starts_with("\x1b[H"),
+                "{line:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn enter_sends_or_steers_and_tab_queues() {
+    let mut app = app();
+    typed(&mut app, "hello");
+    app.on_key(key(KeyCode::Enter));
+    assert_eq!(
+        std::mem::take(&mut app.ops),
+        vec![Op::Send {
+            text: "hello".into()
+        }]
+    );
+
+    app.on_event(Event::TurnStarted {
+        turn_id: "1".into(),
+    });
+    typed(&mut app, "also this");
+    app.on_key(key(KeyCode::Enter));
+    typed(&mut app, "later");
+    app.on_key(key(KeyCode::Tab));
+    assert_eq!(
+        std::mem::take(&mut app.ops),
+        vec![
+            Op::Send {
+                text: "also this".into()
+            },
+            Op::Queue {
+                text: "later".into()
+            }
+        ]
+    );
+    let frame: Vec<String> = app.frame().lines.iter().map(|line| plain(line)).collect();
+    assert!(frame.contains(&"↳ also this".to_owned()), "{frame:?}");
+
+    // The engine takes the steer at a tool boundary.
+    app.on_event(started(
+        "1-2",
+        Item::UserMessage {
+            text: "also this".into(),
+        },
+    ));
+    let frame: Vec<String> = app.frame().lines.iter().map(|line| plain(line)).collect();
+    assert!(!frame.contains(&"↳ also this".to_owned()));
+
+    // Esc interrupts; text the engine never took goes back to the input.
+    app.on_key(key(KeyCode::Esc));
+    assert_eq!(std::mem::take(&mut app.ops), vec![Op::Interrupt]);
+    app.on_event(Event::TurnCompleted {
+        turn_id: "1".into(),
+        stop: StopReason::Interrupted,
+        usage: Usage::default(),
+    });
+    assert_eq!(app.editor.text(), "later");
+    assert!(!app.running());
+}
+
+#[test]
+fn approvals_take_single_keys() {
+    let mut app = app();
+    app.on_event(Event::ApprovalRequested {
+        request: ApprovalRequest {
+            call_id: "c1".into(),
+            tool: "edit".into(),
+            subject: "src/a.rs".into(),
+            input: serde_json::json!({
+                "path": "src/a.rs",
+                "old_string": "a\nb\nc",
+                "new_string": "a\nB\nc"
+            })
+            .to_string(),
+            reason: "changes a file".into(),
+        },
+    });
+    let frame = app.frame();
+    assert_eq!(frame.cursor, None, "no caret while a question waits");
+    let shown: Vec<String> = frame.lines.iter().map(|line| plain(line)).collect();
+    assert!(
+        shown.contains(&"│ - b".to_owned()) && shown.contains(&"│ + B".to_owned()),
+        "{shown:?}"
+    );
+    assert!(
+        !shown.iter().any(|line| line.contains("- a")),
+        "unchanged lines are hidden"
+    );
+
+    app.on_key(key(KeyCode::Char('x')));
+    assert!(app.ops.is_empty(), "other keys do nothing");
+    app.on_key(key(KeyCode::Char('a')));
+    assert_eq!(
+        app.ops,
+        vec![Op::Approve {
+            call_id: "c1".into(),
+            answer: Answer::AllowSession
+        }]
+    );
+    assert!(app.frame().cursor.is_some());
+}
+
+#[test]
+fn long_commands_fit_the_screen() {
+    let mut app = app();
+    app.height = 12;
+    app.on_event(Event::ApprovalRequested {
+        request: ApprovalRequest {
+            call_id: "c1".into(),
+            tool: "bash".into(),
+            subject: "x".repeat(5000),
+            input: "{}".into(),
+            reason: "runs a shell command".into(),
+        },
+    });
+    let frame = app.frame();
+    let rows: usize = frame.lines.iter().map(|line| rows(line, 60)).sum();
+    assert!(rows < 12, "{rows} rows");
+    assert!(plain(&frame.lines[frame.lines.len() - 2]).contains("y allow once"));
+}
+
+#[test]
+fn modes_commands_and_paths() {
+    let mut app = app();
+    app.on_key(key(KeyCode::BackTab));
+    typed(&mut app, "/mode read-only");
+    app.on_key(key(KeyCode::Enter));
+    typed(&mut app, "/new");
+    app.on_key(key(KeyCode::Enter));
+    typed(&mut app, "/usr/bin is missing");
+    app.on_key(key(KeyCode::Enter));
+    assert_eq!(
+        app.ops,
+        vec![
+            Op::SetMode {
+                mode: "accept-edits".into()
+            },
+            Op::SetMode {
+                mode: "read-only".into()
+            },
+            Op::NewThread,
+            Op::Send {
+                text: "/usr/bin is missing".into()
+            },
+        ]
+    );
+    typed(&mut app, "/quit");
+    app.on_key(key(KeyCode::Enter));
+    assert!(app.quit);
+}
+
+#[test]
+fn ctrl_c_interrupts_then_clears_then_quits() {
+    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    let mut app = app();
+    app.on_event(Event::TurnStarted {
+        turn_id: "1".into(),
+    });
+    app.on_key(ctrl_c);
+    assert_eq!(app.ops, vec![Op::Interrupt]);
+    app.on_event(Event::TurnCompleted {
+        turn_id: "1".into(),
+        stop: StopReason::Interrupted,
+        usage: Usage::default(),
+    });
+    typed(&mut app, "draft");
+    app.on_key(ctrl_c);
+    assert!(app.editor.is_empty() && !app.quit);
+    app.on_key(ctrl_c);
+    assert!(app.quit);
+}
+
+#[test]
+fn tool_results_show_a_short_preview() {
+    let mut app = app();
+    app.on_event(started(
+        "t1",
+        Item::ToolCall {
+            name: "bash".into(),
+            subject: "cargo test".into(),
+            input: "{}".into(),
+            output: None,
+            is_error: false,
+        },
+    ));
+    let frame: Vec<String> = app.frame().lines.iter().map(|line| plain(line)).collect();
+    assert!(frame[0].ends_with("bash cargo test"), "{frame:?}");
+    let output: String = (1..=9).map(|n| format!("line {n}\n")).collect();
+    app.on_event(Event::ItemCompleted {
+        item_id: "t1".into(),
+        item: Item::ToolCall {
+            name: "bash".into(),
+            subject: "cargo test".into(),
+            input: "{}".into(),
+            output: Some(output),
+            is_error: false,
+        },
+    });
+    let history: Vec<String> = app.take_history().iter().map(|line| plain(line)).collect();
+    assert_eq!(
+        history,
+        vec![
+            "",
+            "✓ bash cargo test",
+            "  │ … 4 lines above",
+            "  │ line 5",
+            "  │ line 6",
+            "  │ line 7",
+            "  │ line 8",
+            "  │ line 9",
+        ]
+    );
+}
+
+#[test]
+fn footer_shows_mode_model_context_and_cache() {
+    let mut app = app();
+    app.on_event(Event::Usage {
+        usage: Usage {
+            input_tokens: 10_000,
+            output_tokens: 1_000,
+            cache_read_tokens: 30_000,
+            cache_write_tokens: 0,
+        },
+    });
+    let footer = plain(app.frame().lines.last().unwrap());
+    assert!(footer.starts_with("ask "), "{footer}");
+    app.width = 100;
+    let wide = plain(app.frame().lines.last().unwrap());
+    assert!(wide.starts_with("ask · shift+tab mode · /help"), "{wide}");
+    assert!(
+        footer.ends_with("claude-opus-5-5 · 4% context · cache 75%"),
+        "{footer}"
+    );
+}

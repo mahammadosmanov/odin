@@ -1,0 +1,375 @@
+//! Inline renderer. Finished lines go once into the terminal's own
+//! scrollback (native scroll, search, and copy keep working); only the live
+//! area at the bottom is redrawn. A frame is one write, wrapped in
+//! synchronized output (DEC mode 2026), and it rewrites lines only from the
+//! first changed line down. Design: `docs/PLAN.md` §5; the pi renderer
+//! described in `docs/research_notes/.../ui_ux_patterns.md` §1.
+//!
+//! Lines are logical lines: the terminal soft-wraps them, so copied text has
+//! no inserted line breaks. Row counts assume the terminal re-wraps
+//! (reflows) lines on resize, as current terminals do (inference).
+
+use unicode_width::UnicodeWidthChar;
+
+/// The live area for one frame.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Frame {
+    /// Styled logical lines, without line breaks.
+    pub lines: Vec<String>,
+    /// Caret position as (line index, display column), or hidden.
+    pub cursor: Option<(usize, usize)>,
+}
+
+#[derive(Debug)]
+pub struct Screen {
+    width: usize,
+    height: usize,
+    /// The live lines on screen now.
+    drawn: Vec<String>,
+    /// Where the terminal cursor is, as (line index, display column) in
+    /// `drawn`, and whether it is shown.
+    caret: (usize, usize),
+    visible: bool,
+    /// Rows from the top of the live area to the terminal cursor.
+    cursor_row: usize,
+}
+
+impl Screen {
+    pub fn new(width: u16, height: u16) -> Self {
+        Self {
+            width: usize::from(width).max(1),
+            height: usize::from(height).max(1),
+            drawn: Vec::new(),
+            caret: (0, 0),
+            visible: false,
+            cursor_row: 0,
+        }
+    }
+
+    /// After a resize the terminal has re-wrapped the lines on screen, so
+    /// the cursor row changes; the next frame redraws the whole live area.
+    pub fn resize(&mut self, width: u16, height: u16) {
+        self.width = usize::from(width).max(1);
+        self.height = usize::from(height).max(1);
+        self.cursor_row = self.row_of(&self.drawn, self.caret);
+        self.drawn.clear();
+    }
+
+    fn row_of(&self, lines: &[String], (line, column): (usize, usize)) -> usize {
+        lines
+            .iter()
+            .take(line)
+            .map(|text| rows(text, self.width))
+            .sum::<usize>()
+            + column / self.width
+    }
+
+    /// Bytes that write `history` into scrollback above the live area, then
+    /// draw `frame` as the new live area.
+    pub fn draw(&mut self, history: &[String], frame: &Frame) -> Vec<u8> {
+        // The live area must fit on screen, or its top could scroll away
+        // where the cursor cannot reach it. Keep the bottom lines.
+        let mut skip = 0;
+        let mut total: usize = frame.lines.iter().map(|line| rows(line, self.width)).sum();
+        while total > self.height.saturating_sub(1).max(1) && skip + 1 < frame.lines.len() {
+            total -= rows(&frame.lines[skip], self.width);
+            skip += 1;
+        }
+        let lines = &frame.lines[skip..];
+        let shown = frame
+            .cursor
+            .and_then(|(line, column)| line.checked_sub(skip).map(|line| (line, column)));
+        // Without a caret, the cursor waits at the start of the last line.
+        let caret = shown.unwrap_or((lines.len().saturating_sub(1), 0));
+
+        let first_change = if history.is_empty() {
+            lines
+                .iter()
+                .zip(&self.drawn)
+                .take_while(|(new, old)| new == old)
+                .count()
+        } else {
+            0
+        };
+        let changed =
+            !history.is_empty() || lines.len() != self.drawn.len() || first_change < lines.len();
+        if !changed && caret == self.caret && shown.is_some() == self.visible {
+            return Vec::new();
+        }
+
+        let mut out = String::from("\x1b[?2026h\x1b[?25l\r");
+        up(&mut out, self.cursor_row);
+        let mut row = 0;
+        if changed {
+            for line in history {
+                out.push_str("\x1b[J");
+                out.push_str(line);
+                out.push_str("\x1b[0m\r\n");
+            }
+            row = self.row_of(lines, (first_change, 0));
+            if row > 0 {
+                out.push_str(&format!("\x1b[{row}B"));
+            }
+            out.push_str("\x1b[J");
+            for (index, line) in lines.iter().enumerate().skip(first_change) {
+                if index > first_change {
+                    out.push_str("\r\n");
+                }
+                out.push_str(line);
+                out.push_str("\x1b[0m");
+            }
+            if first_change < lines.len() {
+                // On the last row of the last line.
+                row = self.row_of(lines, (lines.len(), 0)) - 1;
+            }
+        }
+        let target = self.row_of(lines, caret);
+        if target < row {
+            up(&mut out, row - target);
+        } else if target > row {
+            out.push_str(&format!("\x1b[{}B", target - row));
+        }
+        out.push('\r');
+        if !caret.1.is_multiple_of(self.width) {
+            out.push_str(&format!("\x1b[{}C", caret.1 % self.width));
+        }
+        if shown.is_some() {
+            out.push_str("\x1b[?25h");
+        }
+        out.push_str("\x1b[?2026l");
+        self.cursor_row = target;
+        self.caret = caret;
+        self.visible = shown.is_some();
+        self.drawn = lines.to_vec();
+        out.into_bytes()
+    }
+
+    /// Bytes that erase the live area; the cursor ends where it started.
+    pub fn clear(&mut self) -> Vec<u8> {
+        let mut out = String::from("\r");
+        up(&mut out, self.cursor_row);
+        out.push_str("\x1b[J\x1b[?25h");
+        self.drawn.clear();
+        self.cursor_row = 0;
+        self.caret = (0, 0);
+        out.into_bytes()
+    }
+}
+
+fn up(out: &mut String, rows: usize) {
+    if rows > 0 {
+        out.push_str(&format!("\x1b[{rows}A"));
+    }
+}
+
+/// Terminal rows a logical line takes at this width.
+pub fn rows(line: &str, width: usize) -> usize {
+    width_of(line).div_ceil(width.max(1)).max(1)
+}
+
+/// Display width of a line that may hold SGR escape sequences.
+pub fn width_of(text: &str) -> usize {
+    let mut width = 0;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            // Skip "ESC [ parameters final-byte".
+            chars.next();
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+            continue;
+        }
+        width += c.width().unwrap_or(0);
+    }
+    width
+}
+
+/// Makes untrusted text (model output, tool output, commands) safe to print:
+/// removes terminal escape sequences and control characters, which could
+/// otherwise move the cursor, change the title, or write the clipboard, and
+/// shows bidirectional-override characters, which can make a command look
+/// different from what runs. Tabs become spaces (4-column stops).
+pub fn clean(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut column = 0;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\n' => {
+                out.push('\n');
+                column = 0;
+            }
+            '\t' => {
+                let spaces = 4 - column % 4;
+                out.extend(std::iter::repeat_n(' ', spaces));
+                column += spaces;
+            }
+            '\x1b' => match chars.next() {
+                // CSI: parameters, then one final byte.
+                Some('[') => {
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                // OSC: up to BEL or ST (ESC \).
+                Some(']') => {
+                    while let Some(c) = chars.next() {
+                        if c == '\x07' || (c == '\x1b' && chars.next_if_eq(&'\\').is_some()) {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' => {
+                out.push_str(&format!("<U+{:04X}>", u32::from(c)));
+                column += 8;
+            }
+            c if c.is_control() => {}
+            c => {
+                out.push(c);
+                column += c.width().unwrap_or(0);
+            }
+        }
+    }
+    out
+}
+
+/// Cuts a styled-free line to `max` display columns, ending with `…`.
+pub fn fit(text: &str, max: usize) -> String {
+    if width_of(text) <= max {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    let mut width = 0;
+    for c in text.chars() {
+        let w = c.width().unwrap_or(0);
+        if width + w + 1 > max {
+            break;
+        }
+        out.push(c);
+        width += w;
+    }
+    out.push('…');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(lines: &[&str], cursor: Option<(usize, usize)>) -> Frame {
+        Frame {
+            lines: lines.iter().map(|line| (*line).to_owned()).collect(),
+            cursor,
+        }
+    }
+
+    fn text(bytes: Vec<u8>) -> String {
+        String::from_utf8(bytes).unwrap()
+    }
+
+    #[test]
+    fn first_frame_draws_everything_and_places_the_caret() {
+        let mut screen = Screen::new(20, 10);
+        let out = text(screen.draw(&[], &frame(&["› hi", "footer"], Some((0, 4)))));
+        assert_eq!(
+            out,
+            "\x1b[?2026h\x1b[?25l\r\x1b[J› hi\x1b[0m\r\nfooter\x1b[0m\x1b[1A\r\x1b[4C\x1b[?25h\x1b[?2026l"
+        );
+        // Only the caret moves: no erase, no text.
+        let out = text(screen.draw(&[], &frame(&["› hi", "footer"], Some((0, 3)))));
+        assert_eq!(out, "\x1b[?2026h\x1b[?25l\r\r\x1b[3C\x1b[?25h\x1b[?2026l");
+    }
+
+    #[test]
+    fn only_changed_lines_are_rewritten() {
+        let mut screen = Screen::new(20, 10);
+        screen.draw(&[], &frame(&["a", "b", "spin 1"], Some((0, 1))));
+        let out = text(screen.draw(&[], &frame(&["a", "b", "spin 2"], Some((0, 1)))));
+        // From the caret row (0) go down two rows, erase, write one line.
+        assert_eq!(
+            out,
+            "\x1b[?2026h\x1b[?25l\r\x1b[2B\x1b[Jspin 2\x1b[0m\x1b[2A\r\x1b[1C\x1b[?25h\x1b[?2026l"
+        );
+        assert!(
+            screen
+                .draw(&[], &frame(&["a", "b", "spin 2"], Some((0, 1))))
+                .is_empty(),
+            "nothing changed, nothing written"
+        );
+        // A shorter live area erases the rest.
+        let out = text(screen.draw(&[], &frame(&["a"], Some((0, 1)))));
+        assert_eq!(
+            out,
+            "\x1b[?2026h\x1b[?25l\r\x1b[1B\x1b[J\x1b[1A\r\x1b[1C\x1b[?25h\x1b[?2026l"
+        );
+    }
+
+    #[test]
+    fn history_goes_above_the_live_area() {
+        let mut screen = Screen::new(20, 10);
+        screen.draw(&[], &frame(&["live"], None));
+        let out = text(screen.draw(&["done".into()], &frame(&["live"], None)));
+        assert_eq!(
+            out,
+            "\x1b[?2026h\x1b[?25l\r\x1b[Jdone\x1b[0m\r\n\x1b[Jlive\x1b[0m\r\x1b[?2026l"
+        );
+    }
+
+    #[test]
+    fn long_lines_count_as_several_rows() {
+        let mut screen = Screen::new(10, 10);
+        // 25 columns → 3 rows; the caret line starts on row 3.
+        screen.draw(&[], &frame(&[&"x".repeat(25), "> ab"], Some((1, 2))));
+        let out = text(screen.clear());
+        assert_eq!(out, "\r\x1b[3A\x1b[J\x1b[?25h");
+    }
+
+    #[test]
+    fn resize_recounts_rows_after_the_terminal_rewraps() {
+        let mut screen = Screen::new(10, 10);
+        screen.draw(&[], &frame(&[&"x".repeat(10), "> ab"], Some((1, 2))));
+        screen.resize(5, 10);
+        // The 10-column line now takes 2 rows.
+        assert_eq!(text(screen.clear()), "\r\x1b[2A\x1b[J\x1b[?25h");
+    }
+
+    #[test]
+    fn tall_live_areas_keep_their_bottom_lines() {
+        let mut screen = Screen::new(10, 4);
+        let out = text(screen.draw(&[], &frame(&["1", "2", "3", "4", "5"], Some((4, 0)))));
+        assert!(out.contains("3\x1b[0m\r\n4\x1b[0m\r\n5"), "{out:?}");
+        assert!(!out.contains('1') && !out.contains("2\x1b"), "{out:?}");
+    }
+
+    #[test]
+    fn widths_ignore_styles_and_count_wide_characters() {
+        assert_eq!(width_of("\x1b[1;36mab\x1b[0m"), 2);
+        assert_eq!(width_of("日本"), 4);
+        assert_eq!(rows("", 10), 1);
+        assert_eq!(rows(&"x".repeat(10), 10), 1);
+        assert_eq!(rows(&"x".repeat(11), 10), 2);
+    }
+
+    #[test]
+    fn clean_removes_escapes_and_shows_bidi_overrides() {
+        assert_eq!(clean("\x1b[31mred\x1b[0m"), "red");
+        assert_eq!(clean("a\x1b]52;c;ZXZpbA==\x07b"), "ab");
+        assert_eq!(clean("a\x1b]0;title\x1b\\b"), "ab");
+        assert_eq!(clean("x\r\ny\u{7}"), "x\ny");
+        assert_eq!(clean("\tab\tc"), "    ab  c");
+        assert_eq!(clean("ls \u{202e}txt.exe"), "ls <U+202E>txt.exe");
+    }
+
+    #[test]
+    fn fit_cuts_with_an_ellipsis() {
+        assert_eq!(fit("abcdef", 4), "abc…");
+        assert_eq!(fit("abc", 4), "abc");
+    }
+}

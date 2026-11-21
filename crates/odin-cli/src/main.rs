@@ -1,7 +1,8 @@
 //! `odin`: entry point for every Odin surface.
 //!
-//! Today: `odin exec` (headless turn) and `odin sessions`. The terminal UI
-//! (M2) and protocol servers (M5) come next; see `docs/PLAN.md` §8.
+//! `odin` starts the terminal UI, `odin exec` runs one headless turn, and
+//! `odin sessions` lists sessions. Protocol servers come later; see
+//! `docs/PLAN.md` §8.
 
 use std::io::{IsTerminal, Read, Write};
 use std::path::PathBuf;
@@ -22,6 +23,8 @@ use odin_protocol::{Event, Item, StopReason};
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
+    #[command(flatten)]
+    common: Common,
 }
 
 #[derive(Subcommand)]
@@ -40,6 +43,19 @@ enum Command {
 struct ExecArgs {
     /// The prompt. Use `-` to read it from stdin.
     prompt: String,
+    /// Print every event as one JSON line on stdout.
+    #[arg(long)]
+    json: bool,
+    /// Also print model reasoning summaries (to stderr).
+    #[arg(long)]
+    reasoning: bool,
+    #[command(flatten)]
+    common: Common,
+}
+
+/// Options for every surface that runs turns.
+#[derive(clap::Args)]
+struct Common {
     /// anthropic, openai (any OpenAI-compatible API), or ollama.
     /// Default: anthropic if ANTHROPIC_API_KEY is set, else openai if
     /// OPENAI_API_KEY is set.
@@ -64,12 +80,6 @@ struct ExecArgs {
     /// Deny rule; deny always wins. Repeatable.
     #[arg(long = "deny", value_name = "RULE")]
     deny: Vec<String>,
-    /// Print every event as one JSON line on stdout.
-    #[arg(long)]
-    json: bool,
-    /// Also print model reasoning summaries (to stderr).
-    #[arg(long)]
-    reasoning: bool,
     /// Continue a session: its id or the path of its log file.
     #[arg(long)]
     resume: Option<String>,
@@ -81,19 +91,69 @@ struct ExecArgs {
     cd: Option<PathBuf>,
 }
 
+/// Everything a surface needs to run turns.
+struct Setup {
+    engine: Engine,
+    thread: Thread,
+    cwd: PathBuf,
+    data: Option<PathBuf>,
+    secret_vars: Vec<String>,
+}
+
+impl Common {
+    fn setup(&self) -> Result<Setup, String> {
+        let cwd = match &self.cd {
+            Some(dir) => dir.clone(),
+            None => std::env::current_dir().map_err(|error| error.to_string())?,
+        }
+        .canonicalize()
+        .map_err(|error| format!("bad working directory: {error}"))?;
+        let (provider, secret_vars) = provider(self)?;
+        let mode = Mode::parse(&self.mode).ok_or_else(|| {
+            format!(
+                "unknown mode `{}` (use read-only, ask, accept-edits, or full)",
+                self.mode
+            )
+        })?;
+        let parse = |rules: &[String]| -> Result<Vec<Rule>, String> {
+            rules.iter().map(|rule| Rule::parse(rule)).collect()
+        };
+        let guard = Guard::new(cwd.clone(), mode, parse(&self.allow)?, parse(&self.deny)?);
+        let engine = Engine::new(provider, guard);
+        let data = (!self.no_log).then(data_dir);
+        let mut thread = match &self.resume {
+            Some(target) => {
+                let path = if target.ends_with(".jsonl") {
+                    PathBuf::from(target)
+                } else {
+                    data_dir().join("sessions").join(format!("{target}.jsonl"))
+                };
+                Thread::resume(path, data.as_deref()).map_err(|error| error.to_string())?
+            }
+            None => Thread::new(cwd.clone(), engine.provider().model(), data.as_deref())
+                .map_err(|error| error.to_string())?,
+        };
+        thread.scrub_env(secret_vars.clone());
+        Ok(Setup {
+            engine,
+            thread,
+            cwd,
+            data,
+            secret_vars,
+        })
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let Some(command) = cli.command else {
-        eprintln!("The terminal UI is not built yet. Try: odin exec \"your prompt\"");
-        return ExitCode::from(2);
-    };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("tokio runtime");
-    let result = match command {
-        Command::Exec(args) => runtime.block_on(exec(*args)),
-        Command::Sessions { limit } => sessions(limit),
+    let result = match cli.command {
+        None => runtime.block_on(tui(cli.common)),
+        Some(Command::Exec(args)) => runtime.block_on(exec(*args)),
+        Some(Command::Sessions { limit }) => sessions(limit),
     };
     match result {
         Ok(code) => code,
@@ -102,6 +162,48 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The terminal UI: the engine and the UI run on one thread and talk
+/// through protocol channels.
+async fn tui(common: Common) -> Result<ExitCode, String> {
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return Err("the terminal UI needs a terminal; for scripts use `odin exec`".into());
+    }
+    let Setup {
+        engine,
+        thread,
+        cwd,
+        data,
+        secret_vars,
+    } = common.setup()?;
+    let model = engine.provider().model().to_owned();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let shown_cwd = match home.as_deref().and_then(|home| cwd.strip_prefix(home).ok()) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => cwd.display().to_string(),
+    };
+    let config = odin_tui::Config {
+        context_window: odin_llm::model_info(&model).map(|info| info.context_window),
+        model: model.clone(),
+        mode: engine.mode().name().to_owned(),
+        cwd: shown_cwd,
+    };
+    let new_thread = || {
+        let mut thread = Thread::new(cwd.clone(), &model, data.as_deref())?;
+        thread.scrub_env(secret_vars.clone());
+        Ok(thread)
+    };
+    let (ops_tx, ops_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
+    let server = odin_core::serve(&engine, thread, new_thread, ops_rx, events_tx);
+    let ui = odin_tui::run(config, ops_tx, events_rx);
+    let ((), result) = tokio::join!(server, ui);
+    let exit = result.map_err(|error| format!("terminal: {error}"))?;
+    if data.is_some() && !exit.thread_id.is_empty() {
+        println!("Resume this session: odin --resume {}", exit.thread_id);
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
@@ -114,40 +216,9 @@ async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
     } else {
         args.prompt.clone()
     };
-    let cwd = match &args.cd {
-        Some(dir) => dir.clone(),
-        None => std::env::current_dir().map_err(|error| error.to_string())?,
-    }
-    .canonicalize()
-    .map_err(|error| format!("bad working directory: {error}"))?;
-
-    let (provider, secret_vars) = provider(&args)?;
-    let mode = Mode::parse(&args.mode).ok_or_else(|| {
-        format!(
-            "unknown mode `{}` (use read-only, ask, accept-edits, or full)",
-            args.mode
-        )
-    })?;
-    let parse = |rules: &[String]| -> Result<Vec<Rule>, String> {
-        rules.iter().map(|rule| Rule::parse(rule)).collect()
-    };
-    let guard = Guard::new(cwd.clone(), mode, parse(&args.allow)?, parse(&args.deny)?);
-    let engine = Engine::new(provider, guard);
-
-    let data = (!args.no_log).then(data_dir);
-    let mut thread = match &args.resume {
-        Some(target) => {
-            let path = if target.ends_with(".jsonl") {
-                PathBuf::from(target)
-            } else {
-                data_dir().join("sessions").join(format!("{target}.jsonl"))
-            };
-            Thread::resume(path, data.as_deref()).map_err(|error| error.to_string())?
-        }
-        None => Thread::new(cwd, engine.provider().model(), data.as_deref())
-            .map_err(|error| error.to_string())?,
-    };
-    thread.scrub_env(secret_vars);
+    let Setup {
+        engine, mut thread, ..
+    } = args.common.setup()?;
 
     let mut client = ExecClient {
         json: args.json,
@@ -168,7 +239,7 @@ async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
         && let Some(path) = thread.log_path()
     {
         client.note(&format!(
-            "session {} · resume with: odin exec --resume {} \"...\"",
+            "session {} · resume with: odin --resume {}",
             thread.id,
             path.file_stem()
                 .and_then(|stem| stem.to_str())
@@ -185,7 +256,7 @@ async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
 
 /// Builds the provider and lists the env vars that hold its secret, so tool
 /// processes never see them.
-fn provider(args: &ExecArgs) -> Result<(Provider, Vec<String>), String> {
+fn provider(args: &Common) -> Result<(Provider, Vec<String>), String> {
     let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
     let name = match args.provider.as_deref() {
         Some(name) => name.to_owned(),
