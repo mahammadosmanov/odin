@@ -1,0 +1,19 @@
+protocol_version: "codex-starter-0.1.0"
+project_name: "Odin"
+stage: "implementation"
+profile: "P1"
+canonical:
+  protocol: ".rps/PROTOCOL.md"
+  state: ".rps/STATE.md"
+  memory: ".rps/MEMORY.md"
+  prd: "docs/PLAN.md"
+  architecture: "docs/PLAN.md"
+  decisions: "docs/PLAN.md#10-decisions-adr-lite"
+  risks: "docs/PLAN.md#12-risks"
+  verification: "cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test"
+commands:
+  verify: "cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test"
+permissions:
+  auto_commit: true  # owner instruction 2026-11-22: local checkpoint commits allowed
+  auto_push: false
+  auto_deploy: false
