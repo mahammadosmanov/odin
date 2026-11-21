@@ -1,6 +1,181 @@
 //! Model provider clients for Odin.
 //!
-//! Every provider stream is decoded here and normalized into one event type,
-//! so the agent loop never sees provider-specific wire formats.
+//! Every provider stream is decoded here and normalized into one
+//! [`Response`] plus live [`StreamEvent`]s, so the agent loop never sees
+//! provider-specific wire formats.
 
+mod anthropic;
+mod http;
+mod openai_chat;
+mod scripted;
 pub mod sse;
+
+use std::time::Duration;
+
+use odin_protocol::{Message, StopReason, ToolSpec, Usage};
+
+pub use anthropic::Anthropic;
+pub use openai_chat::OpenAiChat;
+pub use scripted::Scripted;
+
+/// One model call: everything the provider needs, borrowed from the thread.
+#[derive(Debug, Clone, Copy)]
+pub struct Request<'a> {
+    pub system: &'a str,
+    pub messages: &'a [Message],
+    pub tools: &'a [ToolSpec],
+}
+
+/// The finished assistant message of one model call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Response {
+    pub message: Message,
+    pub stop: StopReason,
+    pub usage: Usage,
+}
+
+/// Live output while a model call streams.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamEvent {
+    Text(String),
+    Reasoning(String),
+    /// A tool call started; its input arrives with the final [`Response`].
+    ToolCall {
+        id: String,
+        name: String,
+    },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("HTTP {status}: {body}")]
+    Http {
+        status: u16,
+        body: String,
+        retry_after: Option<Duration>,
+    },
+    #[error("provider error ({kind}): {message}")]
+    Api { kind: String, message: String },
+    #[error("network error: {0}")]
+    Network(#[from] reqwest::Error),
+    #[error("no data from the provider for {0:?}")]
+    Idle(Duration),
+    #[error("unexpected stream data: {0}")]
+    Decode(String),
+    #[error("{0}")]
+    Config(String),
+}
+
+impl Error {
+    /// True when the same request may succeed if sent again later.
+    pub fn is_retryable(&self) -> bool {
+        match self {
+            Self::Http { status, .. } => matches!(status, 408 | 409 | 429 | 500..=599),
+            Self::Api { kind, .. } => {
+                matches!(
+                    kind.as_str(),
+                    "overloaded_error" | "rate_limit_error" | "api_error"
+                )
+            }
+            Self::Network(error) => error.is_connect() || error.is_timeout(),
+            Self::Idle(_) => true,
+            Self::Decode(_) | Self::Config(_) => false,
+        }
+    }
+}
+
+/// A configured model provider. An enum, not a trait object: the set of
+/// providers is small and known, and this keeps calls simple and static.
+#[derive(Debug)]
+pub enum Provider {
+    Anthropic(Anthropic),
+    OpenAiChat(OpenAiChat),
+    Scripted(Scripted),
+}
+
+impl Provider {
+    /// Streams one model call. `on_event` receives live output; the result
+    /// holds the complete assistant message.
+    pub async fn stream(
+        &self,
+        request: &Request<'_>,
+        on_event: &mut (dyn FnMut(StreamEvent) + Send),
+    ) -> Result<Response, Error> {
+        match self {
+            Self::Anthropic(provider) => provider.stream(request, on_event).await,
+            Self::OpenAiChat(provider) => provider.stream(request, on_event).await,
+            Self::Scripted(provider) => provider.stream(request, on_event),
+        }
+    }
+
+    /// Provider family name, used to decide which opaque blocks to replay.
+    pub fn family(&self) -> &'static str {
+        match self {
+            Self::Anthropic(_) => anthropic::FAMILY,
+            Self::OpenAiChat(_) => openai_chat::FAMILY,
+            Self::Scripted(_) => "scripted",
+        }
+    }
+
+    pub fn model(&self) -> &str {
+        match self {
+            Self::Anthropic(provider) => provider.model(),
+            Self::OpenAiChat(provider) => provider.model(),
+            Self::Scripted(_) => "scripted",
+        }
+    }
+}
+
+/// What Odin knows about a model. Unknown models get conservative defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelInfo {
+    pub id: &'static str,
+    pub context_window: u64,
+    /// Largest `max_tokens` the model accepts, when known.
+    pub max_output: Option<u32>,
+    /// Accepts `thinking: {type: "adaptive"}` and `output_config.effort`.
+    pub adaptive_thinking: bool,
+}
+
+/// Source: the `claude-api` skill model table (cached 2026-09-25); see
+/// `docs/research_notes/Odin agent harness design/anthropic_api_constraints.md`.
+const KNOWN_MODELS: &[ModelInfo] = &[
+    ModelInfo {
+        id: "claude-opus-5-5",
+        context_window: 1_000_000,
+        max_output: Some(128_000),
+        adaptive_thinking: true,
+    },
+    ModelInfo {
+        id: "claude-sonnet-5-5",
+        context_window: 1_000_000,
+        max_output: Some(128_000),
+        adaptive_thinking: true,
+    },
+    ModelInfo {
+        id: "claude-fable-5-1",
+        context_window: 1_000_000,
+        max_output: Some(128_000),
+        adaptive_thinking: true,
+    },
+    ModelInfo {
+        id: "claude-haiku-4-5",
+        context_window: 200_000,
+        max_output: None,
+        adaptive_thinking: false,
+    },
+];
+
+/// Looks up a model by exact id.
+pub fn model_info(id: &str) -> Option<ModelInfo> {
+    KNOWN_MODELS.iter().copied().find(|model| model.id == id)
+}
+
+/// Output budget per call: 64K for long-output models (streaming makes that
+/// safe), else 16K, which the claude-api skill names as a safe default.
+pub fn default_max_tokens(model: &str) -> u32 {
+    match model_info(model).and_then(|info| info.max_output) {
+        Some(max) => max.min(64_000),
+        None => 16_000,
+    }
+}
