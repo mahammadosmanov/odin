@@ -187,8 +187,11 @@ pub enum Item {
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
     /// A thread is active: at the start and after [`Op::NewThread`].
+    /// `items` is the conversation so far when the thread is resumed.
     ThreadStarted {
         thread_id: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        items: Vec<Item>,
     },
     TurnStarted {
         turn_id: String,

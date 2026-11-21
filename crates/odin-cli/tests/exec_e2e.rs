@@ -219,3 +219,40 @@ fn bad_key_fails_cleanly() {
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("HTTP 401"));
 }
+
+#[test]
+fn continue_picks_the_latest_session_in_this_directory() {
+    let data = tempfile::tempdir().unwrap();
+    let here = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let (url, bodies) = serve(vec![
+        message(&[("text", "first answer".into())], "end_turn"),
+        message(&[("text", "second answer".into())], "end_turn"),
+    ]);
+    let run = |dir: &std::path::Path, extra: &[&str], prompt: &str| {
+        Command::new(env!("CARGO_BIN_EXE_odin"))
+            .args(["exec", "--provider", "anthropic", "--base-url", &url, "-C"])
+            .arg(dir)
+            .args(extra)
+            .arg(prompt)
+            .env("ANTHROPIC_API_KEY", "fake-key")
+            .env("XDG_DATA_HOME", data.path())
+            .output()
+            .unwrap()
+    };
+    assert!(run(here.path(), &[], "first question").status.success());
+    let none = run(elsewhere.path(), &["--continue"], "x");
+    assert_eq!(none.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&none.stderr).contains("no session to continue"));
+    let second = run(here.path(), &["--continue"], "second question");
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let body: serde_json::Value = serde_json::from_str(&bodies.lock().unwrap()[1]).unwrap();
+    let messages = body["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 3);
+    assert_eq!(messages[1]["content"][0]["text"], "first answer");
+    assert_eq!(messages[2]["content"][0]["text"], "second question");
+}

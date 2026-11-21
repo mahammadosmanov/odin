@@ -18,7 +18,7 @@ pub use odin_protocol::{Answer, ApprovalRequest};
 use odin_protocol::{Event, Item, Message, Part, Role, StopReason, ToolSpec, Usage};
 use odin_tools::{Output, Tool};
 
-pub use context::{instruction_files, preamble};
+pub use context::{instruction_files, preamble, strip_preamble};
 pub use guard::{Decision, Guard, Mode, Rule};
 pub use server::serve;
 use session::{Entry, SessionLog};
@@ -587,6 +587,53 @@ impl Thread {
 
     pub fn log_path(&self) -> Option<&Path> {
         self.log.as_ref().map(SessionLog::path)
+    }
+
+    /// The conversation so far as display items, for a client that opens
+    /// an existing thread. Tool calls carry their results.
+    pub fn items(&self) -> Vec<Item> {
+        let results: std::collections::HashMap<&str, (&str, bool)> = self
+            .messages
+            .iter()
+            .flat_map(|message| &message.content)
+            .filter_map(|part| match part {
+                Part::ToolResult {
+                    call_id,
+                    content,
+                    is_error,
+                } => Some((call_id.as_str(), (content.as_str(), *is_error))),
+                _ => None,
+            })
+            .collect();
+        let mut items = Vec::new();
+        for (index, message) in self.messages.iter().enumerate() {
+            for part in &message.content {
+                items.push(match (message.role, part) {
+                    (Role::User, Part::Text { text }) if index == 0 => Item::UserMessage {
+                        text: strip_preamble(text).to_owned(),
+                    },
+                    (Role::User, Part::Text { text }) => Item::UserMessage { text: text.clone() },
+                    (Role::Assistant, Part::Text { text }) => {
+                        Item::AgentMessage { text: text.clone() }
+                    }
+                    (Role::Assistant, Part::Reasoning { text, .. }) if !text.is_empty() => {
+                        Item::Reasoning { text: text.clone() }
+                    }
+                    (Role::Assistant, Part::ToolCall { id, name, input }) => {
+                        let result = results.get(id.as_str());
+                        Item::ToolCall {
+                            name: name.clone(),
+                            subject: subject(name, input),
+                            input: input.clone(),
+                            output: result.map(|(content, _)| (*content).to_owned()),
+                            is_error: result.is_some_and(|(_, is_error)| *is_error),
+                        }
+                    }
+                    _ => continue,
+                });
+            }
+        }
+        items
     }
 
     /// Appends a message. A user message right after another user message

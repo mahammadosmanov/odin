@@ -26,6 +26,7 @@ pub async fn serve(
     };
     say(Event::ThreadStarted {
         thread_id: thread.id.clone(),
+        items: thread.items(),
     });
     loop {
         let text = match queue.pop_front() {
@@ -39,6 +40,7 @@ pub async fn serve(
                             thread = next;
                             say(Event::ThreadStarted {
                                 thread_id: thread.id.clone(),
+                                items: Vec::new(),
                             });
                         }
                         Err(error) => say(Event::Error {

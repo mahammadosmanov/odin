@@ -45,6 +45,23 @@ pub fn preamble(cwd: &Path) -> String {
     out
 }
 
+/// The user's own text of a thread's first message, without the preamble.
+pub fn strip_preamble(text: &str) -> &str {
+    let Some(rest) = text
+        .strip_prefix("<environment>\n")
+        .and_then(|rest| rest.split_once("</environment>"))
+        .map(|(_, rest)| rest)
+    else {
+        return text;
+    };
+    if let Some(input) = rest.strip_prefix("\n\n") {
+        return input;
+    }
+    rest.strip_prefix("\n<project_instructions>\n")
+        .and_then(|rest| rest.split_once("</project_instructions>\n\n"))
+        .map_or(text, |(_, input)| input)
+}
+
 /// The global file first, then each directory from the repository root (or
 /// `cwd` outside a repository) down to `cwd`.
 pub fn instruction_files(global_dir: &Path, cwd: &Path) -> Vec<(PathBuf, String)> {
@@ -77,6 +94,16 @@ fn git_root(cwd: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strip_preamble_returns_the_user_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = format!("{}\n\nfix </environment> bug", preamble(dir.path()));
+        assert_eq!(strip_preamble(&first), "fix </environment> bug");
+        let with_files = "<environment>\nx\n</environment>\n<project_instructions>\nrules\n</project_instructions>\n\nhi";
+        assert_eq!(strip_preamble(with_files), "hi");
+        assert_eq!(strip_preamble("plain"), "plain");
+    }
 
     #[test]
     fn instruction_chain_from_root_to_cwd() {

@@ -24,6 +24,8 @@ pub struct Config {
 const MODES: &[&str] = &["ask", "accept-edits", "read-only"];
 const SPINNER: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 const PREVIEW_LINES: usize = 12;
+/// Items of a resumed conversation shown at start.
+const RESUME_ITEMS: usize = 30;
 
 const HELP: &[&str] = &[
     "enter send (steers a running turn) · tab queue for after the turn",
@@ -134,7 +136,10 @@ impl App {
 
     pub fn on_event(&mut self, event: Event) {
         match event {
-            Event::ThreadStarted { thread_id } => self.thread_id = thread_id,
+            Event::ThreadStarted { thread_id, items } => {
+                self.thread_id = thread_id;
+                self.replay(items);
+            }
             Event::TurnStarted { .. } => self.running = Some(Instant::now()),
             Event::ItemStarted {
                 item: Item::UserMessage { text },
@@ -260,6 +265,38 @@ impl App {
                 }
             }
             Event::Error { message } => self.note(ERROR, &format!("✗ {message}")),
+        }
+    }
+
+    /// Shows the end of a resumed conversation, through the same paths as
+    /// live events. Reasoning is left out to keep scrollback short.
+    fn replay(&mut self, items: Vec<Item>) {
+        let skip = items.len().saturating_sub(RESUME_ITEMS);
+        if skip > 0 {
+            self.note(DIM, &format!("… {skip} earlier items"));
+        }
+        for (index, item) in items.into_iter().enumerate().skip(skip) {
+            let item_id = format!("resumed-{index}");
+            match item {
+                Item::AgentMessage { ref text } => {
+                    let text = text.clone();
+                    self.on_event(Event::ItemStarted {
+                        item_id: item_id.clone(),
+                        item: item.clone(),
+                    });
+                    self.on_event(Event::ItemDelta {
+                        item_id: item_id.clone(),
+                        delta: text,
+                    });
+                    self.on_event(Event::ItemCompleted { item_id, item });
+                }
+                Item::UserMessage { .. } => self.on_event(Event::ItemStarted { item_id, item }),
+                Item::ToolCall { .. } => self.on_event(Event::ItemCompleted { item_id, item }),
+                Item::Reasoning { .. } => {}
+            }
+        }
+        if skip > 0 || self.last != Block::Start {
+            self.note(DIM, "── resumed ──");
         }
     }
 
@@ -470,7 +507,13 @@ impl App {
         };
         let mut right = self.config.model.clone();
         if let Some(window) = self.config.context_window.filter(|window| *window > 0) {
-            right.push_str(&format!(" · {}% context", self.context * 100 / window));
+            let tenths = self.context * 1000 / window;
+            let percent = if tenths < 100 {
+                format!("{}.{}", tenths / 10, tenths % 10)
+            } else {
+                (tenths / 10).to_string()
+            };
+            right.push_str(&format!(" · {percent}% context"));
         }
         let input =
             self.total.input_tokens + self.total.cache_read_tokens + self.total.cache_write_tokens;

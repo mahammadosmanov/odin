@@ -81,8 +81,11 @@ struct Common {
     #[arg(long = "deny", value_name = "RULE")]
     deny: Vec<String>,
     /// Continue a session: its id or the path of its log file.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "continue_last")]
     resume: Option<String>,
+    /// Continue the most recent session in this directory.
+    #[arg(long = "continue")]
+    continue_last: bool,
     /// Do not write a session log.
     #[arg(long)]
     no_log: bool,
@@ -115,33 +118,65 @@ impl Common {
                 self.mode
             )
         })?;
-        let parse = |rules: &[String]| -> Result<Vec<Rule>, String> {
-            rules.iter().map(|rule| Rule::parse(rule)).collect()
-        };
-        let guard = Guard::new(cwd.clone(), mode, parse(&self.allow)?, parse(&self.deny)?);
-        let engine = Engine::new(provider, guard);
         let data = (!self.no_log).then(data_dir);
-        let mut thread = match &self.resume {
-            Some(target) => {
-                let path = if target.ends_with(".jsonl") {
-                    PathBuf::from(target)
-                } else {
-                    data_dir().join("sessions").join(format!("{target}.jsonl"))
-                };
+        let resume = match (&self.resume, self.continue_last) {
+            (Some(target), _) if target.ends_with(".jsonl") => Some(PathBuf::from(target)),
+            (Some(id), _) => Some(data_dir().join("sessions").join(format!("{id}.jsonl"))),
+            (None, true) => Some(
+                latest_session(&cwd)
+                    .ok_or_else(|| format!("no session to continue in {}", cwd.display()))?,
+            ),
+            (None, false) => None,
+        };
+        let mut thread = match resume {
+            Some(path) => {
                 Thread::resume(path, data.as_deref()).map_err(|error| error.to_string())?
             }
-            None => Thread::new(cwd.clone(), engine.provider().model(), data.as_deref())
+            None => Thread::new(cwd, provider.model(), data.as_deref())
                 .map_err(|error| error.to_string())?,
         };
         thread.scrub_env(secret_vars.clone());
+        // A resumed thread keeps its own directory; the guard must judge
+        // paths against the same directory the tools use.
+        let parse = |rules: &[String]| -> Result<Vec<Rule>, String> {
+            rules.iter().map(|rule| Rule::parse(rule)).collect()
+        };
+        let guard = Guard::new(
+            thread.cwd.clone(),
+            mode,
+            parse(&self.allow)?,
+            parse(&self.deny)?,
+        );
         Ok(Setup {
-            engine,
+            engine: Engine::new(provider, guard),
+            cwd: thread.cwd.clone(),
             thread,
-            cwd,
             data,
             secret_vars,
         })
     }
+}
+
+/// The newest logged session that ran in `cwd`. Ids sort by time.
+fn latest_session(cwd: &std::path::Path) -> Option<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(data_dir().join("sessions"))
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+        .collect();
+    files.sort();
+    files.into_iter().rev().find(|path| {
+        let Ok(file) = std::fs::File::open(path) else {
+            return false;
+        };
+        let mut header = String::new();
+        let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(file), &mut header);
+        matches!(
+            serde_json::from_str::<Entry>(&header),
+            Ok(Entry::Header { cwd: logged, .. }) if logged == cwd
+        )
+    })
 }
 
 fn main() -> ExitCode {
@@ -438,14 +473,6 @@ fn first_line(text: &str, max: usize) -> String {
     }
 }
 
-/// The user's own text of a first message, without the environment preamble.
-fn strip_preamble(text: &str) -> &str {
-    ["</project_instructions>\n\n", "</environment>\n\n"]
-        .iter()
-        .find_map(|end| text.rfind(end).map(|at| &text[at + end.len()..]))
-        .unwrap_or(text)
-}
-
 fn stop_label(stop: &StopReason) -> String {
     match stop {
         StopReason::EndTurn => "done".into(),
@@ -489,7 +516,7 @@ fn sessions(limit: usize) -> Result<ExitCode, String> {
                     cwd = c.display().to_string();
                 }
                 Entry::Message { message } if prompt.is_empty() => {
-                    prompt = first_line(strip_preamble(&message.text()), 60);
+                    prompt = first_line(odin_core::strip_preamble(&message.text()), 60);
                 }
                 _ => {}
             }

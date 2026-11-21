@@ -340,7 +340,48 @@ fn footer_shows_mode_model_context_and_cache() {
     let wide = plain(app.frame().lines.last().unwrap());
     assert!(wide.starts_with("ask · shift+tab mode · /help"), "{wide}");
     assert!(
-        footer.ends_with("claude-opus-5-5 · 4% context · cache 75%"),
+        footer.ends_with("claude-opus-5-5 · 4.1% context · cache 75%"),
         "{footer}"
     );
+}
+
+#[test]
+fn resumed_threads_show_their_last_items() {
+    let mut app = app();
+    let mut items = vec![Item::UserMessage { text: "old".into() }; 40];
+    items.push(Item::Reasoning {
+        text: "hidden".into(),
+    });
+    items.push(Item::ToolCall {
+        name: "read".into(),
+        subject: "a.txt".into(),
+        input: "{}".into(),
+        output: Some("No matches.".into()),
+        is_error: false,
+    });
+    items.push(Item::AgentMessage {
+        text: "line one\nline two".into(),
+    });
+    app.on_event(Event::ThreadStarted {
+        thread_id: "t".into(),
+        items,
+    });
+    let history: Vec<String> = app.take_history().iter().map(|line| plain(line)).collect();
+    assert_eq!(history[1], "… 13 earlier items");
+    assert!(!history.iter().any(|line| line.contains("hidden")));
+    let end = &history[history.len() - 8..];
+    assert_eq!(
+        end,
+        [
+            "",
+            "✓ read a.txt",
+            "  │ No matches.",
+            "",
+            "line one",
+            "line two",
+            "",
+            "── resumed ──"
+        ]
+    );
+    assert!(!app.running());
 }
