@@ -1,6 +1,6 @@
 # Odin — build plan
 
-Status: planning complete, M0 started. Updated 2026-11-22.
+Status: M0 and M1 done (headless core, `odin exec`); M2 (terminal UI) next. Updated 2026-11-22.
 RPS stage: planning → implementation. Profile: P1 (personal tool, one owner,
 no external users yet; provisional).
 
@@ -104,30 +104,30 @@ Each principle comes from the research. Section 3 shows how the code obeys it.
 
 | Source | Idea Odin takes | Odin feature | Milestone |
 |---|---|---|---|
-| Codex | Rust core, single binary, protocol crate with no logic, core as library | crate layout (§4.1) | M0 |
-| Codex | Thread / Turn / Item events with started → delta → completed; server-initiated approvals; JSON-RPC over stdio / WebSocket | Odin protocol (§4.3) | M1–M5 |
-| Codex | Stateless requests, append-only prompt, context changes as appended messages, byte-identical prefix test | request assembly (§4.5) | M1 |
-| Codex | Sandbox mode and approval policy as two separate axes; prefix rules; network proxy; pre-main hardening | Heimdall guard (§4.8) | M4 |
-| Codex | `apply_patch` (V4A) context-anchored multi-file patches | edit tool for OpenAI models | M3 |
-| Claude Code | `Tool(specifier)` rule grammar; mode cycle on one key; settings precedence managed > CLI > local > project > user | permissions + config | M1–M2 |
-| Claude Code | Hooks: JSON on stdin, exit 2 blocks, JSON decisions, `updatedInput` | hooks (10 events) | M3 |
+| Codex | Rust core, single binary, protocol crate with no logic, core as library | crate layout (§4.1) | M0 ✓ |
+| Codex | Thread / Turn / Item events with started → delta → completed; server-initiated approvals; JSON-RPC over stdio / WebSocket | Odin protocol (§4.3) | M1 ✓ – M6 |
+| Codex | Stateless requests, append-only prompt, context changes as appended messages, byte-identical prefix test | request assembly (§4.5) | M1 ✓ |
+| Codex | Sandbox mode and approval policy as two separate axes; prefix rules; network proxy; pre-main hardening | Heimdall guard (§4.8) | M1 ✓ (rules) / M4 (sandbox) |
+| Codex | `apply_patch` (V4A) context-anchored multi-file patches | edit tool for OpenAI models | M5 |
+| Claude Code | `Tool(specifier)` rule grammar; mode cycle on one key; settings precedence managed > CLI > local > project > user | permissions + config | M1 ✓ – M2 |
+| Claude Code | Hooks: JSON on stdin, exit 2 blocks, JSON decisions, `updatedInput` | hooks (10 events) | M5 |
 | Claude Code | Checkpoints: restore code, conversation, or both | rewind | M4 |
-| Claude Code | Skills absorb slash commands; plugins as bundles; status line as external command | skills, commands, status line | M3 |
+| Claude Code | Skills absorb slash commands; plugins as bundles; status line as external command | skills, commands, status line | M5 |
 | Claude Code | Classic (scrollback) and fullscreen renderers | TUI modes (§5) | M2 |
-| Pi | 4 core tools and a system prompt under 1,000 tokens | small default tool set and prompt | M1 |
+| Pi | 4 core tools and a system prompt under 1,000 tokens | small default tool set and prompt | M1 ✓ |
 | Pi | Session tree (fork, branch) | Yggdrasil session tree | M2 |
-| mini-swe-agent | A bash-only agent class of about 100 lines reports over 74% on SWE-bench Verified (self-reported) | keep the loop tiny | M1 |
-| Aider | Repo map with graph ranking under a token budget; architect/editor split | optional repo-map tool; Mímir oracle | M6+ |
-| Amp | Handoff instead of lossy compaction: draft a new thread from a goal | `/handoff` (step 3 of the compaction ladder) | M3 |
-| OpenCode / Crush | Client/server split; `serve` mode shared by several clients | `odin serve` | M5 |
-| Goose | Declarative, shareable, schedulable recipes; ACP mode used by its desktop app | recipes + Draupnir schedules; ACP | M5, M7 |
-| OpenHands | Event-sourced state; pluggable workspaces (local, Docker, Kubernetes) | event log + executor trait | M1, M4 |
-| Hermes | One core for CLI, gateway, cron, ACP; bounded Markdown memory; FTS5 session search | memory + search + gateway | M7 |
-| OpenClaw | Typed WebSocket protocol with handshake and idempotency keys; device pairing; secrets swapped in by a host proxy | app-server security; secret proxy | M5, M4 |
+| mini-swe-agent | A bash-only agent class of about 100 lines reports over 74% on SWE-bench Verified (self-reported) | keep the loop tiny | M1 ✓ |
+| Aider | Repo map with graph ranking under a token budget; architect/editor split | optional repo-map tool; Mímir oracle | M7 |
+| Amp | Handoff instead of lossy compaction: draft a new thread from a goal | `/handoff` (step 3 of the compaction ladder) | M5 |
+| OpenCode / Crush | Client/server split; `serve` mode shared by several clients | `odin serve` | M6 |
+| Goose | Declarative, shareable, schedulable recipes; ACP mode used by its desktop app | recipes + Draupnir schedules; ACP | M6, M7 |
+| OpenHands | Event-sourced state; pluggable workspaces (local, Docker, Kubernetes) | event log + executor trait | M1 ✓, M4 |
+| Hermes | One core for CLI, gateway, cron, ACP; bounded Markdown memory; FTS5 session search | memory + search + gateway | M7–M8 |
+| OpenClaw | Typed WebSocket protocol with handshake and idempotency keys; device pairing; secrets swapped in by a host proxy | app-server security; secret proxy | M6, M4 |
 | Letta | Labeled, size-capped memory blocks | memory index limits | M7 |
-| Manus / Anthropic | KV-cache hit rate as the key metric; file system as memory; keep errors in context | metrics + spill-to-file | M1–M3 |
+| Manus / Anthropic | KV-cache hit rate as the key metric; file system as memory; keep errors in context | metrics + spill-to-file | M1 ✓ (spill) – M3 (metrics) |
 | Toad / pi-tui | Diff-based frame rendering with synchronized output (DEC 2026) | renderer | M2 |
-| Zed / ACP | Agent Client Protocol: any ACP editor can drive Odin | `odin acp` | M5 |
+| Zed / ACP | Agent Client Protocol: any ACP editor can drive Odin | `odin acp` | M6 |
 
 Sources: rows summarize [Notes: claude_code_and_codex; alternative_harnesses;
 general_agents_and_security; ui_ux_patterns; harness_engineering_principles;
@@ -393,7 +393,8 @@ which already uses the ravens idea), and a Claude Code plugin. crates.io names
 names: Bifrost (a popular LLM gateway), Huginn (agent automation), Mímir
 (Grafana; an AI coding agent), Muninn (an MCP memory database), Skuld (malware).
 Consequence: keep `publish = false`; decide a public name before any release
-(section 11).
+(section 11). Never use Bifröst or Skuld. A glossary of themed names lives in
+`docs/GLOSSARY.md`.
 
 ---
 
@@ -413,11 +414,11 @@ Claude Code binary ≈ 364 MB.
 | Q5 | Frame render time with 10,000 transcript lines | < 4 ms; no full-screen clears during streaming | M2 |
 | Q6 | Harness overhead per tool call (excluding the tool) | < 2 ms | M1 |
 | Q7 | Prompt-prefix stability between consecutive requests | 100% byte-prefix in tests | M1 |
-| Q8 | Cache hit rate on a 20-turn scripted session (real API, manual run) | > 80% of input tokens | M3 |
+| Q8 | Cache hit rate on a 20-turn session (real API, owner's run) | > 80% of input tokens | M3 |
 | Q9 | Copy of any transcript text | byte-exact (round-trip test) | M2 |
 | Q10 | Sandbox escape tests (write outside workspace, network without allowlist) | 0 passes | M4 |
 | Q11 | Secrets in logs or model context (test fixtures with fake keys) | 0 found | M4 |
-| Q12 | Regression eval suite | ≥ 95% pass^3 | M6 |
+| Q12 | Regression eval suite | ≥ 95% pass^3 | M3 |
 
 ---
 
@@ -430,15 +431,15 @@ Claude Code or Codex as the main implementer, with the owner reviewing
 
 | Milestone | Scope | Done when | Solo (estimate) | AI-assisted (estimate) |
 |---|---|---|---|---|
-| **M0 Foundation** | Workspace, lints, CI script, SSE parser, plan, RPS files | `cargo fmt`, `clippy -D warnings`, tests pass; plan merged | 2 days | 0.5 day |
-| **M1 Headless core** | protocol types; Anthropic + OpenAI-compatible providers; engine loop; 6 core tools; guard with rules and `dont-ask`; JSONL log; `odin exec` (text + JSON output); scripted mock provider | multi-turn tool loop passes against the mock; prefix-stability test passes; manual run against a real API by the owner | 3–4 weeks | 4–6 days |
-| **M2 Terminal UI** | ratatui client; inline + fullscreen renderer; streaming Markdown; approvals; diff view; footer; steer/queue/interrupt; resume picker; session tree basics | Q2–Q5, Q9 pass; daily use possible | 4–6 weeks | 1–2 weeks |
-| **M3 Context & extensions** | AGENTS.md/CLAUDE.md chain; skills + commands; hooks (10 events); compaction ladder; ravens; MCP client; Responses API provider; `apply_patch` | owner's skills and MCP servers work unchanged; compaction recall test passes | 4–6 weeks | 1–2 weeks |
-| **M4 Safety** | Seatbelt + bubblewrap sandbox; network proxy; secret stripping; protected paths; audit log; checkpoints / rewind | Q10, Q11 pass; rewind restores files and conversation | 3–4 weeks | 1 week |
-| **M5 Surfaces** | `odin serve` (stdio, WebSocket, Unix socket); ACP agent mode; generated client schemas; OTel export | Zed or Toad drives Odin over ACP; a second client attaches to a running thread | 2–3 weeks | 4–7 days |
-| **M6 Evals & performance** | `odin-eval` with record/replay, capability + regression suites, pass@k and pass^k, perf budgets in CI | Q12 passes; perf report generated per commit | 2–3 weeks | 4–7 days |
-| **M7 Personal agent** (optional) | Markdown memory with caps; FTS5 session search; Draupnir schedules; Ratatoskr gateway (one chat app) | one scheduled task and one chat channel work end to end | 4 weeks | 1–2 weeks |
-| **M8 Desktop** (optional) | Tauri 2 client of the protocol | desktop app runs a thread with approvals and diffs | 4–6 weeks | 1–2 weeks |
+| **M0 Foundation** ✓ | Workspace, lints, SSE parser, plan, RPS files | Done 2026-11-22: fmt, clippy `-D warnings`, tests pass | 2 days | 0.5 day |
+| **M1 Headless core** ✓ | protocol types; Anthropic + OpenAI-compatible providers; engine loop; 6 core tools; guard with rules; JSONL log + resume; `odin exec` (text + JSON); scripted provider | Done 2026-11-22: 57 tests incl. end-to-end over HTTP against a fake server; byte-prefix stability verified. Real-API run: not done yet (owner) | 3–4 weeks | 4–6 days |
+| **M2 Terminal UI** | ratatui client; inline renderer first (fullscreen next); streaming Markdown; approvals; diff view; footer (model, mode, context %, cost, cache %); steer/queue/interrupt; resume picker | Q2–Q5, Q9 pass; daily use possible | 4–6 weeks | 1–2 weeks |
+| **M3 Measure** | `odin-eval`: task format, record/replay, repeated trials with pass@k and pass^k, bash-only control mode; CI budgets for size, startup, memory | eval runner works on scripted tasks; owner runs the first real baseline; budgets enforced | 2–3 weeks | 4–7 days |
+| **M4 Safety** | Seatbelt (macOS) + bubblewrap/seccomp (Linux) sandbox; egress proxy with allowlist; secret stripping; protected paths; per-turn snapshots and rewind; audit log | Q10, Q11 pass; a planted-secret exfiltration test fails | 3–4 weeks | 1 week |
+| **M5 Context & compatibility** | skills (budgeted index + search); commands; hooks (10 events, hash trust); MCP via rmcp with tool-list hashing; compaction ladder; Responses API; `apply_patch` | the owner's ~500 skills load inside a fixed token budget; existing hook scripts run unchanged; compaction recall test passes | 4–6 weeks | 1–2 weeks |
+| **M6 Reach** | `odin serve` (stdio, WebSocket, Unix socket); ACP agent mode; generated client schemas; OTel spans | Zed or Toad drives Odin over ACP; a second client attaches to a running thread | 2–3 weeks | 4–7 days |
+| **M7 Scale out** | ravens (read-only subagents); one worktree per background agent; agent list (Hliðskjálf); Draupnir schedules; long-task template; Mímir oracle | subagent cost visible; parallel runs finish without conflicts | 3–4 weeks | 1–2 weeks |
+| **M8 Later** (optional) | Tauri 2 desktop; Wasmtime extensions; memory + FTS5 search; Ratatoskr gateway; A2A; Windows sandbox | each starts only when the protocol is stable | — | — |
 
 Order rule: do not start a milestone while the previous one has failing
 checks. Record each milestone's verification in `.rps/STATE.md`.
@@ -484,6 +485,8 @@ of `eventsource-stream` (last release 2022). Own text input widget instead of
 | D8 | No A2A in v1; OTel spans optional | A2A not needed for a local harness; OTel conventions still "Development" [Notes: protocols_and_extensibility §4] | — | Decided |
 | D9 | Sessions as a tree (fork = new file pointing to parent) | Rewind/fork UX; append-only rule [Notes: ui_ux_patterns §2] | Linear sessions | Decided |
 | D10 | Approval mode and sandbox are separate settings | Codex model [Notes: claude_code_and_codex §5] | One combined "trust level" | Decided |
+| D11 | Keep functional crate names (`odin-core`, `odin-llm`, …); plain-English commands and labels; Norse names only for a few features, always with a plain label; publish (if ever) as "Odin agent harness" | Code and docs are read by agents and new contributors; plain names need no glossary. The report recommends `odin-<norse>` crate names, mainly because they are free on crates.io; that matters only for publishing, and `publish = false` | `odin-<norse>` crate names (report §"Norse names fit crates") | Decided; revisit before any crates.io release |
+| D12 | Build the terminal UI (M2) before the eval runner (M3) | The report orders evals first because harness changes break quality silently. Real-model evals need the owner's API key and budget approval, which the autonomous build cannot use; the scripted test suite guards loop invariants until then. A usable TUI lets the owner try Odin and run the first baseline | Evals first (report phase 0) | Decided 2026-11-22; evals move ahead of any prompt or default tuning |
 
 ---
 
