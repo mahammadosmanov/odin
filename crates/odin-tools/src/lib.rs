@@ -1,0 +1,574 @@
+//! Odin's built-in tools: `read`, `write`, `edit`, `bash`, `grep`, `glob`.
+//!
+//! A small, general tool set is always loaded (Pi ships four tools; see
+//! `docs/PLAN.md` §3). Each tool validates its input, keeps its output short,
+//! and saves long output to a file the model can read later.
+//!
+//! Tools do not decide permissions: the engine's guard does that before a
+//! tool runs. Tools only enforce correctness rules, such as "read a file
+//! before you change it".
+
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
+
+use odin_protocol::ToolSpec;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::json;
+
+mod search;
+
+/// Output longer than this is cut, and the full text is saved to a file.
+const OUTPUT_LIMIT: usize = 40_000;
+const READ_LINES: usize = 2_000;
+const LINE_CHARS: usize = 2_000;
+const BASH_TIMEOUT_MS: u64 = 120_000;
+const BASH_TIMEOUT_MAX_MS: u64 = 600_000;
+
+/// Per-thread state that tools share.
+#[derive(Debug)]
+pub struct Context {
+    pub cwd: PathBuf,
+    /// Long outputs are saved here (created on demand).
+    pub spill_dir: PathBuf,
+    /// Environment variables removed from child processes, for example the
+    /// variable that holds Odin's own provider key.
+    pub scrub_env: Vec<String>,
+    seen: Mutex<HashMap<PathBuf, Stamp>>,
+}
+
+/// File state when the agent last read or wrote it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    modified: Option<SystemTime>,
+    len: u64,
+}
+
+impl Context {
+    pub fn new(cwd: PathBuf, spill_dir: PathBuf) -> Self {
+        Self {
+            cwd,
+            spill_dir,
+            scrub_env: Vec::new(),
+            seen: Mutex::default(),
+        }
+    }
+
+    fn remember(&self, path: &Path) {
+        if let Some(stamp) = stamp(path) {
+            self.seen
+                .lock()
+                .expect("lock")
+                .insert(path.to_owned(), stamp);
+        }
+    }
+
+    /// Errors unless the agent read `path` and the file did not change since.
+    fn check_fresh(&self, path: &Path) -> Result<(), String> {
+        let seen = self.seen.lock().expect("lock").get(path).copied();
+        match seen {
+            None => Err(format!(
+                "Read {} before you change it.",
+                display(&self.cwd, path)
+            )),
+            Some(seen) if Some(seen) != stamp(path) => Err(format!(
+                "{} changed since you last read it. Read it again.",
+                display(&self.cwd, path)
+            )),
+            Some(_) => Ok(()),
+        }
+    }
+}
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some(Stamp {
+        modified: meta.modified().ok(),
+        len: meta.len(),
+    })
+}
+
+/// The result of one tool call, as the model will see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Output {
+    pub content: String,
+    pub is_error: bool,
+}
+
+impl Output {
+    fn ok(content: impl Into<String>) -> Self {
+        Self {
+            content: content.into(),
+            is_error: false,
+        }
+    }
+
+    fn error(content: impl Into<String>) -> Self {
+        Self {
+            content: content.into(),
+            is_error: true,
+        }
+    }
+}
+
+/// The built-in tools.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tool {
+    Read,
+    Write,
+    Edit,
+    Bash,
+    Grep,
+    Glob,
+}
+
+impl Tool {
+    pub const ALL: [Tool; 6] = [
+        Tool::Read,
+        Tool::Write,
+        Tool::Edit,
+        Tool::Bash,
+        Tool::Grep,
+        Tool::Glob,
+    ];
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|tool| tool.name() == name)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Tool::Read => "read",
+            Tool::Write => "write",
+            Tool::Edit => "edit",
+            Tool::Bash => "bash",
+            Tool::Grep => "grep",
+            Tool::Glob => "glob",
+        }
+    }
+
+    /// Read-only tools can run at the same time as each other.
+    pub fn read_only(self) -> bool {
+        matches!(self, Tool::Read | Tool::Grep | Tool::Glob)
+    }
+
+    pub fn spec(self) -> ToolSpec {
+        let (description, schema) = match self {
+            Tool::Read => (
+                "Read a text file. Returns numbered lines. Paths may be absolute or relative to the working directory. Use offset and limit for large files.",
+                json!({"type": "object", "properties": {
+                    "path": {"type": "string"},
+                    "offset": {"type": "integer", "description": "First line to return (1-based)."},
+                    "limit": {"type": "integer", "description": "Maximum lines to return (default 2000)."}
+                }, "required": ["path"]}),
+            ),
+            Tool::Write => (
+                "Create a file or replace its whole content. To change part of an existing file, use edit. You must read an existing file before you overwrite it.",
+                json!({"type": "object", "properties": {
+                    "path": {"type": "string"},
+                    "content": {"type": "string"}
+                }, "required": ["path", "content"]}),
+            ),
+            Tool::Edit => (
+                "Replace exact text in a file you have read. old_string must match the file exactly (including whitespace) and be unique, unless replace_all is true. Include enough surrounding lines to make it unique.",
+                json!({"type": "object", "properties": {
+                    "path": {"type": "string"},
+                    "old_string": {"type": "string"},
+                    "new_string": {"type": "string"},
+                    "replace_all": {"type": "boolean"}
+                }, "required": ["path", "old_string", "new_string"]}),
+            ),
+            Tool::Bash => (
+                "Run a bash command in the working directory. stdout and stderr are combined. Default timeout 120000 ms, maximum 600000 ms. Commands cannot read input; avoid interactive programs.",
+                json!({"type": "object", "properties": {
+                    "command": {"type": "string"},
+                    "timeout_ms": {"type": "integer"}
+                }, "required": ["command"]}),
+            ),
+            Tool::Grep => (
+                "Search file contents with a regular expression (Rust regex syntax). Respects .gitignore and skips hidden and binary files. Returns path:line:text matches.",
+                json!({"type": "object", "properties": {
+                    "pattern": {"type": "string"},
+                    "path": {"type": "string", "description": "File or directory to search (default: working directory)."},
+                    "glob": {"type": "string", "description": "Only search files whose path matches this glob, for example *.rs."},
+                    "ignore_case": {"type": "boolean"},
+                    "max_results": {"type": "integer", "description": "Default 200."}
+                }, "required": ["pattern"]}),
+            ),
+            Tool::Glob => (
+                "Find files by glob pattern, for example **/*.rs. Respects .gitignore and skips hidden files. Newest files first.",
+                json!({"type": "object", "properties": {
+                    "pattern": {"type": "string"},
+                    "path": {"type": "string", "description": "Directory to search (default: working directory)."}
+                }, "required": ["pattern"]}),
+            ),
+        };
+        ToolSpec {
+            name: self.name().into(),
+            description: description.into(),
+            input_schema: schema,
+        }
+    }
+
+    /// The main path or command the call acts on, for permission checks and
+    /// display. Returns `None` when the input is not valid.
+    pub fn subject(self, input: &str) -> Option<String> {
+        let value: serde_json::Value = serde_json::from_str(input).ok()?;
+        let field = match self {
+            Tool::Bash => "command",
+            Tool::Grep | Tool::Glob => "path",
+            Tool::Read | Tool::Write | Tool::Edit => "path",
+        };
+        value[field].as_str().map(str::to_owned)
+    }
+
+    /// Runs the tool. `input` is the raw JSON text from the model.
+    pub async fn run(self, input: &str, call_id: &str, ctx: &Context) -> Output {
+        let output = match self {
+            Tool::Read => match parse(input) {
+                Ok(input) => read(input, ctx).await,
+                Err(error) => error,
+            },
+            Tool::Write => match parse(input) {
+                Ok(input) => write(input, ctx).await,
+                Err(error) => error,
+            },
+            Tool::Edit => match parse(input) {
+                Ok(input) => edit(input, ctx).await,
+                Err(error) => error,
+            },
+            Tool::Bash => match parse(input) {
+                Ok(input) => bash(input, ctx).await,
+                Err(error) => error,
+            },
+            Tool::Grep => match parse(input) {
+                Ok(input) => search::grep(input, ctx).await,
+                Err(error) => error,
+            },
+            Tool::Glob => match parse(input) {
+                Ok(input) => search::glob(input, ctx).await,
+                Err(error) => error,
+            },
+        };
+        cap(output, call_id, ctx)
+    }
+}
+
+fn parse<T: DeserializeOwned>(input: &str) -> Result<T, Output> {
+    serde_json::from_str(input).map_err(|error| {
+        Output::error(format!(
+            "Invalid input ({error}). Raw input: {}",
+            truncate_chars(input, 500)
+        ))
+    })
+}
+
+/// Cuts long output and saves the full text to a file the model can read.
+fn cap(output: Output, call_id: &str, ctx: &Context) -> Output {
+    if output.content.len() <= OUTPUT_LIMIT {
+        return output;
+    }
+    let name: String = call_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let path = ctx.spill_dir.join(format!("{name}.txt"));
+    let saved = std::fs::create_dir_all(&ctx.spill_dir)
+        .and_then(|()| std::fs::write(&path, &output.content))
+        .is_ok();
+    let head = floor_char(&output.content, OUTPUT_LIMIT / 2);
+    let tail = ceil_char(&output.content, output.content.len() - OUTPUT_LIMIT / 2);
+    let omitted = tail - head;
+    let note = if saved {
+        format!(
+            "\n[... {omitted} bytes omitted. Full output: {} ...]\n",
+            path.display()
+        )
+    } else {
+        format!("\n[... {omitted} bytes omitted ...]\n")
+    };
+    Output {
+        content: format!(
+            "{}{note}{}",
+            &output.content[..head],
+            &output.content[tail..]
+        ),
+        is_error: output.is_error,
+    }
+}
+
+fn floor_char(text: &str, mut index: usize) -> usize {
+    while !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
+fn ceil_char(text: &str, mut index: usize) -> usize {
+    while !text.is_char_boundary(index) {
+        index += 1;
+    }
+    index
+}
+
+fn truncate_chars(text: &str, max: usize) -> &str {
+    match text.char_indices().nth(max) {
+        Some((index, _)) => &text[..index],
+        None => text,
+    }
+}
+
+/// Resolves a model-given path against `cwd`: expands `~/`, removes `.` and
+/// `..` lexically, then resolves symlinks in the longest existing prefix.
+pub fn resolve_path(cwd: &Path, raw: &str) -> PathBuf {
+    let raw = match raw.strip_prefix("~/") {
+        Some(rest) => std::env::var_os("HOME")
+            .map(|home| PathBuf::from(home).join(rest))
+            .unwrap_or_else(|| PathBuf::from(raw)),
+        None => PathBuf::from(raw),
+    };
+    let joined = if raw.is_absolute() {
+        raw
+    } else {
+        cwd.join(raw)
+    };
+    let mut clean = PathBuf::new();
+    for component in joined.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                clean.pop();
+            }
+            other => clean.push(other),
+        }
+    }
+    let mut existing = clean.as_path();
+    let mut rest = Vec::new();
+    while !existing.exists() {
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_owned());
+                existing = parent;
+            }
+            _ => break,
+        }
+    }
+    let mut resolved = existing
+        .canonicalize()
+        .unwrap_or_else(|_| existing.to_owned());
+    resolved.extend(rest.iter().rev());
+    resolved
+}
+
+/// Path as shown to the model: relative inside `cwd`, absolute outside.
+fn display(cwd: &Path, path: &Path) -> String {
+    path.strip_prefix(cwd).unwrap_or(path).display().to_string()
+}
+
+fn is_binary(bytes: &[u8]) -> bool {
+    bytes.iter().take(8_000).any(|&byte| byte == 0)
+}
+
+#[derive(Deserialize)]
+struct ReadInput {
+    path: String,
+    offset: Option<usize>,
+    limit: Option<usize>,
+}
+
+async fn read(input: ReadInput, ctx: &Context) -> Output {
+    let path = resolve_path(&ctx.cwd, &input.path);
+    if path.is_dir() {
+        return Output::error(format!(
+            "{} is a directory. Use glob to list files.",
+            display(&ctx.cwd, &path)
+        ));
+    }
+    let bytes = match tokio::fs::read(&path).await {
+        Ok(bytes) => bytes,
+        Err(error) => return Output::error(format!("Cannot read {}: {error}", input.path)),
+    };
+    if is_binary(&bytes) {
+        return Output::error(format!("{} is a binary file.", input.path));
+    }
+    ctx.remember(&path);
+    let text = String::from_utf8_lossy(&bytes);
+    if text.is_empty() {
+        return Output::ok("(empty file)");
+    }
+    let start = input.offset.unwrap_or(1).max(1);
+    let limit = input.limit.unwrap_or(READ_LINES).max(1);
+    let total = text.lines().count();
+    let mut out = String::new();
+    for (number, line) in text.lines().enumerate().skip(start - 1).take(limit) {
+        let line = truncate_chars(line, LINE_CHARS);
+        out.push_str(&format!("{:>6}\t{line}\n", number + 1));
+    }
+    let shown_to = (start - 1 + limit).min(total);
+    if start > total {
+        return Output::error(format!("offset {start} is past the end ({total} lines)."));
+    }
+    if shown_to < total {
+        out.push_str(&format!(
+            "[{} more lines. Continue with offset {}.]\n",
+            total - shown_to,
+            shown_to + 1
+        ));
+    }
+    Output::ok(out)
+}
+
+#[derive(Deserialize)]
+struct WriteInput {
+    path: String,
+    content: String,
+}
+
+async fn write(input: WriteInput, ctx: &Context) -> Output {
+    let path = resolve_path(&ctx.cwd, &input.path);
+    if path.exists() {
+        if let Err(message) = ctx.check_fresh(&path) {
+            return Output::error(message);
+        }
+    } else if let Some(parent) = path.parent()
+        && let Err(error) = tokio::fs::create_dir_all(parent).await
+    {
+        return Output::error(format!("Cannot create {}: {error}", parent.display()));
+    }
+    if let Err(error) = tokio::fs::write(&path, &input.content).await {
+        return Output::error(format!("Cannot write {}: {error}", input.path));
+    }
+    ctx.remember(&path);
+    Output::ok(format!(
+        "Wrote {} bytes to {}.",
+        input.content.len(),
+        display(&ctx.cwd, &path)
+    ))
+}
+
+#[derive(Deserialize)]
+struct EditInput {
+    path: String,
+    old_string: String,
+    new_string: String,
+    #[serde(default)]
+    replace_all: bool,
+}
+
+async fn edit(input: EditInput, ctx: &Context) -> Output {
+    let path = resolve_path(&ctx.cwd, &input.path);
+    if let Err(message) = ctx.check_fresh(&path) {
+        return Output::error(message);
+    }
+    if input.old_string.is_empty() {
+        return Output::error("old_string is empty. Use write to create a file.");
+    }
+    if input.old_string == input.new_string {
+        return Output::error("old_string and new_string are the same.");
+    }
+    let text = match tokio::fs::read_to_string(&path).await {
+        Ok(text) => text,
+        Err(error) => return Output::error(format!("Cannot read {}: {error}", input.path)),
+    };
+    let count = text.matches(&input.old_string).count();
+    let updated = match count {
+        0 => {
+            return Output::error(format!(
+                "old_string was not found in {}. Check whitespace and indentation, or read the file again.",
+                input.path
+            ));
+        }
+        1 => text.replacen(&input.old_string, &input.new_string, 1),
+        _ if input.replace_all => text.replace(&input.old_string, &input.new_string),
+        _ => {
+            return Output::error(format!(
+                "old_string occurs {count} times in {}. Add more context to make it unique, or set replace_all.",
+                input.path
+            ));
+        }
+    };
+    if let Err(error) = tokio::fs::write(&path, &updated).await {
+        return Output::error(format!("Cannot write {}: {error}", input.path));
+    }
+    ctx.remember(&path);
+    Output::ok(format!(
+        "Edited {} ({count} replacement{}).",
+        display(&ctx.cwd, &path),
+        if count == 1 { "" } else { "s" }
+    ))
+}
+
+#[derive(Deserialize)]
+struct BashInput {
+    command: String,
+    timeout_ms: Option<u64>,
+}
+
+async fn bash(input: BashInput, ctx: &Context) -> Output {
+    use tokio::io::AsyncReadExt;
+
+    let timeout = Duration::from_millis(
+        input
+            .timeout_ms
+            .unwrap_or(BASH_TIMEOUT_MS)
+            .min(BASH_TIMEOUT_MAX_MS),
+    );
+    let mut command = tokio::process::Command::new("bash");
+    command
+        // `exec 2>&1` merges stderr into stdout for the whole script, in order.
+        .arg("-c")
+        .arg(format!("exec 2>&1\n{}", input.command))
+        .current_dir(&ctx.cwd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .kill_on_drop(true);
+    for name in &ctx.scrub_env {
+        command.env_remove(name);
+    }
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => return Output::error(format!("Cannot start bash: {error}")),
+    };
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let mut buffer = Vec::new();
+    let finished = tokio::time::timeout(timeout, async {
+        stdout.read_to_end(&mut buffer).await?;
+        child.wait().await
+    })
+    .await;
+    let text = String::from_utf8_lossy(&buffer).into_owned();
+    match finished {
+        Ok(Ok(status)) if status.success() => Output::ok(if text.is_empty() {
+            "(no output)".to_owned()
+        } else {
+            text
+        }),
+        Ok(Ok(status)) => Output::ok(format!(
+            "{text}\n[exit code: {}]",
+            status
+                .code()
+                .map_or_else(|| "killed by signal".to_owned(), |code| code.to_string())
+        )),
+        Ok(Err(error)) => Output::error(format!("{text}\n[error: {error}]")),
+        Err(_) => {
+            if let Some(pid) = child.id() {
+                // Kill the whole process group, not only bash.
+                let _ = std::process::Command::new("kill")
+                    .args(["-KILL", &format!("-{pid}")])
+                    .status();
+            }
+            let _ = child.kill().await;
+            Output::error(format!(
+                "{text}\n[timed out after {} ms; process group killed]",
+                timeout.as_millis()
+            ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

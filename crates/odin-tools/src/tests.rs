@@ -1,0 +1,236 @@
+use super::*;
+
+fn setup() -> (tempfile::TempDir, Context) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let ctx = Context::new(root.clone(), root.join(".spill"));
+    (dir, ctx)
+}
+
+async fn run(tool: Tool, input: serde_json::Value, ctx: &Context) -> Output {
+    tool.run(&input.to_string(), "call_1", ctx).await
+}
+
+#[tokio::test]
+async fn read_numbers_lines_and_pages() {
+    let (_dir, ctx) = setup();
+    std::fs::write(ctx.cwd.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    let out = run(Tool::Read, json!({"path": "a.txt"}), &ctx).await;
+    assert_eq!(out.content, "     1\tone\n     2\ttwo\n     3\tthree\n");
+    let out = run(
+        Tool::Read,
+        json!({"path": "a.txt", "offset": 2, "limit": 1}),
+        &ctx,
+    )
+    .await;
+    assert_eq!(
+        out.content,
+        "     2\ttwo\n[1 more lines. Continue with offset 3.]\n"
+    );
+    assert!(
+        run(Tool::Read, json!({"path": "a.txt", "offset": 9}), &ctx)
+            .await
+            .is_error
+    );
+    assert!(run(Tool::Read, json!({"path": "."}), &ctx).await.is_error);
+    std::fs::write(ctx.cwd.join("b.bin"), [0u8, 1, 2]).unwrap();
+    assert!(
+        run(Tool::Read, json!({"path": "b.bin"}), &ctx)
+            .await
+            .is_error
+    );
+}
+
+#[tokio::test]
+async fn write_needs_a_fresh_read_to_overwrite() {
+    let (_dir, ctx) = setup();
+    let out = run(
+        Tool::Write,
+        json!({"path": "new/dir/f.txt", "content": "hi"}),
+        &ctx,
+    )
+    .await;
+    assert!(!out.is_error, "{}", out.content);
+    assert_eq!(
+        std::fs::read_to_string(ctx.cwd.join("new/dir/f.txt")).unwrap(),
+        "hi"
+    );
+
+    std::fs::write(ctx.cwd.join("old.txt"), "x").unwrap();
+    let out = run(
+        Tool::Write,
+        json!({"path": "old.txt", "content": "y"}),
+        &ctx,
+    )
+    .await;
+    assert!(
+        out.is_error && out.content.contains("Read old.txt"),
+        "{}",
+        out.content
+    );
+    run(Tool::Read, json!({"path": "old.txt"}), &ctx).await;
+    assert!(
+        !run(
+            Tool::Write,
+            json!({"path": "old.txt", "content": "y"}),
+            &ctx
+        )
+        .await
+        .is_error
+    );
+}
+
+#[tokio::test]
+async fn edit_replaces_unique_text_and_detects_stale_files() {
+    let (_dir, ctx) = setup();
+    let file = ctx.cwd.join("main.rs");
+    std::fs::write(&file, "let a = 1;\nlet b = 1;\n").unwrap();
+    let edit = |old: &str, new: &str, all: bool| json!({"path": "main.rs", "old_string": old, "new_string": new, "replace_all": all});
+
+    assert!(
+        run(Tool::Edit, edit("a = 1", "a = 2", false), &ctx)
+            .await
+            .is_error
+    ); // not read yet
+    run(Tool::Read, json!({"path": "main.rs"}), &ctx).await;
+    let out = run(Tool::Edit, edit("= 1", "= 3", false), &ctx).await;
+    assert!(
+        out.is_error && out.content.contains("2 times"),
+        "{}",
+        out.content
+    );
+    assert!(
+        !run(Tool::Edit, edit("a = 1", "a = 2", false), &ctx)
+            .await
+            .is_error
+    );
+    assert!(!run(Tool::Edit, edit("1;", "5;", true), &ctx).await.is_error);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "let a = 2;\nlet b = 5;\n"
+    );
+    assert!(
+        run(Tool::Edit, edit("missing", "x", false), &ctx)
+            .await
+            .is_error
+    );
+
+    // A change made outside the agent makes its view stale.
+    std::fs::write(&file, "changed elsewhere, longer\n").unwrap();
+    let out = run(Tool::Edit, edit("changed", "x", false), &ctx).await;
+    assert!(out.content.contains("changed since"), "{}", out.content);
+}
+
+#[tokio::test]
+async fn bash_merges_streams_reports_exit_codes_and_scrubs_env() {
+    let (_dir, mut ctx) = setup();
+    let out = run(
+        Tool::Bash,
+        json!({"command": "echo out; echo err >&2"}),
+        &ctx,
+    )
+    .await;
+    assert_eq!(out.content, "out\nerr\n");
+    let out = run(Tool::Bash, json!({"command": "exit 3"}), &ctx).await;
+    assert!(out.content.ends_with("[exit code: 3]"), "{}", out.content);
+
+    // env_remove affects only the child process, not this test process.
+    ctx.scrub_env = vec!["HOME".into()];
+    let out = run(
+        Tool::Bash,
+        json!({"command": "echo \"[${HOME:-unset}]\""}),
+        &ctx,
+    )
+    .await;
+    assert_eq!(out.content, "[unset]\n");
+}
+
+#[tokio::test]
+async fn bash_timeout_kills_the_process_group() {
+    let (_dir, ctx) = setup();
+    let started = std::time::Instant::now();
+    let out = run(
+        Tool::Bash,
+        json!({"command": "sleep 30 & sleep 30; echo never", "timeout_ms": 300}),
+        &ctx,
+    )
+    .await;
+    assert!(
+        out.is_error && out.content.contains("timed out"),
+        "{}",
+        out.content
+    );
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[tokio::test]
+async fn grep_and_glob_respect_gitignore() {
+    let (_dir, ctx) = setup();
+    std::fs::create_dir_all(ctx.cwd.join(".git")).unwrap();
+    std::fs::create_dir_all(ctx.cwd.join("src")).unwrap();
+    std::fs::create_dir_all(ctx.cwd.join("target")).unwrap();
+    std::fs::write(ctx.cwd.join(".gitignore"), "target/\n").unwrap();
+    std::fs::write(ctx.cwd.join("src/lib.rs"), "fn alpha() {}\nfn beta() {}\n").unwrap();
+    std::fs::write(ctx.cwd.join("src/notes.md"), "alpha notes\n").unwrap();
+    std::fs::write(ctx.cwd.join("target/gen.rs"), "fn alpha() {}\n").unwrap();
+
+    let out = run(Tool::Grep, json!({"pattern": "fn alpha"}), &ctx).await;
+    assert_eq!(out.content, "src/lib.rs:1:fn alpha() {}");
+    let out = run(
+        Tool::Grep,
+        json!({"pattern": "ALPHA", "ignore_case": true, "glob": "*.md"}),
+        &ctx,
+    )
+    .await;
+    assert_eq!(out.content, "src/notes.md:1:alpha notes");
+    let out = run(Tool::Grep, json!({"pattern": "zzz"}), &ctx).await;
+    assert_eq!(out.content, "No matches.");
+    assert!(
+        run(Tool::Grep, json!({"pattern": "("}), &ctx)
+            .await
+            .is_error
+    );
+
+    let out = run(Tool::Glob, json!({"pattern": "**/*.rs"}), &ctx).await;
+    assert_eq!(out.content, "src/lib.rs");
+}
+
+#[tokio::test]
+async fn long_output_is_cut_and_saved() {
+    let (_dir, ctx) = setup();
+    let out = run(
+        Tool::Bash,
+        json!({"command": "yes 0123456789 | head -n 10000"}),
+        &ctx,
+    )
+    .await;
+    assert!(out.content.len() < OUTPUT_LIMIT + 500);
+    assert!(out.content.contains("bytes omitted. Full output:"));
+    let saved = std::fs::read_to_string(ctx.spill_dir.join("call_1.txt")).unwrap();
+    assert_eq!(saved.len(), 110_000);
+}
+
+#[test]
+fn resolve_path_normalizes_and_follows_symlinks() {
+    let (_dir, ctx) = setup();
+    std::fs::create_dir_all(ctx.cwd.join("real")).unwrap();
+    std::os::unix::fs::symlink(ctx.cwd.join("real"), ctx.cwd.join("link")).unwrap();
+    assert_eq!(resolve_path(&ctx.cwd, "a/../b/./c"), ctx.cwd.join("b/c"));
+    assert_eq!(
+        resolve_path(&ctx.cwd, "link/new.txt"),
+        ctx.cwd.join("real/new.txt")
+    );
+    assert_eq!(
+        resolve_path(&ctx.cwd, "missing/../../outside"),
+        ctx.cwd.parent().unwrap().join("outside")
+    );
+}
+
+#[test]
+fn every_tool_has_a_valid_spec() {
+    for tool in Tool::ALL {
+        let spec = tool.spec();
+        assert_eq!(Tool::from_name(&spec.name), Some(tool));
+        assert_eq!(spec.input_schema["type"], "object");
+    }
+}
