@@ -234,3 +234,36 @@ fn every_tool_has_a_valid_spec() {
         assert_eq!(spec.input_schema["type"], "object");
     }
 }
+
+#[tokio::test]
+async fn dropping_a_running_command_kills_its_process_group() {
+    let (_dir, ctx) = setup();
+    let pid_file = ctx.cwd.join("child.pid");
+    let input = json!({"command": format!("sleep 30 & echo $! > {}; wait", pid_file.display())})
+        .to_string();
+    // Cancel the call (as an interrupted turn does) once the child exists.
+    let _ = tokio::time::timeout(Duration::from_secs(2), async {
+        let run = Tool::Bash.run(&input, "c", &ctx);
+        tokio::pin!(run);
+        loop {
+            tokio::select! {
+                _ = &mut run => break,
+                () = tokio::time::sleep(Duration::from_millis(50)) => {
+                    if pid_file.exists() { break; }
+                }
+            }
+        }
+    })
+    .await;
+    let pid = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .to_owned();
+    std::thread::sleep(Duration::from_millis(200));
+    let alive = std::process::Command::new("kill")
+        .args(["-0", &pid])
+        .status()
+        .unwrap()
+        .success();
+    assert!(!alive, "background child {pid} survived cancellation");
+}

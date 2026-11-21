@@ -1,0 +1,221 @@
+//! End-to-end: `odin exec` against a local fake Anthropic server over real
+//! HTTP. No API key and no network beyond 127.0.0.1.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+/// Builds one SSE response from (kind, payload) blocks.
+fn message(blocks: &[(&str, serde_json::Value)], stop: &str) -> String {
+    let mut events = vec![serde_json::json!({"type": "message_start", "message": {
+        "id": "msg", "type": "message", "role": "assistant", "model": "claude-opus-5-5",
+        "content": [], "stop_reason": null, "stop_sequence": null,
+        "usage": {"input_tokens": 100, "cache_creation_input_tokens": 10, "cache_read_input_tokens": 50, "output_tokens": 1}}})];
+    for (index, (kind, payload)) in blocks.iter().enumerate() {
+        let (start, deltas) = match *kind {
+            "text" => (
+                serde_json::json!({"type": "text", "text": ""}),
+                vec![serde_json::json!({"type": "text_delta", "text": payload})],
+            ),
+            "thinking" => (
+                serde_json::json!({"type": "thinking", "thinking": "", "signature": ""}),
+                vec![
+                    serde_json::json!({"type": "thinking_delta", "thinking": payload}),
+                    serde_json::json!({"type": "signature_delta", "signature": "sig"}),
+                ],
+            ),
+            _ => (
+                serde_json::json!({"type": "tool_use", "id": payload["id"], "name": payload["name"], "input": {}}),
+                vec![
+                    serde_json::json!({"type": "input_json_delta", "partial_json": payload["input"].to_string()}),
+                ],
+            ),
+        };
+        events.push(serde_json::json!({"type": "content_block_start", "index": index, "content_block": start}));
+        for delta in deltas {
+            events.push(
+                serde_json::json!({"type": "content_block_delta", "index": index, "delta": delta}),
+            );
+        }
+        events.push(serde_json::json!({"type": "content_block_stop", "index": index}));
+    }
+    events.push(serde_json::json!({"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": null}, "usage": {"output_tokens": 20}}));
+    events.push(serde_json::json!({"type": "message_stop"}));
+    events
+        .iter()
+        .map(|event| {
+            format!(
+                "event: {}\ndata: {event}\n\n",
+                event["type"].as_str().unwrap()
+            )
+        })
+        .collect()
+}
+
+/// Serves `responses` in order on a free port; returns the base URL and the
+/// request bodies received.
+fn serve(responses: Vec<String>) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&bodies);
+    std::thread::spawn(move || {
+        for (stream, response) in listener.incoming().zip(responses) {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0;
+            let mut key_ok = false;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let lower = line.to_ascii_lowercase();
+                if let Some(value) = lower.strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                key_ok |= lower.trim() == "x-api-key: fake-key";
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            seen.lock().unwrap().push(String::from_utf8(body).unwrap());
+            let status = if key_ok { "200 OK" } else { "401 Unauthorized" };
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{response}"
+            )
+            .unwrap();
+        }
+    });
+    (url, bodies)
+}
+
+#[test]
+fn exec_runs_a_tool_loop_over_http() {
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("hello.txt"), "hello from odin\n").unwrap();
+    let (url, bodies) = serve(vec![
+        message(
+            &[
+                ("thinking", "I should read the file.".into()),
+                ("text", "Reading it.".into()),
+                (
+                    "tool",
+                    serde_json::json!({"id": "toolu_1", "name": "read", "input": {"path": "hello.txt"}}),
+                ),
+            ],
+            "tool_use",
+        ),
+        message(&[("text", "It says hello from odin.".into())], "end_turn"),
+    ]);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_odin"))
+        .args([
+            "exec",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "-C",
+        ])
+        .arg(work.path())
+        .arg("What does hello.txt say?")
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert_eq!(stdout, "Reading it.\nIt says hello from odin.\n");
+    assert!(stderr.contains("› read hello.txt"), "{stderr}");
+    assert!(
+        stderr.contains("input 220 · cached 100 · output 40"),
+        "{stderr}"
+    );
+
+    let bodies = bodies.lock().unwrap();
+    assert_eq!(bodies.len(), 2);
+    // The first request is a byte prefix of the second (prompt cache).
+    let cut = bodies[0].rfind("],\"thinking\"").unwrap();
+    assert!(bodies[1].starts_with(&bodies[0][..cut]));
+    let second: serde_json::Value = serde_json::from_str(&bodies[1]).unwrap();
+    assert_eq!(second["messages"][1]["content"][0]["type"], "thinking");
+    assert_eq!(
+        second["messages"][2]["content"][0]["content"],
+        "     1\thello from odin\n"
+    );
+}
+
+#[test]
+fn exec_refuses_unapproved_shell_commands_and_reports_json() {
+    let work = tempfile::tempdir().unwrap();
+    let (url, bodies) = serve(vec![
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_1", "name": "bash", "input": {"command": "touch made-by-odin"}}),
+            )],
+            "tool_use",
+        ),
+        message(&[("text", "Could not run it.".into())], "end_turn"),
+    ]);
+    let output = Command::new(env!("CARGO_BIN_EXE_odin"))
+        .args([
+            "exec",
+            "--json",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "-C",
+        ])
+        .arg(work.path())
+        .arg("make a file")
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(!work.path().join("made-by-odin").exists());
+    let events: Vec<serde_json::Value> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events.first().unwrap()["event"], "turn_started");
+    assert_eq!(events.last().unwrap()["event"], "turn_completed");
+    let result = &serde_json::from_str::<serde_json::Value>(&bodies.lock().unwrap()[1]).unwrap()["messages"]
+        [2]["content"][0];
+    assert_eq!(result["is_error"], true);
+    assert!(
+        result["content"]
+            .as_str()
+            .unwrap()
+            .contains("did not allow")
+    );
+}
+
+#[test]
+fn bad_key_fails_cleanly() {
+    let (url, _) = serve(vec![String::new()]);
+    let output = Command::new(env!("CARGO_BIN_EXE_odin"))
+        .args([
+            "exec",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "hi",
+        ])
+        .env("ANTHROPIC_API_KEY", "wrong")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("HTTP 401"));
+}

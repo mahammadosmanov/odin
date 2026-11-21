@@ -1,15 +1,438 @@
-//! `odin` binary entry point.
+//! `odin`: entry point for every Odin surface.
+//!
+//! Today: `odin exec` (headless turn) and `odin sessions`. The terminal UI
+//! (M2) and protocol servers (M5) come next; see `docs/PLAN.md` §8.
 
-fn main() {
-    let mut args = std::env::args().skip(1);
-    match args.next().as_deref() {
-        Some("--version" | "-V") => println!("odin {}", env!("CARGO_PKG_VERSION")),
-        _ => {
-            eprintln!(
-                "odin {}: not implemented yet. See docs/PLAN.md.",
-                env!("CARGO_PKG_VERSION")
-            );
-            std::process::exit(2);
+use std::io::{IsTerminal, Read, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+use odin_core::session::{Entry, SessionLog, data_dir};
+use odin_core::{ApprovalRequest, Client, Engine, Guard, Mode, Rule, Thread};
+use odin_llm::{Anthropic, OpenAiChat, Provider};
+use odin_protocol::{Event, Item, StopReason};
+
+#[derive(Parser)]
+#[command(
+    name = "odin",
+    version,
+    about = "Odin: a fast, modular AI agent harness"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run one turn without a UI and print the result.
+    Exec(Box<ExecArgs>),
+    /// List recent sessions.
+    Sessions {
+        /// How many to show.
+        #[arg(short, long, default_value_t = 20)]
+        limit: usize,
+    },
+}
+
+#[derive(clap::Args)]
+struct ExecArgs {
+    /// The prompt. Use `-` to read it from stdin.
+    prompt: String,
+    /// anthropic, openai (any OpenAI-compatible API), or ollama.
+    /// Default: anthropic if ANTHROPIC_API_KEY is set, else openai if
+    /// OPENAI_API_KEY is set.
+    #[arg(long, env = "ODIN_PROVIDER")]
+    provider: Option<String>,
+    /// Model id. Default for anthropic: claude-opus-5-5.
+    #[arg(long, short, env = "ODIN_MODEL")]
+    model: Option<String>,
+    /// API base URL, for example http://localhost:11434/v1.
+    #[arg(long)]
+    base_url: Option<String>,
+    /// Reasoning effort for models that support it: low, medium, high, xhigh, max.
+    #[arg(long, default_value = "high")]
+    effort: String,
+    /// read-only, ask, accept-edits, or full. `exec` cannot ask, so actions
+    /// that need approval are refused unless a rule or mode allows them.
+    #[arg(long, default_value = "ask")]
+    mode: String,
+    /// Allow rule, for example 'bash(cargo test*)' or 'edit(src/**)'. Repeatable.
+    #[arg(long = "allow", value_name = "RULE")]
+    allow: Vec<String>,
+    /// Deny rule; deny always wins. Repeatable.
+    #[arg(long = "deny", value_name = "RULE")]
+    deny: Vec<String>,
+    /// Print every event as one JSON line on stdout.
+    #[arg(long)]
+    json: bool,
+    /// Also print model reasoning summaries (to stderr).
+    #[arg(long)]
+    reasoning: bool,
+    /// Continue a session: its id or the path of its log file.
+    #[arg(long)]
+    resume: Option<String>,
+    /// Do not write a session log.
+    #[arg(long)]
+    no_log: bool,
+    /// Working directory (default: the current directory).
+    #[arg(long, short = 'C')]
+    cd: Option<PathBuf>,
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let Some(command) = cli.command else {
+        eprintln!("The terminal UI is not built yet. Try: odin exec \"your prompt\"");
+        return ExitCode::from(2);
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let result = match command {
+        Command::Exec(args) => runtime.block_on(exec(*args)),
+        Command::Sessions { limit } => sessions(limit),
+    };
+    match result {
+        Ok(code) => code,
+        Err(message) => {
+            eprintln!("odin: {message}");
+            ExitCode::FAILURE
         }
     }
+}
+
+async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
+    let prompt = if args.prompt == "-" {
+        let mut text = String::new();
+        std::io::stdin()
+            .read_to_string(&mut text)
+            .map_err(|error| format!("cannot read stdin: {error}"))?;
+        text
+    } else {
+        args.prompt.clone()
+    };
+    let cwd = match &args.cd {
+        Some(dir) => dir.clone(),
+        None => std::env::current_dir().map_err(|error| error.to_string())?,
+    }
+    .canonicalize()
+    .map_err(|error| format!("bad working directory: {error}"))?;
+
+    let (provider, secret_vars) = provider(&args)?;
+    let mode = Mode::parse(&args.mode).ok_or_else(|| {
+        format!(
+            "unknown mode `{}` (use read-only, ask, accept-edits, or full)",
+            args.mode
+        )
+    })?;
+    let parse = |rules: &[String]| -> Result<Vec<Rule>, String> {
+        rules.iter().map(|rule| Rule::parse(rule)).collect()
+    };
+    let guard = Guard::new(cwd.clone(), mode, parse(&args.allow)?, parse(&args.deny)?);
+    let engine = Engine::new(provider, guard);
+
+    let data = (!args.no_log).then(data_dir);
+    let mut thread = match &args.resume {
+        Some(target) => {
+            let path = if target.ends_with(".jsonl") {
+                PathBuf::from(target)
+            } else {
+                data_dir().join("sessions").join(format!("{target}.jsonl"))
+            };
+            Thread::resume(path, data.as_deref()).map_err(|error| error.to_string())?
+        }
+        None => Thread::new(cwd, engine.provider().model(), data.as_deref())
+            .map_err(|error| error.to_string())?,
+    };
+    thread.scrub_env(secret_vars);
+
+    let mut client = ExecClient {
+        json: args.json,
+        reasoning: args.reasoning,
+        styled: std::io::stderr().is_terminal(),
+        line_open: false,
+        reasoning_items: Default::default(),
+    };
+    let stop = tokio::select! {
+        result = engine.run_turn(&mut thread, &prompt, &mut client) => result,
+        _ = tokio::signal::ctrl_c() => {
+            eprintln!("\nodin: interrupted");
+            return Ok(ExitCode::from(130));
+        }
+    };
+    if !args.json
+        && let Some(path) = thread.log_path()
+    {
+        client.note(&format!(
+            "session {} · resume with: odin exec --resume {} \"...\"",
+            thread.id,
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("?")
+        ));
+    }
+    Ok(match stop {
+        Ok(StopReason::EndTurn) => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::from(3),  // Stopped before a final answer.
+        Err(_) => ExitCode::FAILURE, // Already reported as an event.
+    })
+}
+
+/// Builds the provider and lists the env vars that hold its secret, so tool
+/// processes never see them.
+fn provider(args: &ExecArgs) -> Result<(Provider, Vec<String>), String> {
+    let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+    let name = match args.provider.as_deref() {
+        Some(name) => name.to_owned(),
+        None if env("ANTHROPIC_API_KEY").is_some() => "anthropic".into(),
+        None if env("OPENAI_API_KEY").is_some() => "openai".into(),
+        None => {
+            return Err(
+                "no provider configured. Set ANTHROPIC_API_KEY or OPENAI_API_KEY, or use --provider ollama --model <model>".into(),
+            );
+        }
+    };
+    let need_model = || {
+        args.model
+            .clone()
+            .ok_or_else(|| format!("--model is required for provider `{name}`"))
+    };
+    match name.as_str() {
+        "anthropic" => {
+            let key = env("ANTHROPIC_API_KEY").ok_or("ANTHROPIC_API_KEY is not set")?;
+            let model = args
+                .model
+                .clone()
+                .unwrap_or_else(|| "claude-opus-5-5".into());
+            let mut client = Anthropic::new(key, model).with_effort(Some(args.effort.clone()));
+            if let Some(url) = args.base_url.clone().or_else(|| env("ANTHROPIC_BASE_URL")) {
+                client = client.with_base_url(&url);
+            }
+            Ok((
+                Provider::Anthropic(client),
+                vec!["ANTHROPIC_API_KEY".into()],
+            ))
+        }
+        "openai" => {
+            let url = args
+                .base_url
+                .clone()
+                .or_else(|| env("OPENAI_BASE_URL"))
+                .unwrap_or_else(|| "https://api.openai.com/v1".into());
+            let client = OpenAiChat::new(&url, env("OPENAI_API_KEY"), need_model()?);
+            Ok((Provider::OpenAiChat(client), vec!["OPENAI_API_KEY".into()]))
+        }
+        "ollama" => {
+            let url = args
+                .base_url
+                .clone()
+                .unwrap_or_else(|| "http://localhost:11434/v1".into());
+            let client = OpenAiChat::new(&url, None, need_model()?);
+            Ok((Provider::OpenAiChat(client), Vec::new()))
+        }
+        other => Err(format!(
+            "unknown provider `{other}` (use anthropic, openai, or ollama)"
+        )),
+    }
+}
+
+/// Prints a turn for humans (stdout: the answer; stderr: activity) or as
+/// JSON lines. It never asks: actions that need approval are refused.
+struct ExecClient {
+    json: bool,
+    reasoning: bool,
+    styled: bool,
+    /// The answer text on stdout does not end with a newline yet.
+    line_open: bool,
+    reasoning_items: std::collections::HashSet<String>,
+}
+
+impl ExecClient {
+    fn note(&mut self, text: &str) {
+        if self.styled {
+            eprintln!("\x1b[2m{text}\x1b[0m");
+        } else {
+            eprintln!("{text}");
+        }
+    }
+
+    fn end_line(&mut self) {
+        if self.line_open {
+            println!();
+            self.line_open = false;
+        }
+    }
+}
+
+impl Client for ExecClient {
+    fn event(&mut self, event: Event) {
+        if self.json {
+            println!(
+                "{}",
+                serde_json::to_string(&event).expect("events serialize")
+            );
+            return;
+        }
+        match event {
+            Event::ItemStarted {
+                item: Item::ToolCall { name, input, .. },
+                ..
+            } => {
+                self.end_line();
+                let subject = serde_json::from_str::<serde_json::Value>(&input)
+                    .ok()
+                    .and_then(|value| {
+                        ["command", "path", "pattern"]
+                            .iter()
+                            .find_map(|field| value[*field].as_str().map(str::to_owned))
+                    })
+                    .unwrap_or_default();
+                self.note(&format!("› {name} {}", first_line(&subject, 100)));
+            }
+            Event::ItemCompleted {
+                item:
+                    Item::ToolCall {
+                        output: Some(output),
+                        is_error: true,
+                        ..
+                    },
+                ..
+            } => self.note(&format!("  ✗ {}", first_line(&output, 160))),
+            Event::ItemStarted {
+                item_id,
+                item: Item::Reasoning { .. },
+            } => {
+                self.reasoning_items.insert(item_id);
+            }
+            Event::ItemDelta { item_id, delta } if self.reasoning_items.contains(&item_id) => {
+                if self.reasoning {
+                    eprint!(
+                        "{}",
+                        if self.styled {
+                            format!("\x1b[2m{delta}\x1b[0m")
+                        } else {
+                            delta
+                        }
+                    );
+                }
+            }
+            Event::ItemDelta { delta, .. } => {
+                print!("{delta}");
+                let _ = std::io::stdout().flush();
+                self.line_open = !delta.ends_with('\n');
+            }
+            Event::ItemCompleted {
+                item: Item::Reasoning { .. },
+                ..
+            } if self.reasoning => eprintln!(),
+            Event::ItemCompleted {
+                item: Item::AgentMessage { .. },
+                ..
+            } => self.end_line(),
+            Event::TurnCompleted { stop, usage, .. } => {
+                self.end_line();
+                self.note(&format!(
+                    "[{} · input {} · cached {} · output {}]",
+                    stop_label(&stop),
+                    usage.input_tokens + usage.cache_write_tokens,
+                    usage.cache_read_tokens,
+                    usage.output_tokens
+                ));
+            }
+            Event::Error { message } => {
+                self.end_line();
+                eprintln!("error: {message}");
+            }
+            _ => {}
+        }
+    }
+
+    fn approve(&mut self, request: &ApprovalRequest) -> impl Future<Output = bool> + Send {
+        if !self.json {
+            self.end_line();
+            self.note(&format!(
+                "  ✗ not run: {} needs approval ({}). Allow it with --allow '{}({}*)' or --mode.",
+                request.tool,
+                request.reason,
+                request.tool,
+                first_line(&request.subject, 40)
+            ));
+        }
+        async { false }
+    }
+}
+
+fn first_line(text: &str, max: usize) -> String {
+    let line = text.lines().next().unwrap_or_default();
+    match line.char_indices().nth(max) {
+        Some((index, _)) => format!("{}…", &line[..index]),
+        None => line.to_owned(),
+    }
+}
+
+/// The user's own text of a first message, without the environment preamble.
+fn strip_preamble(text: &str) -> &str {
+    ["</project_instructions>\n\n", "</environment>\n\n"]
+        .iter()
+        .find_map(|end| text.rfind(end).map(|at| &text[at + end.len()..]))
+        .unwrap_or(text)
+}
+
+fn stop_label(stop: &StopReason) -> String {
+    match stop {
+        StopReason::EndTurn => "done".into(),
+        StopReason::ToolUse => "tool use".into(),
+        StopReason::MaxTokens => "output limit reached".into(),
+        StopReason::Refusal => "declined".into(),
+        StopReason::Interrupted => "interrupted".into(),
+        StopReason::RoundLimit => "round limit reached".into(),
+        StopReason::Other(other) => other.clone(),
+    }
+}
+
+/// Lists recent sessions, newest first (ids sort by time).
+fn sessions(limit: usize) -> Result<ExitCode, String> {
+    let dir = data_dir().join("sessions");
+    let mut files: Vec<PathBuf> = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    if files.is_empty() {
+        println!("No sessions yet ({}).", dir.display());
+        return Ok(ExitCode::SUCCESS);
+    }
+    files.sort();
+    for path in files.iter().rev().take(limit) {
+        let Ok((_, entries)) = SessionLog::open(path.clone()) else {
+            continue;
+        };
+        let (mut model, mut cwd, mut prompt) = (String::new(), String::new(), String::new());
+        for entry in &entries {
+            match entry {
+                Entry::Header {
+                    model: m, cwd: c, ..
+                } => {
+                    model.clone_from(m);
+                    cwd = c.display().to_string();
+                }
+                Entry::Message { message } if prompt.is_empty() => {
+                    prompt = first_line(strip_preamble(&message.text()), 60);
+                }
+                _ => {}
+            }
+        }
+        let id = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("?");
+        println!("{id}  {model}  {cwd}\n    {prompt}");
+    }
+    Ok(ExitCode::SUCCESS)
 }

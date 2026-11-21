@@ -533,6 +533,8 @@ async fn bash(input: BashInput, ctx: &Context) -> Output {
         Ok(child) => child,
         Err(error) => return Output::error(format!("Cannot start bash: {error}")),
     };
+    // If this future is dropped (turn interrupted), kill the whole group.
+    let mut group = GroupKiller(child.id());
     let mut stdout = child.stdout.take().expect("piped stdout");
     let mut buffer = Vec::new();
     let finished = tokio::time::timeout(timeout, async {
@@ -541,6 +543,9 @@ async fn bash(input: BashInput, ctx: &Context) -> Output {
     })
     .await;
     let text = String::from_utf8_lossy(&buffer).into_owned();
+    if matches!(finished, Ok(Ok(_))) {
+        group.0 = None; // Exited normally; nothing to clean up.
+    }
     match finished {
         Ok(Ok(status)) if status.success() => Output::ok(if text.is_empty() {
             "(no output)".to_owned()
@@ -555,17 +560,27 @@ async fn bash(input: BashInput, ctx: &Context) -> Output {
         )),
         Ok(Err(error)) => Output::error(format!("{text}\n[error: {error}]")),
         Err(_) => {
-            if let Some(pid) = child.id() {
-                // Kill the whole process group, not only bash.
-                let _ = std::process::Command::new("kill")
-                    .args(["-KILL", &format!("-{pid}")])
-                    .status();
-            }
+            drop(group); // Kill the whole process group, not only bash.
             let _ = child.kill().await;
             Output::error(format!(
                 "{text}\n[timed out after {} ms; process group killed]",
                 timeout.as_millis()
             ))
+        }
+    }
+}
+
+/// Kills a process group when dropped, unless disarmed.
+struct GroupKiller(Option<u32>);
+
+impl Drop for GroupKiller {
+    fn drop(&mut self) {
+        if let Some(pgid) = self.0.take() {
+            let _ = std::process::Command::new("kill")
+                .args(["-KILL", &format!("-{pgid}")])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
         }
     }
 }
