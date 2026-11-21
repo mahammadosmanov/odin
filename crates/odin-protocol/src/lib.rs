@@ -3,7 +3,8 @@
 //! Two groups live here:
 //! - the provider-neutral conversation model ([`Message`], [`Part`]) that the
 //!   engine stores in the append-only session log and sends to providers;
-//! - the [`Event`]s the engine sends to every client (TUI, `exec`, servers).
+//! - the [`Event`]s the engine sends to every client (TUI, `exec`, servers)
+//!   and the [`Op`]s clients send back.
 //!
 //! Serde only: no I/O and no logic, so every crate can depend on it.
 
@@ -149,6 +150,8 @@ pub enum StopReason {
     Interrupted,
     /// The turn hit Odin's tool-round limit.
     RoundLimit,
+    /// The turn failed; an `error` event says why.
+    Error,
     /// Any other provider value, kept as text.
     Other(String),
 }
@@ -168,6 +171,8 @@ pub enum Item {
     },
     ToolCall {
         name: String,
+        /// The command, path, or pattern the call acts on (may be empty).
+        subject: String,
         input: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output: Option<String>,
@@ -181,6 +186,10 @@ pub enum Item {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
+    /// A thread is active: at the start and after [`Op::NewThread`].
+    ThreadStarted {
+        thread_id: String,
+    },
     TurnStarted {
         turn_id: String,
     },
@@ -201,9 +210,62 @@ pub enum Event {
         stop: StopReason,
         usage: Usage,
     },
+    /// Token counts of one model call, for context and cache displays.
+    Usage {
+        usage: Usage,
+    },
+    /// The turn waits for an [`Op::Approve`] with this call id.
+    ApprovalRequested {
+        request: ApprovalRequest,
+    },
     Error {
         message: String,
     },
+}
+
+/// A permission question for the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalRequest {
+    pub call_id: String,
+    pub tool: String,
+    /// The command or path the call acts on.
+    pub subject: String,
+    /// Raw JSON input of the call.
+    pub input: String,
+    /// Why the guard asks.
+    pub reason: String,
+}
+
+/// The user's answer to an [`ApprovalRequest`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    AllowOnce,
+    /// Allow, and allow this exact action again without asking for the rest
+    /// of the session.
+    AllowSession,
+    /// Do not run it; the model gets an error result.
+    Deny,
+}
+
+/// Requests from a client to the engine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Op {
+    /// Starts a turn. While a turn runs, the text joins the conversation at
+    /// the next tool boundary (steering), or starts the next turn if the
+    /// model stops first.
+    Send { text: String },
+    /// Runs the text as its own turn after the current turn.
+    Queue { text: String },
+    /// Stops the current turn. Finished tool results are kept.
+    Interrupt,
+    /// Answers an [`Event::ApprovalRequested`].
+    Approve { call_id: String, answer: Answer },
+    /// Changes the approval mode: read-only, ask, accept-edits, or full.
+    SetMode { mode: String },
+    /// Starts a new thread (only between turns).
+    NewThread,
 }
 
 #[cfg(test)]
@@ -244,6 +306,7 @@ mod tests {
                 item_id: "t1".into(),
                 item: Item::ToolCall {
                     name: "bash".into(),
+                    subject: "ls".into(),
                     input: "{}".into(),
                     output: None,
                     is_error: false,
@@ -261,6 +324,15 @@ mod tests {
             Event::Error {
                 message: "boom".into(),
             },
+            Event::ApprovalRequested {
+                request: ApprovalRequest {
+                    call_id: "t1".into(),
+                    tool: "bash".into(),
+                    subject: "ls".into(),
+                    input: "{}".into(),
+                    reason: "runs a shell command".into(),
+                },
+            },
         ];
         for event in events {
             let json = serde_json::to_string(&event).unwrap();
@@ -270,6 +342,27 @@ mod tests {
                 "{json}"
             );
         }
+    }
+
+    #[test]
+    fn ops_round_trip_through_json() {
+        let ops = [
+            Op::Send { text: "hi".into() },
+            Op::Interrupt,
+            Op::Approve {
+                call_id: "t1".into(),
+                answer: Answer::AllowSession,
+            },
+            Op::SetMode { mode: "ask".into() },
+        ];
+        for op in ops {
+            let json = serde_json::to_string(&op).unwrap();
+            assert_eq!(serde_json::from_str::<Op>(&json).unwrap(), op, "{json}");
+        }
+        assert_eq!(
+            serde_json::to_string(&Op::Interrupt).unwrap(),
+            r#"{"op":"interrupt"}"#
+        );
     }
 
     #[test]

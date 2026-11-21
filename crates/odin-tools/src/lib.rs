@@ -216,12 +216,18 @@ impl Tool {
     /// display. Returns `None` when the input is not valid.
     pub fn subject(self, input: &str) -> Option<String> {
         let value: serde_json::Value = serde_json::from_str(input).ok()?;
-        let field = match self {
-            Tool::Bash => "command",
-            Tool::Grep | Tool::Glob => "path",
-            Tool::Read | Tool::Write | Tool::Edit => "path",
-        };
-        value[field].as_str().map(str::to_owned)
+        let text = |field: &str| value[field].as_str().map(str::to_owned);
+        match self {
+            Tool::Bash => text("command"),
+            Tool::Read | Tool::Write | Tool::Edit => text("path"),
+            Tool::Grep | Tool::Glob => {
+                let pattern = text("pattern")?;
+                Some(match text("path") {
+                    Some(path) => format!("{pattern} in {path}"),
+                    None => pattern,
+                })
+            }
+        }
     }
 
     /// Runs the tool. `input` is the raw JSON text from the model.

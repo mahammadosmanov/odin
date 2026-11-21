@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use odin_core::session::{Entry, SessionLog, data_dir};
-use odin_core::{ApprovalRequest, Client, Engine, Guard, Mode, Rule, Thread};
+use odin_core::{Answer, ApprovalRequest, Client, Engine, Guard, Mode, Rule, Thread};
 use odin_llm::{Anthropic, OpenAiChat, Provider};
 use odin_protocol::{Event, Item, StopReason};
 
@@ -156,13 +156,14 @@ async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
         line_open: false,
         reasoning_items: Default::default(),
     };
-    let stop = tokio::select! {
-        result = engine.run_turn(&mut thread, &prompt, &mut client) => result,
-        _ = tokio::signal::ctrl_c() => {
-            eprintln!("\nodin: interrupted");
-            return Ok(ExitCode::from(130));
+    let ctrl_c = async {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
         }
     };
+    let stop = engine
+        .run_turn(&mut thread, &prompt, &mut client, ctrl_c)
+        .await;
     if !args.json
         && let Some(path) = thread.log_path()
     {
@@ -176,6 +177,7 @@ async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
     }
     Ok(match stop {
         Ok(StopReason::EndTurn) => ExitCode::SUCCESS,
+        Ok(StopReason::Interrupted) => ExitCode::from(130),
         Ok(_) => ExitCode::from(3),  // Stopped before a final answer.
         Err(_) => ExitCode::FAILURE, // Already reported as an event.
     })
@@ -278,18 +280,10 @@ impl Client for ExecClient {
         }
         match event {
             Event::ItemStarted {
-                item: Item::ToolCall { name, input, .. },
+                item: Item::ToolCall { name, subject, .. },
                 ..
             } => {
                 self.end_line();
-                let subject = serde_json::from_str::<serde_json::Value>(&input)
-                    .ok()
-                    .and_then(|value| {
-                        ["command", "path", "pattern"]
-                            .iter()
-                            .find_map(|field| value[*field].as_str().map(str::to_owned))
-                    })
-                    .unwrap_or_default();
                 self.note(&format!("› {name} {}", first_line(&subject, 100)));
             }
             Event::ItemCompleted {
@@ -350,7 +344,7 @@ impl Client for ExecClient {
         }
     }
 
-    fn approve(&mut self, request: &ApprovalRequest) -> impl Future<Output = bool> + Send {
+    fn approve(&mut self, request: &ApprovalRequest) -> impl Future<Output = Answer> + Send {
         if !self.json {
             self.end_line();
             self.note(&format!(
@@ -361,7 +355,7 @@ impl Client for ExecClient {
                 first_line(&request.subject, 40)
             ));
         }
-        async { false }
+        async { Answer::Deny }
     }
 }
 
@@ -389,6 +383,7 @@ fn stop_label(stop: &StopReason) -> String {
         StopReason::Refusal => "declined".into(),
         StopReason::Interrupted => "interrupted".into(),
         StopReason::RoundLimit => "round limit reached".into(),
+        StopReason::Error => "failed".into(),
         StopReason::Other(other) => other.clone(),
     }
 }

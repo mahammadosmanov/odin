@@ -14,11 +14,27 @@ impl Client for Recorder {
         self.events.push(event);
     }
 
-    fn approve(&mut self, request: &ApprovalRequest) -> impl Future<Output = bool> + Send {
+    fn approve(&mut self, request: &ApprovalRequest) -> impl Future<Output = Answer> + Send {
         self.approvals.push(request.clone());
-        let allow = self.allow;
-        async move { allow }
+        let answer = if self.allow {
+            Answer::AllowOnce
+        } else {
+            Answer::Deny
+        };
+        async move { answer }
     }
+}
+
+/// A turn nobody interrupts.
+async fn run(
+    engine: &Engine,
+    thread: &mut Thread,
+    input: &str,
+    client: &mut Recorder,
+) -> Result<StopReason, Error> {
+    engine
+        .run_turn(thread, input, client, std::future::pending())
+        .await
 }
 
 struct Setup {
@@ -84,10 +100,7 @@ async fn text_reply_events_and_preamble() {
     let engine = engine(vec![Response::text("Hello")], &s.cwd, Mode::Ask, &[]);
     let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
     let mut client = Recorder::default();
-    let stop = engine
-        .run_turn(&mut thread, "hi", &mut client)
-        .await
-        .unwrap();
+    let stop = run(&engine, &mut thread, "hi", &mut client).await.unwrap();
     assert_eq!(stop, StopReason::EndTurn);
     assert_eq!(thread.messages.len(), 2);
     let first = thread.messages[0].text();
@@ -125,6 +138,9 @@ async fn text_reply_events_and_preamble() {
                     text: "Hello".into()
                 }
             },
+            Event::Usage {
+                usage: Usage::default()
+            },
             Event::TurnCompleted {
                 turn_id: "1".into(),
                 stop: StopReason::EndTurn,
@@ -152,8 +168,7 @@ async fn parallel_read_only_tools_keep_call_order() {
     );
     let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
     let mut client = Recorder::default();
-    let stop = engine
-        .run_turn(&mut thread, "look", &mut client)
+    let stop = run(&engine, &mut thread, "look", &mut client)
         .await
         .unwrap();
     assert_eq!(stop, StopReason::EndTurn);
@@ -204,8 +219,7 @@ async fn shell_commands_ask_and_respect_the_answer() {
             allow,
             ..Recorder::default()
         };
-        engine
-            .run_turn(&mut thread, "run it", &mut client)
+        run(&engine, &mut thread, "run it", &mut client)
             .await
             .unwrap();
         assert_eq!(client.approvals.len(), 1);
@@ -237,10 +251,7 @@ async fn deny_rules_and_unknown_tools_fail_without_asking() {
     );
     let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
     let mut client = Recorder::default();
-    engine
-        .run_turn(&mut thread, "go", &mut client)
-        .await
-        .unwrap();
+    run(&engine, &mut thread, "go", &mut client).await.unwrap();
     let results = results(&requests(&engine)[1]);
     assert!(
         results[0].2 && results[0].1.contains("deny rule"),
@@ -264,8 +275,7 @@ async fn tools_from_a_cut_response_never_run() {
     cut.stop = StopReason::MaxTokens;
     let engine = engine(vec![cut, Response::text("ok")], &s.cwd, Mode::Full, &[]);
     let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
-    engine
-        .run_turn(&mut thread, "go", &mut Recorder::default())
+    run(&engine, &mut thread, "go", &mut Recorder::default())
         .await
         .unwrap();
     assert!(!s.cwd.join("x.txt").exists());
@@ -280,8 +290,7 @@ async fn round_limit_stops_a_runaway_turn() {
     let mut engine = engine(vec![glob(), glob(), glob()], &s.cwd, Mode::Ask, &[]);
     engine.max_rounds = 2;
     let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
-    let stop = engine
-        .run_turn(&mut thread, "go", &mut Recorder::default())
+    let stop = run(&engine, &mut thread, "go", &mut Recorder::default())
         .await
         .unwrap();
     assert_eq!(stop, StopReason::RoundLimit);
@@ -294,9 +303,17 @@ async fn provider_errors_are_reported_and_logged() {
     let engine = engine(Vec::new(), &s.cwd, Mode::Ask, &[]);
     let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
     let mut client = Recorder::default();
-    let error = engine.run_turn(&mut thread, "go", &mut client).await;
+    let error = run(&engine, &mut thread, "go", &mut client).await;
     assert!(matches!(error, Err(Error::Provider(_))));
-    assert!(matches!(client.events.last(), Some(Event::Error { .. })));
+    let n = client.events.len();
+    assert!(matches!(client.events[n - 2], Event::Error { .. }));
+    assert!(matches!(
+        &client.events[n - 1],
+        Event::TurnCompleted {
+            stop: StopReason::Error,
+            ..
+        }
+    ));
 }
 
 #[tokio::test]
@@ -305,8 +322,7 @@ async fn resume_restores_history_and_closes_dangling_calls() {
     let data = s.cwd.join("data");
     let engine1 = engine(vec![Response::text("first")], &s.cwd, Mode::Ask, &[]);
     let mut thread = Thread::new(s.cwd.clone(), "test", Some(&data)).unwrap();
-    engine1
-        .run_turn(&mut thread, "one", &mut Recorder::default())
+    run(&engine1, &mut thread, "one", &mut Recorder::default())
         .await
         .unwrap();
     // Simulate a crash after the model asked for a tool.
@@ -321,8 +337,7 @@ async fn resume_restores_history_and_closes_dangling_calls() {
     assert_eq!(resumed.messages, messages);
     assert_eq!(resumed.turns, 1);
     let engine2 = engine(vec![Response::text("second")], &s.cwd, Mode::Ask, &[]);
-    engine2
-        .run_turn(&mut resumed, "two", &mut Recorder::default())
+    run(&engine2, &mut resumed, "two", &mut Recorder::default())
         .await
         .unwrap();
     let last_request = requests(&engine2).pop().unwrap();
@@ -331,4 +346,238 @@ async fn resume_restores_history_and_closes_dangling_calls() {
         matches!(&last.content[0], Part::ToolResult { call_id, is_error: true, .. } if call_id == "c9")
     );
     assert_eq!(last.text(), "two", "no second preamble");
+}
+
+/// Drives `serve` like a UI: `script` gets the op sender and the event
+/// receiver; the server stops when `script` returns.
+async fn serve_with<F>(engine: &Engine, thread: Thread, script: impl FnOnce(Ops, Events) -> F)
+where
+    F: Future<Output = ()>,
+{
+    let (ops, ops_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (events_tx, events) = tokio::sync::mpsc::unbounded_channel();
+    let server = serve(
+        engine,
+        thread,
+        || Err(Error::Session("no new threads in tests".into())),
+        ops_rx,
+        events_tx,
+    );
+    tokio::join!(server, script(ops, events));
+}
+
+type Ops = tokio::sync::mpsc::UnboundedSender<odin_protocol::Op>;
+type Events = tokio::sync::mpsc::UnboundedReceiver<Event>;
+
+/// Receives events until one matches; returns all received.
+async fn until(events: &mut Events, done: impl Fn(&Event) -> bool) -> Vec<Event> {
+    let mut seen = Vec::new();
+    while let Some(event) = events.recv().await {
+        let stop = done(&event);
+        seen.push(event);
+        if stop {
+            return seen;
+        }
+    }
+    panic!("server stopped early; saw {seen:?}");
+}
+
+fn approval(event: &Event) -> bool {
+    matches!(event, Event::ApprovalRequested { .. })
+}
+
+fn turn_end(event: &Event) -> bool {
+    matches!(event, Event::TurnCompleted { .. })
+}
+
+#[tokio::test]
+async fn steering_joins_the_tool_results() {
+    use odin_protocol::Op;
+    let s = setup();
+    let engine = engine(
+        vec![
+            calls(&[("c1", "bash", json!({"command": "echo hi"}))]),
+            Response::text("ok"),
+        ],
+        &s.cwd,
+        Mode::Ask,
+        &[],
+    );
+    let thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    serve_with(&engine, thread, |ops, mut events| async move {
+        ops.send(Op::Send {
+            text: "run it".into(),
+        })
+        .unwrap();
+        until(&mut events, approval).await;
+        ops.send(Op::Send {
+            text: "then stop".into(),
+        })
+        .unwrap();
+        ops.send(Op::Approve {
+            call_id: "c1".into(),
+            answer: Answer::AllowOnce,
+        })
+        .unwrap();
+        let seen = until(&mut events, turn_end).await;
+        assert!(seen.contains(&Event::ItemStarted {
+            item_id: "1-1".into(),
+            item: Item::UserMessage {
+                text: "then stop".into()
+            }
+        }));
+    })
+    .await;
+    let sent = requests(&engine);
+    let last = sent[1].last().unwrap();
+    assert_eq!(results(&sent[1]), vec![("c1".into(), "hi\n".into(), false)]);
+    assert_eq!(last.text(), "then stop");
+}
+
+#[tokio::test]
+async fn interrupt_during_approval_ends_the_turn_cleanly() {
+    use odin_protocol::Op;
+    let s = setup();
+    let data = s.cwd.join("data");
+    let engine = engine(
+        vec![
+            calls(&[
+                ("c1", "read", json!({"path": "missing.txt"})),
+                ("c2", "bash", json!({"command": "touch made"})),
+            ]),
+            Response::text("fine"),
+        ],
+        &s.cwd,
+        Mode::Ask,
+        &[],
+    );
+    let thread = Thread::new(s.cwd.clone(), "test", Some(&data)).unwrap();
+    let log = thread.log_path().unwrap().to_owned();
+    serve_with(&engine, thread, |ops, mut events| async move {
+        ops.send(Op::Send { text: "go".into() }).unwrap();
+        until(&mut events, approval).await;
+        ops.send(Op::Queue {
+            text: "dropped".into(),
+        })
+        .unwrap();
+        ops.send(Op::Interrupt).unwrap();
+        let seen = until(&mut events, turn_end).await;
+        assert!(matches!(
+            seen.last(),
+            Some(Event::TurnCompleted {
+                stop: StopReason::Interrupted,
+                ..
+            })
+        ));
+        // A late answer is ignored; the next turn starts clean.
+        ops.send(Op::Approve {
+            call_id: "c2".into(),
+            answer: Answer::AllowOnce,
+        })
+        .unwrap();
+        ops.send(Op::Send {
+            text: "next".into(),
+        })
+        .unwrap();
+        until(&mut events, turn_end).await;
+    })
+    .await;
+    assert!(!s.cwd.join("made").exists());
+    let sent = requests(&engine);
+    assert_eq!(sent.len(), 2, "the queued turn must not run");
+    let last = sent[1].last().unwrap();
+    let results = results(&sent[1]);
+    assert!(
+        results[0].1.contains("No such file") || results[0].2,
+        "{results:?}"
+    );
+    assert_eq!(
+        results[1],
+        (
+            "c2".into(),
+            "Not run: the user interrupted the turn.".into(),
+            true
+        )
+    );
+    assert_eq!(last.text(), "next");
+    let (_, entries) = session::SessionLog::open(log).unwrap();
+    assert!(entries.iter().any(|entry| matches!(
+        entry,
+        session::Entry::Turn {
+            stop: StopReason::Interrupted,
+            ..
+        }
+    )));
+}
+
+#[tokio::test]
+async fn interrupt_kills_a_running_command() {
+    use odin_protocol::Op;
+    let s = setup();
+    let engine = engine(
+        vec![
+            calls(&[("c1", "bash", json!({"command": "sleep 30 && touch late"}))]),
+            Response::text("unused"),
+        ],
+        &s.cwd,
+        Mode::Full,
+        &[],
+    );
+    let thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    let started = std::time::Instant::now();
+    serve_with(&engine, thread, |ops, mut events| async move {
+        ops.send(Op::Send { text: "go".into() }).unwrap();
+        until(&mut events, |event| {
+            matches!(event, Event::ItemStarted { item: Item::ToolCall { .. }, .. })
+        })
+        .await;
+        ops.send(Op::Interrupt).unwrap();
+        let seen = until(&mut events, turn_end).await;
+        assert!(seen.iter().any(|event| matches!(
+            event,
+            Event::ItemCompleted { item: Item::ToolCall { is_error: true, output: Some(output), .. }, .. }
+                if output.starts_with("Interrupted by the user")
+        )));
+    })
+    .await;
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(requests(&engine).len(), 1);
+}
+
+#[tokio::test]
+async fn allow_for_session_and_live_mode_changes() {
+    use odin_protocol::Op;
+    let s = setup();
+    let bash = |id| calls(&[(id, "bash", json!({"command": "echo same"}))]);
+    let write = calls(&[("w1", "write", json!({"path": "x.txt", "content": "x"}))]);
+    let engine = engine(
+        vec![bash("c1"), bash("c2"), write, Response::text("done")],
+        &s.cwd,
+        Mode::Ask,
+        &[],
+    );
+    let thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    serve_with(&engine, thread, |ops, mut events| async move {
+        ops.send(Op::Send { text: "go".into() }).unwrap();
+        until(&mut events, approval).await;
+        ops.send(Op::SetMode {
+            mode: "read-only".into(),
+        })
+        .unwrap();
+        ops.send(Op::Approve {
+            call_id: "c1".into(),
+            answer: Answer::AllowSession,
+        })
+        .unwrap();
+        let seen = until(&mut events, turn_end).await;
+        assert_eq!(seen.iter().filter(|event| approval(event)).count(), 0);
+    })
+    .await;
+    let sent = requests(&engine);
+    // c1 ran (approved); c2 was denied by the read-only mode set meanwhile,
+    // even though the session rule matches: deny-first order.
+    assert_eq!(results(&sent[1])[0].1, "same\n");
+    assert!(results(&sent[2])[0].1.contains("read-only"));
+    assert!(results(&sent[3])[0].1.contains("read-only"));
+    assert!(!s.cwd.join("x.txt").exists());
 }

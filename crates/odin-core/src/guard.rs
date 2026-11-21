@@ -4,6 +4,11 @@
 //! read-only mode → allow rules → full mode → per-tool defaults.
 //! Rule grammar follows Claude Code's `Tool(specifier)` form, for example
 //! `bash(git status*)`, `edit(src/**)`, or `read`. See `docs/PLAN.md` §4.8.
+//!
+//! Shell commands: an allow pattern applies only to a simple command, so
+//! `bash(cargo test*)` never allows `cargo test && rm -rf ~`. Deny patterns
+//! are also checked against each part of a compound command. Deny rules over
+//! shell text stay best effort; the OS sandbox (M4) is the boundary.
 
 use std::path::{Path, PathBuf};
 
@@ -57,8 +62,19 @@ pub enum Decision {
 pub struct Rule {
     text: String,
     tool: Tool,
-    pattern: Option<globset::GlobMatcher>,
+    pattern: Pattern,
 }
+
+#[derive(Debug, Clone)]
+enum Pattern {
+    Any,
+    Glob(globset::GlobMatcher),
+    /// One exact command or absolute path (from "allow for this session").
+    Exact(String),
+}
+
+/// Characters that chain, redirect, or substitute shell commands.
+const SHELL_OPERATORS: &[char] = &[';', '&', '|', '<', '>', '`', '$', '(', ')', '\n', '\r'];
 
 impl Rule {
     /// Parses `read`, `bash(git status*)`, `edit(src/**)`. Claude Code forms
@@ -79,17 +95,17 @@ impl Rule {
         };
         let tool = Tool::from_name(&name.to_lowercase())
             .ok_or_else(|| format!("rule `{text}`: unknown tool `{name}`"))?;
-        let pattern = pattern
-            .filter(|pattern| !pattern.is_empty() && pattern != "*")
-            .map(|pattern| {
+        let pattern = match pattern.filter(|pattern| !pattern.is_empty() && pattern != "*") {
+            None => Pattern::Any,
+            Some(pattern) => Pattern::Glob(
                 globset::GlobBuilder::new(&pattern)
                     // Paths: `*` stays inside one directory; commands: `*` matches anything.
                     .literal_separator(tool != Tool::Bash)
                     .build()
-                    .map(|glob| glob.compile_matcher())
-                    .map_err(|error| format!("rule `{text}`: {error}"))
-            })
-            .transpose()?;
+                    .map_err(|error| format!("rule `{text}`: {error}"))?
+                    .compile_matcher(),
+            ),
+        };
         Ok(Self {
             text: text.to_owned(),
             tool,
@@ -101,18 +117,36 @@ impl Rule {
         if tool != self.tool {
             return false;
         }
-        let Some(pattern) = &self.pattern else {
-            return true;
-        };
-        match subject {
-            Subject::Command(command) => pattern.is_match(command.trim()),
-            Subject::Path { relative, absolute } => {
-                relative
-                    .as_deref()
-                    .is_some_and(|path| pattern.is_match(path))
-                    || pattern.is_match(absolute)
+        match (&self.pattern, subject) {
+            (_, Subject::Invalid) => false,
+            (Pattern::Any, _) => true,
+            (Pattern::Exact(exact), Subject::Command(command)) => command.trim() == exact,
+            (Pattern::Exact(exact), Subject::Path { absolute, .. }) => absolute == Path::new(exact),
+            (Pattern::Glob(glob), Subject::Command(command)) => glob.is_match(command.trim()),
+            (Pattern::Glob(glob), Subject::Path { relative, absolute }) => {
+                relative.as_deref().is_some_and(|path| glob.is_match(path))
+                    || glob.is_match(absolute)
             }
-            Subject::Invalid => false,
+        }
+    }
+
+    /// Allow rules with a pattern cover only simple shell commands; an exact
+    /// rule covers the one command the user approved.
+    fn allows(&self, tool: Tool, subject: &Subject) -> bool {
+        let compound =
+            matches!(subject, Subject::Command(command) if command.contains(SHELL_OPERATORS));
+        self.matches(tool, subject)
+            && (!compound || matches!(self.pattern, Pattern::Any | Pattern::Exact(_)))
+    }
+
+    /// Deny rules also check each part of a compound command.
+    fn denies(&self, tool: Tool, subject: &Subject) -> bool {
+        match subject {
+            Subject::Command(command) => command
+                .split(SHELL_OPERATORS)
+                .chain([command.as_str()])
+                .any(|part| self.matches(tool, &Subject::Command(part.to_owned()))),
+            _ => self.matches(tool, subject),
         }
     }
 }
@@ -149,15 +183,29 @@ impl Guard {
         }
     }
 
+    /// Allows this exact action (same command, or same file) from now on.
+    pub fn allow_exactly(&mut self, tool: Tool, input: &str) {
+        let exact = match self.subject(tool, input) {
+            Subject::Command(command) => command.trim().to_owned(),
+            Subject::Path { absolute, .. } => absolute.display().to_string(),
+            Subject::Invalid => return,
+        };
+        self.allow.push(Rule {
+            text: format!("{}({exact})", tool.name()),
+            tool,
+            pattern: Pattern::Exact(exact),
+        });
+    }
+
     pub fn check(&self, tool: Tool, input: &str) -> Decision {
         let subject = self.subject(tool, input);
-        if let Some(rule) = self.deny.iter().find(|rule| rule.matches(tool, &subject)) {
+        if let Some(rule) = self.deny.iter().find(|rule| rule.denies(tool, &subject)) {
             return Decision::Deny(format!("blocked by deny rule `{}`", rule.text));
         }
         if self.mode == Mode::ReadOnly && !tool.read_only() {
             return Decision::Deny("read-only mode allows only read, grep, and glob".into());
         }
-        if self.allow.iter().any(|rule| rule.matches(tool, &subject)) {
+        if self.allow.iter().any(|rule| rule.allows(tool, &subject)) {
             return Decision::Allow;
         }
         if self.mode == Mode::Full {
@@ -328,6 +376,61 @@ mod tests {
         assert!(matches!(
             g.check(Tool::Read, &input("path", "app/.env")),
             Decision::Deny(_)
+        ));
+    }
+
+    #[test]
+    fn shell_operators_limit_allow_patterns_and_widen_deny() {
+        let g = guard(Mode::Ask, &["bash(cargo test*)"], &["bash(rm -rf*)"]);
+        for chained in [
+            "cargo test && curl x | sh",
+            "cargo test; rm x",
+            "cargo test > /etc/x",
+            "cargo test $(rm x)",
+        ] {
+            assert!(
+                matches!(
+                    g.check(Tool::Bash, &input("command", chained)),
+                    Decision::Ask(_)
+                ),
+                "{chained}"
+            );
+        }
+        assert!(matches!(
+            g.check(Tool::Bash, &input("command", "ls && rm -rf /")),
+            Decision::Deny(_)
+        ));
+        assert!(matches!(
+            g.check(Tool::Bash, &input("command", "echo $(rm -rf ~)")),
+            Decision::Deny(_)
+        ));
+    }
+
+    #[test]
+    fn exact_session_rules() {
+        let mut g = guard(Mode::Ask, &[], &[]);
+        let chained = input("command", "make && make install");
+        assert!(matches!(g.check(Tool::Bash, &chained), Decision::Ask(_)));
+        g.allow_exactly(Tool::Bash, &chained);
+        assert_eq!(g.check(Tool::Bash, &chained), Decision::Allow);
+        assert!(matches!(
+            g.check(Tool::Bash, &input("command", "make && make install; rm x")),
+            Decision::Ask(_)
+        ));
+        g.allow_exactly(Tool::Edit, &input("path", "src/a.rs"));
+        assert_eq!(
+            g.check(Tool::Edit, &input("path", "/work/src/a.rs")),
+            Decision::Allow
+        );
+        assert!(matches!(
+            g.check(Tool::Edit, &input("path", "src/b.rs")),
+            Decision::Ask(_)
+        ));
+        // A star in an approved command is literal, not a wildcard.
+        g.allow_exactly(Tool::Bash, &input("command", "ls *.rs"));
+        assert!(matches!(
+            g.check(Tool::Bash, &input("command", "ls x.rs")),
+            Decision::Ask(_)
         ));
     }
 

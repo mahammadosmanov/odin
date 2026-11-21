@@ -7,17 +7,20 @@
 
 mod context;
 pub mod guard;
+mod server;
 pub mod session;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use odin_llm::{Provider, Request, StreamEvent};
+pub use odin_protocol::{Answer, ApprovalRequest};
 use odin_protocol::{Event, Item, Message, Part, Role, StopReason, ToolSpec, Usage};
 use odin_tools::{Output, Tool};
 
 pub use context::{instruction_files, preamble};
 pub use guard::{Decision, Guard, Mode, Rule};
+pub use server::serve;
 use session::{Entry, SessionLog};
 
 /// Odin's built-in system prompt ("Words of the High One").
@@ -36,25 +39,17 @@ pub enum Error {
     Session(String),
 }
 
-/// A permission question for the user.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ApprovalRequest {
-    pub call_id: String,
-    pub tool: String,
-    /// The command or path the call acts on.
-    pub subject: String,
-    /// Raw JSON input of the call.
-    pub input: String,
-    /// Why the guard asks.
-    pub reason: String,
-}
-
 /// The side of a turn that shows events and answers questions: the TUI,
 /// `odin exec`, or a protocol server.
 pub trait Client: Send {
     fn event(&mut self, event: Event);
-    /// Returns `true` to allow the action.
-    fn approve(&mut self, request: &ApprovalRequest) -> impl Future<Output = bool> + Send;
+    /// Answers a permission question; the turn waits for it.
+    fn approve(&mut self, request: &ApprovalRequest) -> impl Future<Output = Answer> + Send;
+    /// Text the user sent while the turn runs (steering). Called at each tool
+    /// boundary; the text joins the tool results.
+    fn steer(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// The engine: one provider, the tool set, and the guard. It holds no
@@ -62,7 +57,7 @@ pub trait Client: Send {
 #[derive(Debug)]
 pub struct Engine {
     provider: Provider,
-    guard: Guard,
+    guard: Mutex<Guard>,
     system: String,
     tool_specs: Vec<ToolSpec>,
     pub max_rounds: usize,
@@ -74,7 +69,7 @@ impl Engine {
         tool_specs.sort_by(|a, b| a.name.cmp(&b.name));
         Self {
             provider,
-            guard,
+            guard: Mutex::new(guard),
             system: SYSTEM_PROMPT.to_owned(),
             tool_specs,
             max_rounds: DEFAULT_MAX_ROUNDS,
@@ -85,24 +80,73 @@ impl Engine {
         &self.provider
     }
 
-    pub fn guard(&self) -> &Guard {
-        &self.guard
+    pub fn mode(&self) -> Mode {
+        self.guard().mode
     }
 
-    /// Runs one user turn to the end and returns why it stopped.
+    /// Takes effect at the next tool call, also in a running turn.
+    pub fn set_mode(&self, mode: Mode) {
+        self.guard().mode = mode;
+    }
+
+    fn guard(&self) -> std::sync::MutexGuard<'_, Guard> {
+        // The guard holds no invariant a panic could break.
+        self.guard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Runs one user turn to the end and returns why it stopped. When
+    /// `interrupt` completes, the turn stops at once: running tools are
+    /// killed, finished results are kept, and the stop reason is
+    /// `Interrupted`. A `turn_completed` event ends every turn, also on error.
     pub async fn run_turn(
         &self,
         thread: &mut Thread,
         input: &str,
         client: &mut impl Client,
+        interrupt: impl Future<Output = ()> + Send,
     ) -> Result<StopReason, Error> {
+        let mut interrupt = std::pin::pin!(interrupt);
         thread.turns += 1;
         let turn_id = thread.turns.to_string();
         client.event(Event::TurnStarted {
             turn_id: turn_id.clone(),
         });
-        thread.close_dangling_calls()?;
+        let mut usage = Usage::default();
+        let result = self
+            .rounds(thread, input, client, &mut interrupt, &turn_id, &mut usage)
+            .await;
+        let stop = match &result {
+            Ok(stop) => stop.clone(),
+            Err(error) => {
+                client.event(Event::Error {
+                    message: error.to_string(),
+                });
+                StopReason::Error
+            }
+        };
+        let logged = thread.finish_turn(stop.clone(), usage);
+        client.event(Event::TurnCompleted {
+            turn_id,
+            stop: stop.clone(),
+            usage,
+        });
+        let stop = result?;
+        logged?;
+        Ok(stop)
+    }
 
+    async fn rounds(
+        &self,
+        thread: &mut Thread,
+        input: &str,
+        client: &mut impl Client,
+        interrupt: &mut (impl Future<Output = ()> + Send + Unpin),
+        turn_id: &str,
+        usage: &mut Usage,
+    ) -> Result<StopReason, Error> {
+        thread.close_dangling_calls()?;
         let text = if thread.messages.is_empty() {
             format!("{}\n\n{input}", preamble(&thread.cwd))
         } else {
@@ -122,9 +166,7 @@ impl Engine {
         });
         thread.push(Message::user_text(text))?;
 
-        let mut usage = Usage::default();
         let mut items = 0usize;
-        let mut stop = StopReason::RoundLimit;
         for _ in 0..self.max_rounds {
             let request = Request {
                 system: &self.system,
@@ -133,26 +175,26 @@ impl Engine {
             };
             let mut stream = Streamer {
                 client: &mut *client,
-                turn_id: &turn_id,
+                turn_id,
                 items: &mut items,
                 open: None,
             };
-            let result = self
-                .provider
-                .stream(&request, &mut |event| stream.on(event))
-                .await;
-            stream.close();
-            let response = match result {
-                Ok(response) => response,
-                Err(error) => {
-                    client.event(Event::Error {
-                        message: error.to_string(),
-                    });
-                    thread.finish_turn(StopReason::Other("error".into()), usage)?;
-                    return Err(error.into());
-                }
+            let mut on_event = |event| stream.on(event);
+            let result = tokio::select! {
+                result = self.provider.stream(&request, &mut on_event) => Some(result),
+                () = &mut *interrupt => None,
             };
-            usage += response.usage;
+            stream.close();
+            // An interrupted response is dropped whole: a partial message
+            // could hold blocks the provider would reject on replay.
+            let Some(result) = result else {
+                return Ok(StopReason::Interrupted);
+            };
+            let response = result?;
+            *usage += response.usage;
+            client.event(Event::Usage {
+                usage: response.usage,
+            });
             let calls: Vec<(String, String, String)> = response
                 .message
                 .tool_calls()
@@ -165,32 +207,23 @@ impl Engine {
                 })
                 .collect();
             thread.push(response.message)?;
-            stop = response.stop;
+            let stop = response.stop;
             if calls.is_empty() {
-                break;
+                return Ok(stop);
             }
             // Never run tools from a cut or declined response: their input may
             // be incomplete (claude-api skill, tool-use concepts).
-            if matches!(stop, StopReason::MaxTokens | StopReason::Refusal) {
-                let note = if stop == StopReason::Refusal {
-                    "Not run: the provider declined the request."
-                } else {
-                    "Not run: the response hit the output limit, so the input may be incomplete. Send smaller pieces."
-                };
-                let results = calls
-                    .iter()
-                    .map(|(id, _, _)| result_part(id, Output::error(note)))
-                    .collect();
-                thread.push(Message {
-                    role: Role::User,
-                    content: results,
-                })?;
-                if stop == StopReason::Refusal {
-                    break;
+            let (outputs, interrupted) = match stop {
+                StopReason::MaxTokens | StopReason::Refusal => {
+                    let note = if stop == StopReason::Refusal {
+                        "Not run: the provider declined the request."
+                    } else {
+                        "Not run: the response hit the output limit, so the input may be incomplete. Send smaller pieces."
+                    };
+                    (vec![Output::error(note); calls.len()], false)
                 }
-                continue;
-            }
-            let outputs = self.run_tools(thread, &calls, client).await;
+                _ => self.run_tools(thread, &calls, client, interrupt).await,
+            };
             thread.push(Message {
                 role: Role::User,
                 content: calls
@@ -199,58 +232,100 @@ impl Engine {
                     .map(|((id, _, _), output)| result_part(id, output))
                     .collect(),
             })?;
-            stop = StopReason::RoundLimit;
+            if interrupted {
+                return Ok(StopReason::Interrupted);
+            }
+            if stop == StopReason::Refusal {
+                return Ok(stop);
+            }
+            for text in client.steer() {
+                items += 1;
+                let item_id = format!("{turn_id}-{items}");
+                let item = Item::UserMessage { text: text.clone() };
+                client.event(Event::ItemStarted {
+                    item_id: item_id.clone(),
+                    item: item.clone(),
+                });
+                client.event(Event::ItemCompleted { item_id, item });
+                thread.push(Message::user_text(text))?;
+            }
         }
-        thread.finish_turn(stop.clone(), usage)?;
-        client.event(Event::TurnCompleted {
-            turn_id,
-            stop: stop.clone(),
-            usage,
-        });
-        Ok(stop)
+        Ok(StopReason::RoundLimit)
     }
 
     /// Checks permissions in order, then runs allowed calls. Consecutive
     /// read-only calls run at the same time; results keep the call order.
-    async fn run_tools(
+    /// Returns the outputs and whether the user interrupted.
+    async fn run_tools<C: Client>(
         &self,
         thread: &Thread,
         calls: &[(String, String, String)],
-        client: &mut impl Client,
-    ) -> Vec<Output> {
+        client: &mut C,
+        interrupt: &mut (impl Future<Output = ()> + Send + Unpin),
+    ) -> (Vec<Output>, bool) {
         let mut outputs: Vec<Option<Output>> = vec![None; calls.len()];
         let mut allowed: Vec<(usize, Tool)> = Vec::new();
+        let mut interrupted = false;
+        // Calls that never run still show up for the client, as failed items.
+        let mut settle = |client: &mut C, index: usize, output: Output| {
+            let (id, name, input) = &calls[index];
+            report(client, id, name, input, None);
+            report(client, id, name, input, Some(&output));
+            outputs[index] = Some(output);
+        };
         for (index, (id, name, input)) in calls.iter().enumerate() {
             let Some(tool) = Tool::from_name(name) else {
-                outputs[index] = Some(Output::error(format!(
-                    "Unknown tool `{name}`. Available tools: read, write, edit, bash, grep, glob."
-                )));
+                settle(
+                    client,
+                    index,
+                    Output::error(format!(
+                        "Unknown tool `{name}`. Available tools: read, write, edit, bash, grep, glob."
+                    )),
+                );
                 continue;
             };
-            match self.guard.check(tool, input) {
+            let decision = self.guard().check(tool, input);
+            match decision {
                 Decision::Allow => allowed.push((index, tool)),
                 Decision::Deny(reason) => {
-                    outputs[index] = Some(Output::error(format!("Denied: {reason}.")));
+                    settle(client, index, Output::error(format!("Denied: {reason}.")));
                 }
                 Decision::Ask(reason) => {
                     let request = ApprovalRequest {
                         call_id: id.clone(),
                         tool: name.clone(),
-                        subject: tool.subject(input).unwrap_or_default(),
+                        subject: subject(name, input),
                         input: input.clone(),
                         reason,
                     };
-                    if client.approve(&request).await {
-                        allowed.push((index, tool));
-                    } else {
-                        outputs[index] = Some(Output::error("The user did not allow this action."));
+                    let answer = tokio::select! {
+                        answer = client.approve(&request) => Some(answer),
+                        () = &mut *interrupt => None,
+                    };
+                    match answer {
+                        None => {
+                            interrupted = true;
+                            break;
+                        }
+                        Some(Answer::AllowOnce) => allowed.push((index, tool)),
+                        Some(Answer::AllowSession) => {
+                            self.guard().allow_exactly(tool, input);
+                            allowed.push((index, tool));
+                        }
+                        Some(Answer::Deny) => {
+                            settle(
+                                client,
+                                index,
+                                Output::error("The user did not allow this action."),
+                            );
+                        }
                     }
                 }
             }
         }
 
         let mut position = 0;
-        while position < allowed.len() {
+        while position < allowed.len() && !interrupted {
             let read_only = allowed[position].1.read_only();
             let end = if read_only {
                 allowed[position..]
@@ -261,41 +336,88 @@ impl Engine {
                 position + 1
             };
             let batch = &allowed[position..end];
-            for &(index, tool) in batch {
-                let (id, _, input) = &calls[index];
-                client.event(Event::ItemStarted {
-                    item_id: id.clone(),
-                    item: tool_item(tool.name(), input, None),
-                });
-            }
             let mut tasks = tokio::task::JoinSet::new();
             for &(index, tool) in batch {
-                let (id, _, input) = calls[index].clone();
+                let (id, name, input) = calls[index].clone();
+                report(client, &id, &name, &input, None);
                 let ctx = Arc::clone(&thread.tools);
                 tasks.spawn(async move { (index, tool.run(&input, &id, &ctx).await) });
             }
-            while let Some(joined) = tasks.join_next().await {
-                let (index, output) = joined.unwrap_or_else(|error| {
-                    // A panicking tool must not kill the turn; report it instead.
-                    (usize::MAX, Output::error(format!("Tool crashed: {error}")))
-                });
-                if index == usize::MAX {
+            loop {
+                let joined = tokio::select! {
+                    joined = tasks.join_next() => joined,
+                    () = &mut *interrupt => {
+                        interrupted = true;
+                        None
+                    }
+                };
+                let Some(joined) = joined else { break };
+                // A panicking tool must not kill the turn; its slot is filled below.
+                let Ok((index, output)) = joined else {
                     continue;
-                }
+                };
                 let (id, name, input) = &calls[index];
-                client.event(Event::ItemCompleted {
-                    item_id: id.clone(),
-                    item: tool_item(name, input, Some(&output)),
-                });
+                report(client, id, name, input, Some(&output));
                 outputs[index] = Some(output);
+            }
+            if interrupted {
+                // Aborting drops each tool future; a dropped bash call kills
+                // its process group. Results that finished first are kept.
+                tasks.abort_all();
+                while let Some(joined) = tasks.join_next().await {
+                    if let Ok((index, output)) = joined {
+                        let (id, name, input) = &calls[index];
+                        report(client, id, name, input, Some(&output));
+                        outputs[index] = Some(output);
+                    }
+                }
+            }
+            let note = if interrupted {
+                "Interrupted by the user while running; side effects may be partial."
+            } else {
+                "Tool crashed."
+            };
+            for &(index, _) in batch {
+                if outputs[index].is_none() {
+                    let output = Output::error(note);
+                    let (id, name, input) = &calls[index];
+                    report(client, id, name, input, Some(&output));
+                    outputs[index] = Some(output);
+                }
             }
             position = end;
         }
-        outputs
+        // Only an interrupt leaves calls without output.
+        let outputs = outputs
             .into_iter()
-            .map(|output| output.unwrap_or_else(|| Output::error("Tool crashed.")))
-            .collect()
+            .map(|output| {
+                output.unwrap_or_else(|| Output::error("Not run: the user interrupted the turn."))
+            })
+            .collect();
+        (outputs, interrupted)
     }
+}
+
+/// Sends `item_started` (no output yet) or `item_completed` for a tool call.
+fn report(client: &mut impl Client, id: &str, name: &str, input: &str, output: Option<&Output>) {
+    let item = Item::ToolCall {
+        name: name.to_owned(),
+        subject: subject(name, input),
+        input: input.to_owned(),
+        output: output.map(|output| output.content.clone()),
+        is_error: output.is_some_and(|output| output.is_error),
+    };
+    let item_id = id.to_owned();
+    client.event(match output {
+        None => Event::ItemStarted { item_id, item },
+        Some(_) => Event::ItemCompleted { item_id, item },
+    });
+}
+
+fn subject(name: &str, input: &str) -> String {
+    Tool::from_name(name)
+        .and_then(|tool| tool.subject(input))
+        .unwrap_or_default()
 }
 
 /// Turns provider stream events into item events for the client.
@@ -355,15 +477,6 @@ fn text_item(reasoning: bool, text: String) -> Item {
         Item::Reasoning { text }
     } else {
         Item::AgentMessage { text }
-    }
-}
-
-fn tool_item(name: &str, input: &str, output: Option<&Output>) -> Item {
-    Item::ToolCall {
-        name: name.to_owned(),
-        input: input.to_owned(),
-        output: output.map(|output| output.content.clone()),
-        is_error: output.is_some_and(|output| output.is_error),
     }
 }
 
