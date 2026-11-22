@@ -1051,3 +1051,38 @@ async fn mimir_gives_a_second_opinion_the_agent_then_sees() {
             && last.ends_with("go on")
     );
 }
+
+#[tokio::test]
+async fn the_users_shell_command_runs_and_the_agent_sees_its_output() {
+    use odin_protocol::Op;
+    let s = setup();
+    let engine = engine(vec![Response::text("seen")], &s.cwd, Mode::Ask, &[]);
+    let thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    serve_with(&engine, thread, |ops, mut events| async move {
+        ops.send(Op::Shell {
+            command: "echo from-the-user".into(),
+        })
+        .unwrap();
+        let seen = until(&mut events, |event| {
+            matches!(event, Event::ItemCompleted { .. })
+        })
+        .await;
+        assert!(matches!(
+            seen.last(),
+            Some(Event::ItemCompleted { item: Item::ToolCall { output: Some(output), .. }, .. })
+                if output == "from-the-user\n"
+        ));
+        ops.send(Op::Send { text: "go".into() }).unwrap();
+        until(&mut events, turn_end).await;
+    })
+    .await;
+    let sent = requests(&engine);
+    let text = sent[0].last().unwrap().text();
+    assert!(
+        text.contains("[The user ran `echo from-the-user` in the shell. Output:\nfrom-the-user")
+    );
+    assert!(
+        text.ends_with("go"),
+        "no approval was asked: the user typed it"
+    );
+}

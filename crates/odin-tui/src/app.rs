@@ -62,6 +62,7 @@ const HELP: &[&str] = &[
     "enter send (steers a running turn) · tab queue for after the turn",
     "ctrl+j or shift+enter newline · up/down history · esc stop the turn",
     "shift+tab cycle mode (ask → accept-edits → read-only) · ctrl+c clear, then quit",
+    "!command runs your own shell command; the agent sees its output with your next message",
     "approvals: y allow once · a allow this exact action for the session · n deny",
     "/mode [name] · /new (new session) · /undo (restore files from the last change) · /rewind (drop the last turn and its file changes) · /mimir <question> (second opinion from --oracle-model) · /compact (continue from a summary) · /help · /quit",
 ];
@@ -511,6 +512,20 @@ impl App {
         }
         let text = self.editor.take();
         if self.command(&text) {
+            return;
+        }
+        if let Some(command) = text
+            .strip_prefix('!')
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+        {
+            if self.running() {
+                self.note(WARN, "A turn is running. Press esc first.");
+            } else {
+                self.ops.push(Op::Shell {
+                    command: command.to_owned(),
+                });
+            }
             return;
         }
         if self.running() {

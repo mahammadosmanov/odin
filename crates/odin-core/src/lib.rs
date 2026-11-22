@@ -1051,6 +1051,13 @@ impl Thread {
         self.tools.undo()
     }
 
+    /// Runs the user's own shell command in the thread's directory, outside
+    /// the sandbox (the user typed it), with secrets scrubbed as for tools.
+    pub async fn shell(&self, command: &str, call_id: &str) -> Output {
+        let input = serde_json::json!({ "command": command, "outside_sandbox": true }).to_string();
+        Tool::Bash.run(&input, call_id, &self.tools, None).await
+    }
+
     /// Removes the last turn: the conversation goes back to just before its
     /// prompt, and files that write and edit changed in it are restored
     /// (only for turns run in this process). `None`: nothing to rewind.

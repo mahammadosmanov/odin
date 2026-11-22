@@ -294,6 +294,10 @@ pub enum Op {
     /// Restores files that write and edit changed in the latest turn that
     /// changed any (only between turns). Shell commands are not undone.
     Undo,
+    /// Runs the user's own shell command (outside the sandbox, without
+    /// approval: the user typed it) between turns. Its output shows as a
+    /// tool item and is told to the agent with the next message.
+    Shell { command: String },
     /// Asks the oracle model (Mímir) for a second opinion on the thread
     /// (only between turns). Its answer arrives as a notice and is told to
     /// the agent with the next message.

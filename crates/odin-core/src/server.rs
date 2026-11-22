@@ -28,6 +28,8 @@ pub async fn serve(
     let mut queue: VecDeque<String> = VecDeque::new();
     // Told to the model with the next message (after an undo).
     let mut note: Option<String> = None;
+    // Counts the user's shell commands, for their item ids.
+    let mut shells = 0u64;
     let say = |event| {
         let _ = events.send(event);
     };
@@ -70,6 +72,36 @@ pub async fn serve(
                 }
                 Some(Op::SetMode { mode }) => {
                     set_mode(engine, &mode, &say);
+                    continue;
+                }
+                Some(Op::Shell { command }) => {
+                    shells += 1;
+                    let item_id = format!("shell-{shells}");
+                    let output = thread.shell(&command, &item_id).await;
+                    let item =
+                        |output: Option<&odin_tools::Output>| odin_protocol::Item::ToolCall {
+                            name: "bash".into(),
+                            subject: command.clone(),
+                            input: serde_json::json!({ "command": command }).to_string(),
+                            output: output.map(|output| output.content.clone()),
+                            is_error: output.is_some_and(|output| output.is_error),
+                        };
+                    say(Event::ItemStarted {
+                        item_id: item_id.clone(),
+                        item: item(None),
+                    });
+                    say(Event::ItemCompleted {
+                        item_id,
+                        item: item(Some(&output)),
+                    });
+                    let line = format!(
+                        "[The user ran `{command}` in the shell. Output:\n{}]",
+                        output.content
+                    );
+                    note = Some(match note.take() {
+                        Some(earlier) => format!("{earlier}\n{line}"),
+                        None => line,
+                    });
                     continue;
                 }
                 Some(Op::Consult { question }) => {
@@ -207,7 +239,8 @@ pub async fn serve(
                             | Op::Undo
                             | Op::Rewind
                             | Op::Compact
-                            | Op::Consult { .. },
+                            | Op::Consult { .. }
+                            | Op::Shell { .. },
                         ) => say(Event::Error {
                             message: "a turn is running; interrupt it first".into(),
                         }),
