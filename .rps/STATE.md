@@ -132,4 +132,5 @@ Next: no large sourced item left that can be verified on macOS without the
 owner. Owner: on the first `odin` run, answer the one-time env-key question. Decide on pushing (CI
 workflow in `.github/workflows/ci.yml` runs the Linux sandbox tests);
 `cargo build --release`, `odin doctor`, a real run, `odin eval evals -k 3
---max-cost 5` (costs money; the cap bounds it).
+--max-cost 5` (costs money; the cap bounds it); then the same with
+`--hashline` (and with `--provider ollama` models) to choose edit formats.
