@@ -1104,6 +1104,16 @@ impl Thread {
     /// `data_dir/sessions/<id>.jsonl` and long tool output goes to
     /// `data_dir/spill/<id>/`.
     pub fn new(cwd: PathBuf, model: &str, data_dir: Option<&Path>) -> Result<Self, Error> {
+        Self::child(cwd, model, data_dir, None)
+    }
+
+    /// A new thread whose log names `parent` as where it came from.
+    fn child(
+        cwd: PathBuf,
+        model: &str,
+        data_dir: Option<&Path>,
+        parent: Option<&str>,
+    ) -> Result<Self, Error> {
         let id = session::new_thread_id();
         let log = match data_dir {
             Some(dir) => Some(SessionLog::create(
@@ -1114,6 +1124,7 @@ impl Thread {
                     cwd: cwd.clone(),
                     model: model.to_owned(),
                     created: session::unix_now(),
+                    parent: parent.map(str::to_owned),
                 },
             )?),
             None => None,
@@ -1187,7 +1198,7 @@ impl Thread {
         from: &str,
         summary: &str,
     ) -> Result<Self, Error> {
-        let mut thread = Self::new(cwd, model, data_dir)?;
+        let mut thread = Self::child(cwd, model, data_dir, Some(from))?;
         let text = format!(
             "{}\n\n<handoff from=\"{from}\">\nThis session continues an earlier one. Summary of it:\n\n{summary}\n</handoff>",
             preamble(&thread.cwd)

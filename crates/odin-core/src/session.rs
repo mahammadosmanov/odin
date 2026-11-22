@@ -22,6 +22,9 @@ pub enum Entry {
         cwd: PathBuf,
         model: String,
         created: u64,
+        /// The session this one was forked or handed off from.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
     },
     Message {
         message: Message,
@@ -181,6 +184,7 @@ pub fn fork(path: &Path, data_dir: &Path) -> std::io::Result<PathBuf> {
     let mut entries = SessionLog::read(path)?.into_iter();
     let Some(Entry::Header {
         version,
+        thread: parent,
         cwd,
         model,
         ..
@@ -199,6 +203,7 @@ pub fn fork(path: &Path, data_dir: &Path) -> std::io::Result<PathBuf> {
         cwd,
         model,
         created: unix_now(),
+        parent: Some(parent),
     };
     let mut log = SessionLog::create(copy.clone(), &header)?;
     for entry in entries {
@@ -286,6 +291,7 @@ mod tests {
             cwd: "/w".into(),
             model: "m".into(),
             created: 1,
+            parent: None,
         };
         let mut log = SessionLog::create(path.clone(), &header).unwrap();
         let message = Entry::Message {
@@ -342,6 +348,7 @@ mod tests {
             cwd: "/w".into(),
             model: "m".into(),
             created: 1,
+            parent: None,
         };
         let message = Entry::Message {
             message: Message::user_text("hi"),
@@ -352,7 +359,7 @@ mod tests {
         let copy = fork(&path, dir.path()).unwrap();
         let entries = SessionLog::read(&copy).unwrap();
         assert!(
-            matches!(&entries[0], Entry::Header { thread, model, .. } if thread != "t" && model == "m")
+            matches!(&entries[0], Entry::Header { thread, model, parent, .. } if thread != "t" && model == "m" && parent.as_deref() == Some("t"))
         );
         assert_eq!(entries[1..], [message]);
         assert!(copy.file_stem().unwrap().to_str().unwrap().len() > 1);

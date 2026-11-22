@@ -1291,7 +1291,11 @@ fn request_log_has_bodies_and_events_but_no_key() {
         .env("ODIN_LOG_REQUESTS", &log)
         .output()
         .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let text = std::fs::read_to_string(&log).unwrap();
     assert!(!text.contains("fake-key"));
     let lines: Vec<serde_json::Value> = text

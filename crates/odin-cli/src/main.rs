@@ -1513,12 +1513,17 @@ fn recent_sessions(limit: usize, search: Option<&str>) -> Vec<(PathBuf, String)>
             }
         }
         let (mut model, mut cwd, mut prompt) = (String::new(), String::new(), String::new());
+        let mut parent = None;
         let (mut turns, mut usage, mut stop) = (0u64, odin_protocol::Usage::default(), None);
         for entry in &entries {
             match entry {
                 Entry::Header {
-                    model: m, cwd: c, ..
+                    model: m,
+                    cwd: c,
+                    parent: p,
+                    ..
                 } => {
+                    parent.clone_from(p);
                     model.clone_from(m);
                     cwd = c.display().to_string();
                 }
@@ -1545,6 +1550,10 @@ fn recent_sessions(limit: usize, search: Option<&str>) -> Vec<(PathBuf, String)>
                     .unwrap_or_default()
             ),
             None => "no turns".into(),
+        };
+        let status = match &parent {
+            Some(parent) => format!("{status} · from {parent}"),
+            None => status,
         };
         let status = if SessionLog::in_use(path) {
             format!("{status} · running")
