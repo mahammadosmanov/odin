@@ -14,11 +14,12 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+schemars = "1.2.3"
 clap = { version = "4.6.9", features = ["derive", "env"] }
 odin-core = { version = "0.0.1", path = "../odin-core" }
 odin-llm = { version = "0.0.1", path = "../odin-llm" }
 odin-tools = { version = "0.0.1", path = "../odin-tools" }
-odin-protocol = { version = "0.0.1", path = "../odin-protocol" }
+odin-protocol = { version = "0.0.1", path = "../odin-protocol", features = ["schema"] }
 odin-tui = { version = "0.0.1", path = "../odin-tui" }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 tokio = { version = "1.54.1", features = ["rt", "macros", "signal", "sync", "io-std", "io-util"] }

@@ -118,6 +118,7 @@ pub struct ToolSpec {
 /// Token counts for one model call or a sum of calls.
 /// `input_tokens` excludes cached input; cache reads and writes are separate.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -136,6 +137,7 @@ impl std::ops::AddAssign for Usage {
 
 /// Why a model call or a turn ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum StopReason {
     /// The model finished its answer.
@@ -158,6 +160,7 @@ pub enum StopReason {
 
 /// One unit of a turn, as clients display it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Item {
     UserMessage {
@@ -184,6 +187,7 @@ pub enum Item {
 /// Events the engine sends to clients, in order. Items follow
 /// `item_started` → `item_delta`* → `item_completed`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
     /// A thread is active: at the start and after [`Op::NewThread`].
@@ -240,6 +244,7 @@ pub enum Event {
 
 /// A permission question for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ApprovalRequest {
     pub call_id: String,
     pub tool: String,
@@ -253,6 +258,7 @@ pub struct ApprovalRequest {
 
 /// The user's answer to an [`ApprovalRequest`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
     AllowOnce,
@@ -265,6 +271,7 @@ pub enum Answer {
 
 /// Requests from a client to the engine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {
     /// Starts a turn. While a turn runs, the text joins the conversation at

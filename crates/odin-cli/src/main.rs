@@ -44,6 +44,9 @@ enum Command {
     /// Run as an Agent Client Protocol agent on stdio, for editors such as
     /// Zed. One session per process.
     Acp(Box<Common>),
+    /// Print the JSON Schema of the `odin serve` protocol (ops and events),
+    /// for generating client types.
+    Schema,
     /// List recent sessions.
     Sessions {
         /// How many to show.
@@ -303,6 +306,17 @@ fn main() -> ExitCode {
         Some(Command::Serve(common)) => runtime.block_on(serve_stdio(*common)),
         Some(Command::Acp(common)) => runtime.block_on(acp::run(*common)),
         Some(Command::Sessions { limit }) => sessions(limit),
+        Some(Command::Schema) => {
+            let schema = serde_json::json!({
+                "op": schemars::schema_for!(odin_protocol::Op),
+                "event": schemars::schema_for!(odin_protocol::Event),
+            });
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&schema).expect("serializes")
+            );
+            Ok(ExitCode::SUCCESS)
+        }
     };
     match result {
         Ok(code) => code,

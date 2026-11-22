@@ -21,7 +21,8 @@ ANTHROPIC_API_KEY=... target/release/odin
 - `odin serve` runs the engine for another program: one JSON op per line
   on stdin (`{"op": "send", "text": "..."}`, `interrupt`, `approve`
   with `call_id` and `answer`, `set_mode`, `new_thread`, `compact`, `undo`),
-  one JSON event per line on stdout. Types: `crates/odin-protocol/src/lib.rs`.
+  one JSON event per line on stdout. Types: `crates/odin-protocol/src/lib.rs`;
+  `odin schema` prints their JSON Schema for generating client types.
 - `odin acp` runs Odin as an Agent Client Protocol agent on stdio, for
   editors such as Zed (one session per process; Odin's own MCP config is
   used, not the editor's server list).

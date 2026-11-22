@@ -644,3 +644,13 @@ fn acp_agent_runs_a_prompt_turn_with_a_permission_request() {
     drop(stdin);
     assert!(child.wait().unwrap().success());
 }
+
+#[test]
+fn schema_describes_ops_and_events() {
+    let output = odin().arg("schema").output().unwrap();
+    assert!(output.status.success());
+    let schema: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let text = schema.to_string();
+    assert_eq!(schema["op"]["title"], "Op");
+    assert!(text.contains(r#""const":"send""#) && text.contains(r#""const":"turn_completed""#));
+}
