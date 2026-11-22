@@ -14,7 +14,11 @@ mod acp;
 mod diagnostics;
 mod eval;
 mod long_task;
+mod provider;
 mod recipe;
+mod sessions;
+use provider::provider;
+use sessions::{latest_session, pick_session, sessions};
 mod shared;
 mod text;
 mod ui;
@@ -498,28 +502,6 @@ impl Common {
     }
 }
 
-/// The newest logged session that ran in `cwd`. Ids sort by time.
-fn latest_session(cwd: &std::path::Path) -> Option<PathBuf> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(data_dir().join("sessions"))
-        .ok()?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
-        .collect();
-    files.sort();
-    files.into_iter().rev().find(|path| {
-        let Ok(file) = std::fs::File::open(path) else {
-            return false;
-        };
-        let mut header = String::new();
-        let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(file), &mut header);
-        matches!(
-            serde_json::from_str::<Entry>(&header),
-            Ok(Entry::Header { cwd: logged, .. }) if logged == cwd
-        )
-    })
-}
-
 /// `settings.json` in the config directory: rules and domains that join
 /// the command line's on every run. A project cannot add to it.
 #[derive(serde::Deserialize, Default)]
@@ -851,127 +833,12 @@ fn load_hooks(
     Ok((hooks.merge(project), warnings))
 }
 
-/// Builds the provider and lists the env vars that hold its secret, so tool
-/// processes never see them.
 /// A session's log file from its id or path.
 fn session_path(target: &str) -> PathBuf {
     if target.ends_with(".jsonl") {
         PathBuf::from(target)
     } else {
         data_dir().join("sessions").join(format!("{target}.jsonl"))
-    }
-}
-
-/// A provider that answers with a logged session's assistant messages, in
-/// order. Per-call usage is not logged, so replayed calls report none.
-fn replay_provider(target: &str) -> Result<Provider, String> {
-    let path = session_path(target);
-    let entries =
-        SessionLog::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let responses: Vec<odin_llm::Response> = entries
-        .into_iter()
-        .filter_map(|entry| match entry {
-            Entry::Message { message } if message.role == odin_protocol::Role::Assistant => {
-                let calls = message
-                    .content
-                    .iter()
-                    .any(|part| matches!(part, odin_protocol::Part::ToolCall { .. }));
-                Some(odin_llm::Response {
-                    message,
-                    stop: if calls {
-                        StopReason::ToolUse
-                    } else {
-                        StopReason::EndTurn
-                    },
-                    usage: odin_protocol::Usage::default(),
-                })
-            }
-            _ => None,
-        })
-        .collect();
-    if responses.is_empty() {
-        return Err(format!("{}: no model answers to replay", path.display()));
-    }
-    Ok(Provider::Scripted(odin_llm::Scripted::new(responses)))
-}
-
-fn provider(args: &Common) -> Result<(Provider, Vec<String>), String> {
-    if let Some(target) = &args.replay {
-        let secrets = vec!["ANTHROPIC_API_KEY".into(), "OPENAI_API_KEY".into()];
-        return Ok((replay_provider(target)?, secrets));
-    }
-    let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
-    let name = match args.provider.as_deref() {
-        Some(name) => name.to_owned(),
-        None if env("ANTHROPIC_API_KEY").is_some() => "anthropic".into(),
-        None if env("OPENAI_API_KEY").is_some() => "openai".into(),
-        None => {
-            return Err(
-                "no provider configured. Set ANTHROPIC_API_KEY or OPENAI_API_KEY, or use --provider ollama --model <model>".into(),
-            );
-        }
-    };
-    if args.web && name != "anthropic" {
-        return Err("--web needs the anthropic provider".into());
-    }
-    let need_model = || {
-        args.model
-            .clone()
-            .ok_or_else(|| format!("--model is required for provider `{name}`"))
-    };
-    match name.as_str() {
-        "anthropic" => {
-            let key = env("ANTHROPIC_API_KEY").ok_or("ANTHROPIC_API_KEY is not set")?;
-            let model = args
-                .model
-                .clone()
-                .unwrap_or_else(|| "claude-opus-5-5".into());
-            let mut client = Anthropic::new(key, model)
-                .with_effort(Some(args.effort.clone()))
-                .with_web(args.web)
-                .with_tool_search(args.tool_search)
-                .with_clear_tool_results(args.clear_tool_results);
-            if let Some(url) = args.base_url.clone().or_else(|| env("ANTHROPIC_BASE_URL")) {
-                client = client.with_base_url(&url);
-            }
-            Ok((
-                Provider::Anthropic(client),
-                vec!["ANTHROPIC_API_KEY".into()],
-            ))
-        }
-        "openai" => {
-            let url = args
-                .base_url
-                .clone()
-                .or_else(|| env("OPENAI_BASE_URL"))
-                .unwrap_or_else(|| "https://api.openai.com/v1".into());
-            let client = OpenAiChat::new(&url, env("OPENAI_API_KEY"), need_model()?);
-            Ok((Provider::OpenAiChat(client), vec!["OPENAI_API_KEY".into()]))
-        }
-        "openai-responses" => {
-            let url = args
-                .base_url
-                .clone()
-                .or_else(|| env("OPENAI_BASE_URL"))
-                .unwrap_or_else(|| "https://api.openai.com/v1".into());
-            let client = odin_llm::OpenAiResponses::new(&url, env("OPENAI_API_KEY"), need_model()?)
-                .with_effort(Some(args.effort.clone()));
-            Ok((
-                Provider::OpenAiResponses(client),
-                vec!["OPENAI_API_KEY".into()],
-            ))
-        }
-        "ollama" => {
-            let url = args
-                .base_url
-                .clone()
-                .unwrap_or_else(|| "http://localhost:11434/v1".into());
-            let client = OpenAiChat::new(&url, None, need_model()?);
-            Ok((Provider::OpenAiChat(client), Vec::new()))
-        }
-        other => Err(format!(
-            "unknown provider `{other}` (use anthropic, openai, openai-responses, or ollama)"
-        )),
     }
 }
 
@@ -995,141 +862,4 @@ fn stop_label(stop: &StopReason) -> String {
         StopReason::Error => "failed".into(),
         StopReason::Other(other) => other.clone(),
     }
-}
-
-fn sessions(limit: usize, search: Option<&str>) -> Result<ExitCode, String> {
-    let found = recent_sessions(limit, search);
-    match (found.is_empty(), search) {
-        (true, Some(text)) => println!("No session contains `{text}`."),
-        (true, None) => println!(
-            "No sessions yet ({}).",
-            data_dir().join("sessions").display()
-        ),
-        _ => {}
-    }
-    for session in found {
-        println!("{}", session.1);
-    }
-    Ok(ExitCode::SUCCESS)
-}
-
-/// Asks which recent session to continue; returns its log path.
-fn pick_session() -> Result<PathBuf, String> {
-    use std::io::{BufRead, IsTerminal, Write};
-    if !std::io::stdin().is_terminal() {
-        return Err("--resume without an id needs a terminal; pass a session id".into());
-    }
-    let found = recent_sessions(20, None);
-    if found.is_empty() {
-        return Err("no sessions to resume".into());
-    }
-    for (number, (_, line)) in found.iter().enumerate() {
-        eprintln!("{:>2}. {line}", number + 1);
-    }
-    eprint!("Resume which session? [1-{}] ", found.len());
-    let _ = std::io::stderr().flush();
-    let mut answer = String::new();
-    std::io::stdin()
-        .lock()
-        .read_line(&mut answer)
-        .map_err(|error| error.to_string())?;
-    let number: usize = answer
-        .trim()
-        .parse()
-        .map_err(|_| format!("not a number: `{}`", answer.trim()))?;
-    found
-        .into_iter()
-        .nth(number.wrapping_sub(1))
-        .map(|(path, _)| path)
-        .ok_or_else(|| format!("no session number {number}"))
-}
-
-/// Up to `limit` sessions, newest first: (log path, two-line summary).
-fn recent_sessions(limit: usize, search: Option<&str>) -> Vec<(PathBuf, String)> {
-    let search = search.map(str::to_lowercase);
-    let dir = data_dir().join("sessions");
-    let mut files: Vec<PathBuf> = match std::fs::read_dir(&dir) {
-        Ok(entries) => entries
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
-            .collect(),
-        Err(_) => Vec::new(),
-    };
-    files.sort();
-    let mut found = Vec::new();
-    for path in files.iter().rev() {
-        if found.len() >= limit {
-            break;
-        }
-        let Ok(entries) = SessionLog::read(path) else {
-            continue;
-        };
-        if let Some(search) = &search {
-            let hit = entries.iter().any(|entry| {
-                matches!(entry, Entry::Message { message }
-                    if message.text().to_lowercase().contains(search.as_str()))
-            });
-            if !hit {
-                continue;
-            }
-        }
-        let (mut model, mut cwd, mut prompt) = (String::new(), String::new(), String::new());
-        let mut parent = None;
-        let (mut turns, mut usage, mut stop) = (0u64, odin_protocol::Usage::default(), None);
-        for entry in &entries {
-            match entry {
-                Entry::Header {
-                    model: m,
-                    cwd: c,
-                    parent: p,
-                    ..
-                } => {
-                    parent.clone_from(p);
-                    model.clone_from(m);
-                    cwd = c.display().to_string();
-                }
-                Entry::Message { message } if prompt.is_empty() => {
-                    prompt = first_line(odin_core::strip_preamble(&message.text()), 60);
-                }
-                Entry::Turn {
-                    stop: s, usage: u, ..
-                } => {
-                    turns += 1;
-                    usage += *u;
-                    stop = Some(s.clone());
-                }
-                _ => {}
-            }
-        }
-        let status = match &stop {
-            Some(stop) => format!(
-                "{turns} turn{} · last {}{}",
-                if turns == 1 { "" } else { "s" },
-                stop_label(stop),
-                odin_llm::cost(&model, &usage)
-                    .map(|cost| format!(" · ${cost:.2}"))
-                    .unwrap_or_default()
-            ),
-            None => "no turns".into(),
-        };
-        let status = match &parent {
-            Some(parent) => format!("{status} · from {parent}"),
-            None => status,
-        };
-        let status = if SessionLog::in_use(path) {
-            format!("{status} · running")
-        } else {
-            status
-        };
-        let id = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or("?");
-        found.push((
-            path.clone(),
-            format!("{id}  {model}  {cwd}\n    {prompt}\n    {status}"),
-        ));
-    }
-    found
 }
