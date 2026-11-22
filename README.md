@@ -157,7 +157,9 @@ Commands: `/help`, `/mode [name]`, `/new`, `/undo` (restore files that write/edi
 Mode `ask`: reads inside the working directory run freely; edits, shell
 commands, and anything outside the directory need approval. `--allow` and
 `--deny` take rules such as `bash(cargo test*)` or `edit(src/**)`; deny wins,
-and allow patterns never cover chained shell commands. API key variables are
+and allow patterns never cover chained shell commands. `odin check bash
+"cargo test"` (or `edit PATH`, `read PATH`, ...) prints what the guard
+decides with your mode and rules. API key variables are
 removed from tool processes. Rules for every run go in
 `~/.config/odin/settings.json`: `{"allow": [...], "deny": [...],
 "allowDomains": [...]}` (added to the command line's; unknown keys are an

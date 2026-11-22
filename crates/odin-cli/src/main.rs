@@ -51,6 +51,10 @@ enum Command {
     /// writes the template, `run` loops sessions until every feature passes.
     #[command(subcommand)]
     LongTask(LongTask),
+    /// Show what the permission guard decides for one action with your mode,
+    /// rules, and sandbox: `odin check bash "cargo test"`, `odin check edit
+    /// src/main.rs`. Hooks and the Rule of Two are not applied.
+    Check(Box<CheckArgs>),
     /// Run a command in the sandbox Odin gives shell commands (no network,
     /// writes only in the directory), to see what it allows. Secret-named
     /// variables are removed, as for the agent.
@@ -105,6 +109,16 @@ struct ServeArgs {
     /// port (0: any free port). Clients must give the printed token.
     #[arg(long, value_name = "PORT")]
     websocket: Option<u16>,
+    #[command(flatten)]
+    common: Common,
+}
+
+#[derive(clap::Args)]
+struct CheckArgs {
+    /// Tool: bash, read, write, edit, grep, glob.
+    tool: String,
+    /// The command (bash) or path (other tools).
+    argument: String,
     #[command(flatten)]
     common: Common,
 }
@@ -536,6 +550,7 @@ fn main() -> ExitCode {
         Some(Command::Exec(args)) => settings.apply(&mut args.common),
         Some(Command::Eval(args)) => settings.apply(&mut args.common),
         Some(Command::Serve(args)) => settings.apply(&mut args.common),
+        Some(Command::Check(args)) => settings.apply(&mut args.common),
         Some(
             Command::LongTask(LongTask::Run { common, .. })
             | Command::Acp(common)
@@ -566,6 +581,7 @@ fn main() -> ExitCode {
         Some(Command::Doctor(common)) => runtime.block_on(doctor(*common)),
         Some(Command::Attach(args)) => runtime.block_on(attach(args, status)),
         Some(Command::Sandbox(args)) => sandbox_run(args),
+        Some(Command::Check(args)) => check(*args),
         Some(Command::Sessions { limit, search }) => sessions(limit, search.as_deref()),
         Some(Command::Schema) => {
             let schema = serde_json::json!({
@@ -701,6 +717,38 @@ async fn tui(common: Common) -> Result<ExitCode, String> {
         println!("Resume this session: odin --resume {}", exit.thread_id);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn check(args: CheckArgs) -> Result<ExitCode, String> {
+    let common = &args.common;
+    let tool = odin_tools::Tool::from_name(&args.tool)
+        .ok_or_else(|| format!("unknown tool `{}`", args.tool))?;
+    let mode =
+        Mode::parse(&common.mode).ok_or_else(|| format!("unknown mode `{}`", common.mode))?;
+    let cwd = match &common.cd {
+        Some(dir) => dir.clone(),
+        None => std::env::current_dir().map_err(|error| error.to_string())?,
+    }
+    .canonicalize()
+    .map_err(|error| format!("bad working directory: {error}"))?;
+    let parse = |rules: &[String]| -> Result<Vec<Rule>, String> {
+        rules.iter().map(|rule| Rule::parse(rule)).collect()
+    };
+    let mut guard = Guard::new(cwd, mode, parse(&common.allow)?, parse(&common.deny)?);
+    guard.sandbox = common.sandbox()?;
+    let field = if tool == odin_tools::Tool::Bash {
+        "command"
+    } else {
+        "path"
+    };
+    let input = serde_json::json!({ field: args.argument }).to_string();
+    let (word, code) = match guard.check(tool, &input) {
+        odin_core::Decision::Allow => ("allow".to_owned(), 0),
+        odin_core::Decision::Ask(reason) => (format!("ask: {reason}"), 2),
+        odin_core::Decision::Deny(reason) => (format!("deny: {reason}"), 1),
+    };
+    println!("{word}");
+    Ok(ExitCode::from(code))
 }
 
 fn sandbox_run(args: SandboxArgs) -> Result<ExitCode, String> {

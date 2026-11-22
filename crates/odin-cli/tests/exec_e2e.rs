@@ -1191,3 +1191,30 @@ fn sandbox_command_runs_inside_the_sandbox() {
     assert!(!output.status.success());
     assert!(!outside.path().join("out.txt").exists());
 }
+
+#[test]
+fn check_prints_the_guard_decision() {
+    let work = tempfile::tempdir().unwrap();
+    let decide = |args: &[&str]| {
+        let output = odin()
+            .arg("check")
+            .args(args)
+            .args(["--sandbox", "off", "-C"])
+            .arg(work.path())
+            .output()
+            .unwrap();
+        (
+            String::from_utf8_lossy(&output.stdout).trim().to_owned(),
+            output.status.code(),
+        )
+    };
+    let allow = "--allow=bash(cargo test*)";
+    assert_eq!(
+        decide(&["bash", "cargo test", allow]),
+        ("allow".into(), Some(0))
+    );
+    let (text, code) = decide(&["bash", "cargo test && rm -rf ~", allow]);
+    assert!(text.starts_with("ask: ") && code == Some(2), "{text}");
+    let (text, code) = decide(&["bash", "rm -rf x", "--deny=bash(rm *)"]);
+    assert!(text.starts_with("deny: ") && code == Some(1), "{text}");
+}
