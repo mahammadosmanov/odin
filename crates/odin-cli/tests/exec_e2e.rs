@@ -1269,3 +1269,42 @@ fn plain_mode_chats_line_by_line_and_asks_with_numbers() {
     assert!(work.path().join("made-by-odin").exists());
     assert!(text.contains("Resume this session: odin --resume "));
 }
+
+#[test]
+fn request_log_has_bodies_and_events_but_no_key() {
+    let work = tempfile::tempdir().unwrap();
+    let log = work.path().join("requests.jsonl");
+    let (url, _) = serve(vec![message(&[("text", "Hi.".into())], "end_turn")]);
+    let output = odin()
+        .args([
+            "exec",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "-C",
+        ])
+        .arg(work.path())
+        .arg("hello")
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .env("ODIN_LOG_REQUESTS", &log)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert!(!text.contains("fake-key"));
+    let lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(lines[0]["request"].as_str().unwrap().starts_with(&url));
+    assert_eq!(lines[0]["body"]["model"], "claude-opus-5-5");
+    assert!(lines.iter().any(|line| line["event"] == "message_stop"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&log).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}

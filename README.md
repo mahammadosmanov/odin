@@ -150,6 +150,11 @@ and dim stay), per no-color.org.
 | y / a / n | approve once / approve this exact action for the session / deny |
 | Ctrl+C | stop, then clear the input, then quit |
 
+Debugging: `ODIN_LOG_REQUESTS=FILE` appends every model request body and
+every streamed event to FILE as JSON lines (mode 0600; headers, which carry
+API keys, are never written). It holds your conversation, so delete it when
+done.
+
 Images: `@shot.png` (also .jpg, .jpeg, .gif, .webp; up to 7.5 MB, which is
 10 MB as base64) attaches the image to your message. Only Anthropic models
 get images; other providers are told an image was left out.

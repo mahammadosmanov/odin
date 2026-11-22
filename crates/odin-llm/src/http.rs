@@ -25,6 +25,12 @@ pub(crate) async fn post_sse(
     body: String,
     mut on_event: impl FnMut(SseEvent) -> Result<bool, Error>,
 ) -> Result<(), Error> {
+    trace(|| {
+        serde_json::json!({
+            "request": url,
+            "body": serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default(),
+        })
+    });
     let mut attempt = 0;
     let mut response = loop {
         let mut builder = client
@@ -70,11 +76,30 @@ pub(crate) async fn post_sse(
             return Ok(());
         };
         for event in parser.feed(&chunk) {
+            trace(|| serde_json::json!({"event": event.event, "data": event.data}));
             if on_event(event)? {
                 return Ok(());
             }
         }
     }
+}
+
+/// With `ODIN_LOG_REQUESTS=FILE`, appends each request body and each
+/// streamed event to FILE as JSON lines, for inspecting what Odin sends
+/// (prompt caching, tool schemas). Headers, which hold API keys, are never
+/// written. The file is created readable by you only.
+fn trace(line: impl FnOnce() -> serde_json::Value) {
+    let Some(path) = std::env::var_os("ODIN_LOG_REQUESTS").filter(|path| !path.is_empty()) else {
+        return;
+    };
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let text = line().to_string() + "\n";
+    let _ = options
+        .open(path)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()));
 }
 
 async fn http_error(response: reqwest::Response) -> Error {
