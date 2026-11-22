@@ -30,7 +30,8 @@ ANTHROPIC_API_KEY=... target/release/odin
 - `--worktree` (any mode) works in a new git worktree on branch `odin/<id>`
   under the data directory, so parallel runs do not touch your checkout or
   each other. Uncommitted changes are not copied; the worktree stays for
-  review (`git worktree remove` when done).
+  review. `odin worktrees` lists them (clean or with uncommitted changes);
+  `odin worktrees --prune` removes the clean ones and keeps their branches.
 - `odin run recipe.json --param name=value` runs a recipe: `{"prompt":
   "Update {{crate}}.", "params": {"crate": null}, "check": "cargo test -q",
   "retries": 2}`. `{{name}}` takes the parameter (a `null` default makes it

@@ -859,6 +859,32 @@ fn worktree_runs_keep_the_checkout_untouched() {
         "the checkout is untouched"
     );
     assert!(std::path::Path::new(worktree).join("readme.txt").exists());
+    let worktrees = |prune: bool| {
+        let mut command = odin();
+        command.arg("worktrees").env("XDG_DATA_HOME", data.path());
+        if prune {
+            command.arg("--prune");
+        }
+        String::from_utf8_lossy(&command.output().unwrap().stdout).into_owned()
+    };
+    // Uncommitted work is listed and never pruned.
+    assert!(worktrees(false).contains("has uncommitted changes"));
+    assert!(worktrees(true).contains("has uncommitted changes"));
+    assert!(std::path::Path::new(worktree).join("made.txt").exists());
+    std::fs::remove_file(std::path::Path::new(worktree).join("made.txt")).unwrap();
+    assert!(worktrees(true).contains("removed (branch odin/"));
+    let branches = Command::new("git")
+        .arg("-C")
+        .arg(repo.path())
+        .args(["branch", "--list", "odin/*"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&branches.stdout).contains("odin/"),
+        "branch kept"
+    );
+    assert!(!std::path::Path::new(worktree).exists());
+    assert!(worktrees(false).contains("No worktrees."));
 }
 
 #[test]
