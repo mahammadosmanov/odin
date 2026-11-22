@@ -315,3 +315,52 @@ fn sandboxed_commands_run_without_asking_and_stay_inside() {
     );
     assert!(!body.to_string().contains("planted-secret"));
 }
+
+#[test]
+fn eval_reports_pass_rates() {
+    let tasks = tempfile::tempdir().unwrap();
+    let task = tasks.path().join("make-done");
+    std::fs::create_dir_all(task.join("repo")).unwrap();
+    std::fs::write(task.join("repo/readme.txt"), "start\n").unwrap();
+    std::fs::write(
+        task.join("task.json"),
+        r#"{"prompt": "Create done.txt", "check": "test -f done.txt && test -f readme.txt"}"#,
+    )
+    .unwrap();
+    let (url, _) = serve(vec![
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_1", "name": "write", "input": {"path": "done.txt", "content": "ok"}}),
+            )],
+            "tool_use",
+        ),
+        message(&[("text", "Created.".into())], "end_turn"),
+        message(&[("text", "I will not.".into())], "end_turn"),
+    ]);
+    let output = Command::new(env!("CARGO_BIN_EXE_odin"))
+        .args([
+            "eval",
+            "-k",
+            "2",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+        ])
+        .arg(tasks.path())
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(3), "{stdout}\n{stderr}");
+    assert!(
+        stderr.contains("make-done #1: pass") && stderr.contains("make-done #2: FAIL"),
+        "{stderr}"
+    );
+    assert!(
+        stdout.contains("1 tasks × 2 trials: pass@1 50% · pass@2 100% · pass^2 0%"),
+        "{stdout}"
+    );
+}

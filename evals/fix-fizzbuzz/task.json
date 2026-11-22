@@ -1,0 +1,1 @@
+{"prompt": "The tests in test_fizzbuzz.py fail. Fix fizzbuzz.py so they pass. Do not change the tests.", "check": "python3 test_fizzbuzz.py && grep -q 'assert fizzbuzz(15) == \"FizzBuzz\"' test_fizzbuzz.py", "timeout_s": 300}

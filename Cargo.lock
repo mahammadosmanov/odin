@@ -881,6 +881,7 @@ dependencies = [
  "odin-protocol",
  "odin-tools",
  "odin-tui",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

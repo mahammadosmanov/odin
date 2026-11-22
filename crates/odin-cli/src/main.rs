@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+
+mod eval;
 use odin_core::session::{Entry, SessionLog, data_dir};
 use odin_core::{Answer, ApprovalRequest, Client, Engine, Guard, Mode, Rule, Thread};
 use odin_llm::{Anthropic, OpenAiChat, Provider};
@@ -31,12 +33,32 @@ struct Cli {
 enum Command {
     /// Run one turn without a UI and print the result.
     Exec(Box<ExecArgs>),
+    /// Run eval tasks several times and report pass rates. A task is a
+    /// folder with task.json ({"prompt", "check"}) and an optional repo/.
+    Eval(Box<EvalArgs>),
     /// List recent sessions.
     Sessions {
         /// How many to show.
         #[arg(short, long, default_value_t = 20)]
         limit: usize,
     },
+}
+
+#[derive(clap::Args)]
+struct EvalArgs {
+    /// Task folders, or folders that contain task folders.
+    #[arg(required = true)]
+    paths: Vec<PathBuf>,
+    /// Trials per task.
+    #[arg(long, short = 'k', default_value_t = 3)]
+    trials: usize,
+    /// Print one JSON line per trial.
+    #[arg(long)]
+    json: bool,
+    /// Options as for `exec`. Mode `ask` becomes `accept-edits` here, since
+    /// nobody can answer questions during an eval.
+    #[command(flatten)]
+    common: Common,
 }
 
 #[derive(clap::Args)]
@@ -110,6 +132,18 @@ struct Setup {
 }
 
 impl Common {
+    fn sandbox(&self) -> Result<bool, String> {
+        match self.sandbox.as_str() {
+            "auto" => Ok(odin_tools::sandbox_available()),
+            "off" => Ok(false),
+            "on" if odin_tools::sandbox_available() => Ok(true),
+            "on" => Err("no OS sandbox on this machine (macOS only for now)".into()),
+            other => Err(format!(
+                "unknown --sandbox `{other}` (use auto, on, or off)"
+            )),
+        }
+    }
+
     fn setup(&self) -> Result<Setup, String> {
         let cwd = match &self.cd {
             Some(dir) => dir.clone(),
@@ -124,17 +158,7 @@ impl Common {
                 self.mode
             )
         })?;
-        let sandbox = match self.sandbox.as_str() {
-            "auto" => odin_tools::sandbox_available(),
-            "off" => false,
-            "on" if odin_tools::sandbox_available() => true,
-            "on" => return Err("no OS sandbox on this machine (macOS only for now)".into()),
-            other => {
-                return Err(format!(
-                    "unknown --sandbox `{other}` (use auto, on, or off)"
-                ));
-            }
-        };
+        let sandbox = self.sandbox()?;
         let data = (!self.no_log).then(data_dir);
         let resume = match (&self.resume, self.continue_last) {
             (Some(target), _) if target.ends_with(".jsonl") => Some(PathBuf::from(target)),
@@ -208,6 +232,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         None => runtime.block_on(tui(cli.common)),
         Some(Command::Exec(args)) => runtime.block_on(exec(*args)),
+        Some(Command::Eval(args)) => runtime.block_on(eval_command(*args)),
         Some(Command::Sessions { limit }) => sessions(limit),
     };
     match result {
@@ -266,6 +291,29 @@ async fn tui(common: Common) -> Result<ExitCode, String> {
         println!("Resume this session: odin --resume {}", exit.thread_id);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+async fn eval_command(args: EvalArgs) -> Result<ExitCode, String> {
+    let common = &args.common;
+    let mode = match Mode::parse(&common.mode) {
+        Some(Mode::Ask) => Mode::AcceptEdits,
+        Some(mode) => mode,
+        None => return Err(format!("unknown mode `{}`", common.mode)),
+    };
+    let (_, secret_vars) = provider(common)?;
+    let settings = eval::Settings {
+        trials: args.trials.max(1),
+        mode,
+        sandbox: common.sandbox()?,
+        secret_vars,
+        json: args.json,
+    };
+    let passed = eval::run(&args.paths, || provider(common).map(|(p, _)| p), settings).await?;
+    Ok(if passed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(3)
+    })
 }
 
 async fn exec(args: ExecArgs) -> Result<ExitCode, String> {

@@ -1,0 +1,1 @@
+{"prompt": "Rename the function calc_total to order_total everywhere in this project. Keep behaviour the same.", "check": "! grep -rn calc_total --include=*.py . && python3 main.py | grep -qx 42", "timeout_s": 300}
