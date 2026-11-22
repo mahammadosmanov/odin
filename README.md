@@ -110,7 +110,9 @@ Hooks: `~/.config/odin/hooks.json` uses Claude Code's hook format (event →
 matcher → `{"type": "command", "command": ...}`), so existing scripts can be
 reused. Supported events: `SessionStart`, `SessionEnd`, `UserPromptSubmit`,
 `PreToolUse` (with `updatedInput`), `PostToolUse` (with `updatedToolOutput`),
-`PostToolUseFailure`, `Notification`, `PreCompact`, `PostCompact`, `Stop`.
+`PostToolUseFailure`, `PermissionRequest` (answers a question for you with
+`decision.behavior` allow or deny and `message`; never for a Rule of Two
+question), `Notification`, `PreCompact`, `PostCompact`, `Stop`.
 Hooks see Claude-style tool names (`Bash`, `Edit`) and `file_path`. Not yet:
 `defer`, `if`, project hook files.
 

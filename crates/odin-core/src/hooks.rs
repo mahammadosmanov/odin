@@ -175,6 +175,20 @@ fn apply(event: &str, code: Option<i32>, stdout: &str, stderr: &str, outcome: &m
                     _ => {}
                 }
             }
+            // `decision.behavior` allow or deny (deny wins); `message` says
+            // why. ponytail: `updatedInput`, `updatedPermissions`, and
+            // `interrupt` are not supported.
+            if event == "PermissionRequest" {
+                let decision = &specific["decision"];
+                match decision["behavior"].as_str() {
+                    Some("deny") => {
+                        let message = decision["message"].as_str().unwrap_or("denied by a hook");
+                        outcome.block.get_or_insert_with(|| cut(message));
+                    }
+                    Some("allow") => outcome.permission = Some("allow".into()),
+                    _ => {}
+                }
+            }
             if event == "PostToolUse" && outcome.updated_output.is_none() {
                 outcome.updated_output = match &specific["updatedToolOutput"] {
                     Value::Null => None,

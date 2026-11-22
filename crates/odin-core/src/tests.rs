@@ -1259,3 +1259,38 @@ async fn after_web_results_commands_that_can_send_data_out_ask() {
     };
     assert!(untrusted_content(&[call, result]));
 }
+
+#[tokio::test]
+async fn permission_request_hooks_answer_for_the_user() {
+    let s = setup();
+    // Allow `echo` commands; deny anything else with a message.
+    let hooks: hooks::Hooks = serde_json::from_value(json!({"hooks": {
+        "PermissionRequest": [{"matcher": "Bash", "hooks": [{"type": "command",
+            "command": "if grep -q '\"echo'; then echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}'; else echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"deny\",\"message\":\"only echo\"}}}'; fi"}]}]
+    }}))
+    .unwrap();
+    let engine = engine(
+        vec![
+            calls(&[
+                ("c1", "bash", json!({"command": "echo ok"})),
+                ("c2", "bash", json!({"command": "touch made"})),
+            ]),
+            Response::text("done"),
+        ],
+        &s.cwd,
+        Mode::Ask,
+        &[],
+    )
+    .with_hooks(hooks);
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    let mut client = Recorder::default();
+    run(&engine, &mut thread, "go", &mut client).await.unwrap();
+    assert!(client.approvals.is_empty(), "the hook answered both");
+    let results = results(&requests(&engine)[1]);
+    assert!(!results[0].2 && results[0].1.contains("ok"), "{results:?}");
+    assert!(
+        results[1].2 && results[1].1.contains("only echo"),
+        "{results:?}"
+    );
+    assert!(!s.cwd.join("made").exists());
+}

@@ -653,13 +653,36 @@ impl Engine {
             // private data (the workspace) is always present, so once
             // untrusted content is in the session, an action that can send
             // data out needs a person, whatever the mode or rules say.
-            if matches!(decision, Decision::Allow)
+            let rule_of_two = matches!(decision, Decision::Allow)
                 && self.sends_out(&tool, mcp_tool, input, thread)
-                && untrusted_content(&thread.messages)
-            {
+                && untrusted_content(&thread.messages);
+            if rule_of_two {
                 decision = Decision::Ask(
                     "web or MCP results are in this session, and this action can send data out (Rule of Two)".into(),
                 );
+            }
+            // PermissionRequest hooks answer for the user (Claude Code
+            // hooks reference); never for a Rule of Two question.
+            if matches!(decision, Decision::Ask(_)) && self.hooks.is_some() && !rule_of_two {
+                let claude_name = hooks::claude_tool_name(name);
+                let outcome = self
+                    .hook(
+                        thread,
+                        "PermissionRequest",
+                        &claude_name,
+                        serde_json::json!({
+                            "tool_name": claude_name,
+                            "tool_input": hooks::claude_tool_input(input),
+                        }),
+                    )
+                    .await;
+                match (outcome.block, outcome.permission.as_deref()) {
+                    (Some(message), _) => {
+                        decision = Decision::Deny(format!("denied by a hook: {message}"));
+                    }
+                    (None, Some("allow")) => decision = Decision::Allow,
+                    _ => {}
+                }
             }
             match decision {
                 Decision::Allow => {
