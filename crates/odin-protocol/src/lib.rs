@@ -91,6 +91,11 @@ pub enum Part {
         #[serde(default, skip_serializing_if = "is_false")]
         is_error: bool,
     },
+    /// An image the user attached: base64 data of a JPEG, PNG, GIF, or WebP.
+    Image {
+        media_type: String,
+        data: String,
+    },
     /// A provider block Odin does not interpret (for example a redacted
     /// reasoning block). Replayed verbatim to the same provider, hidden from users.
     Opaque(Opaque),

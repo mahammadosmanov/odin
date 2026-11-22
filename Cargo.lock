@@ -1135,6 +1135,7 @@ dependencies = [
 name = "odin-core"
 version = "0.0.1"
 dependencies = [
+ "base64",
  "futures-util",
  "globset",
  "odin-llm",

@@ -362,7 +362,13 @@ impl Engine {
             item_id: user_item,
             item,
         });
-        thread.push(Message::user_text(text))?;
+        let mut prompt = Message::user_text(text);
+        let (images, notes) = attached_images(input, &thread.cwd);
+        prompt.content.extend(images);
+        for note in notes {
+            client.event(Event::Notice { message: note });
+        }
+        thread.push(prompt)?;
 
         let mut items = 0usize;
         let mut stop_hooks = 0usize;
@@ -837,6 +843,47 @@ impl Runner {
 }
 
 /// Sends `item_started` (no output yet) or `item_completed` for a tool call.
+/// Largest image file read: 10 MB after base64 encoding, the Claude API's
+/// limit (platform.claude.com vision docs, fetched 2026-11-22).
+const IMAGE_LIMIT: u64 = 10 * 1024 * 1024 / 4 * 3;
+
+/// Images named with `@path` in the prompt, as image parts, plus notes for
+/// the user about mentions that could not be attached. Types: JPEG, PNG,
+/// GIF, WebP (same source).
+fn attached_images(input: &str, cwd: &Path) -> (Vec<Part>, Vec<String>) {
+    use base64::Engine;
+    let (mut images, mut notes) = (Vec::new(), Vec::new());
+    for word in input.split_whitespace() {
+        let Some(name) = word.strip_prefix('@') else {
+            continue;
+        };
+        let name = name.trim_end_matches([',', '.', ';', ':', ')', '!', '?']);
+        let lower = name.to_ascii_lowercase();
+        let media_type = match lower.rsplit_once('.').map(|(_, ext)| ext) {
+            Some("png") => "image/png",
+            Some("jpg" | "jpeg") => "image/jpeg",
+            Some("gif") => "image/gif",
+            Some("webp") => "image/webp",
+            _ => continue,
+        };
+        let path = cwd.join(name);
+        match std::fs::metadata(&path) {
+            Ok(meta) if meta.len() > IMAGE_LIMIT => {
+                notes.push(format!("{name} is larger than 7.5 MB; not attached."));
+            }
+            Ok(_) => match std::fs::read(&path) {
+                Ok(bytes) => images.push(Part::Image {
+                    media_type: media_type.into(),
+                    data: base64::engine::general_purpose::STANDARD.encode(bytes),
+                }),
+                Err(error) => notes.push(format!("{name}: {error}; not attached.")),
+            },
+            Err(_) => {} // Not a file: an ordinary @word.
+        }
+    }
+    (images, notes)
+}
+
 fn report(client: &mut impl Client, id: &str, name: &str, input: &str, output: Option<&Output>) {
     let item = Item::ToolCall {
         name: name.to_owned(),

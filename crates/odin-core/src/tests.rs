@@ -1086,3 +1086,30 @@ async fn the_users_shell_command_runs_and_the_agent_sees_its_output() {
         "no approval was asked: the user typed it"
     );
 }
+
+#[tokio::test]
+async fn at_mentioned_images_are_attached() {
+    let s = setup();
+    std::fs::write(s.cwd.join("shot.png"), [0x89, b'P', b'N', b'G']).unwrap();
+    std::fs::write(s.cwd.join("notes.txt"), "text").unwrap();
+    let engine = engine(vec![Response::text("a picture")], &s.cwd, Mode::Ask, &[]);
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    run(
+        &engine,
+        &mut thread,
+        "what is in @shot.png? see @notes.txt and @gone.png",
+        &mut Recorder::default(),
+    )
+    .await
+    .unwrap();
+    let sent = requests(&engine);
+    let images: Vec<(&str, &str)> = sent[0][0]
+        .content
+        .iter()
+        .filter_map(|part| match part {
+            Part::Image { media_type, data } => Some((media_type.as_str(), data.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(images, [("image/png", "iVBORw==")]);
+}

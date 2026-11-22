@@ -121,7 +121,15 @@ fn push_message<'a>(out: &mut Vec<Msg<'a>>, message: &'a Message) {
                     });
                 }
             }
-            let text = message.text();
+            let mut text = message.text();
+            // ponytail: images go only to Anthropic; here the model is told.
+            if message
+                .content
+                .iter()
+                .any(|part| matches!(part, Part::Image { .. }))
+            {
+                text.push_str("\n[The user attached an image, but Odin sends images only to Anthropic models.]");
+            }
             if !text.is_empty() {
                 out.push(Msg::User {
                     role: "user",

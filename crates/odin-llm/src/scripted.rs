@@ -50,7 +50,7 @@ impl Scripted {
                     id: id.clone(),
                     name: name.clone(),
                 }),
-                Part::ToolResult { .. } | Part::Opaque(_) => {}
+                Part::ToolResult { .. } | Part::Opaque(_) | Part::Image { .. } => {}
             }
         }
         Ok(response)

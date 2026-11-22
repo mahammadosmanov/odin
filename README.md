@@ -100,6 +100,10 @@ Hooks see Claude-style tool names (`Bash`, `Edit`) and `file_path`. Not yet:
 | y / a / n | approve once / approve this exact action for the session / deny |
 | Ctrl+C | stop, then clear the input, then quit |
 
+Images: `@shot.png` (also .jpg, .jpeg, .gif, .webp; up to 7.5 MB, which is
+10 MB as base64) attaches the image to your message. Only Anthropic models
+get images; other providers are told an image was left out.
+
 `!command` runs your own shell command in the session's directory (no
 approval and no sandbox: you typed it; secret-named variables are still
 removed). The agent sees its output with your next message.

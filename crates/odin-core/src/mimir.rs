@@ -70,6 +70,7 @@ fn transcript(messages: &[Message]) -> String {
                     };
                     out.push_str(&format!("{label}: {cut}{more}\n\n"));
                 }
+                Part::Image { .. } => out.push_str(&format!("{who}: [an image]\n\n")),
                 Part::Reasoning { .. } | Part::Opaque(_) => {}
             }
         }

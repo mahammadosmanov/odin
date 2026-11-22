@@ -213,6 +213,14 @@ fn block<'a>(part: &'a Part, empty_object: &'a RawValue) -> Option<Block<'a>> {
             serde_json::from_str(&opaque.json).ok().map(Block::Raw)
         }
         Part::Reasoning { .. } | Part::Opaque(_) => None,
+        Part::Image { media_type, data } => Some(Block::Image {
+            kind: "image",
+            source: ImageSource {
+                kind: "base64",
+                media_type,
+                data,
+            },
+        }),
         Part::ToolCall { id, name, input } => Some(Block::ToolUse {
             kind: "tool_use",
             id,
@@ -333,7 +341,20 @@ enum Block<'a> {
         #[serde(skip_serializing_if = "is_false")]
         is_error: bool,
     },
+    Image {
+        #[serde(rename = "type")]
+        kind: &'static str,
+        source: ImageSource<'a>,
+    },
     Raw(&'a RawValue),
+}
+
+#[derive(Serialize)]
+struct ImageSource<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    media_type: &'a str,
+    data: &'a str,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -744,6 +765,26 @@ data: {"type":"message_stop"}
                 r#""cache_control":{"type":"ephemeral"}}"#,
             )
         );
+    }
+
+    #[test]
+    fn images_use_the_base64_block() {
+        let client = Anthropic::new("key", "claude-opus-5-5");
+        let mut message = Message::user_text("what is this?");
+        message.content.push(Part::Image {
+            media_type: "image/png".into(),
+            data: "iVBORw0KGgo=".into(),
+        });
+        let body = client
+            .body(&Request {
+                system: "sys",
+                messages: &[message],
+                tools: &[],
+            })
+            .unwrap();
+        assert!(body.contains(
+            r#"{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}"#
+        ));
     }
 
     #[test]
