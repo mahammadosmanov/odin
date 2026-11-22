@@ -182,7 +182,7 @@ and dim stay), per no-color.org.
 | Ctrl+O | with `--fullscreen`: scroll to the nearest earlier line that contains the input text (again: older); with an empty input, back to the end |
 | Up | while a turn runs, with an empty input: take back the newest queued or steering text not yet used |
 | Up / Down | older / newer prompts (kept across runs in the data directory's `history.jsonl`; not with `--no-log`) |
-| Ctrl+G | edit the input in `$VISUAL` or `$EDITOR` (run by `sh`, so `code -w` works); saving loads it back |
+| Ctrl+G (or Ctrl+X Ctrl+E) | edit the input in `$VISUAL` or `$EDITOR` (run by `sh`, so `code -w` works); saving loads it back |
 | Ctrl+A / E / B / F, Alt+B / F | line start / end, char back / forward, word back / forward |
 | Ctrl+W / U / K / D / H | delete word back / to line start / to line end / char forward / char back |
 | Ctrl+S | put the input aside and clear it; on an empty input, bring it back; with text and a stash, swap them |

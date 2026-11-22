@@ -187,6 +187,8 @@ pub struct App {
     pub external_edit: bool,
     /// `/transcript` asked to open the transcript in `$VISUAL` / `$EDITOR`.
     pub open_transcript: bool,
+    /// Ctrl+X was the last key (Ctrl+X Ctrl+E opens the editor).
+    ctrl_x: bool,
     /// Long pasted texts, shown as `[Pasted text #N]` chips until sent.
     pastes: Vec<String>,
     /// The prompt that started the last turn, for Esc Esc.
@@ -238,6 +240,7 @@ impl App {
             toggle_screen: false,
             external_edit: false,
             open_transcript: false,
+            ctrl_x: false,
             planned: false,
             last_prompt: None,
             last_esc: None,
@@ -591,6 +594,11 @@ impl App {
             }
             return;
         }
+        let after_ctrl_x = std::mem::take(&mut self.ctrl_x);
+        if after_ctrl_x && key.code == KeyCode::Char('e') && ctrl {
+            self.external_edit = true;
+            return;
+        }
         match key.code {
             KeyCode::Char('c') if ctrl => {
                 if self.running() {
@@ -604,8 +612,9 @@ impl App {
                 }
             }
             KeyCode::Char('d') if ctrl && self.editor.is_empty() => self.quit = !self.running(),
-            // Claude Code's Ctrl+G (notes `ui_ux_patterns.md`).
+            // Claude Code's Ctrl+G, or Ctrl+X Ctrl+E (notes `ui_ux_patterns.md`).
             KeyCode::Char('g') if ctrl => self.external_edit = true,
+            KeyCode::Char('x') if ctrl => self.ctrl_x = true,
             KeyCode::Esc if self.running() => self.ops.push(Op::Interrupt),
             // Take back the newest queued or steering text (Codex users
             // asked for this; notes `ui_ux_patterns.md`).

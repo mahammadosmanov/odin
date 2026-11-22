@@ -736,3 +736,16 @@ fn esc_esc_clears_typed_text_and_up_brings_it_back() {
     app.on_key(key(KeyCode::Up));
     assert_eq!(app.editor.text(), "draft");
 }
+
+#[test]
+fn ctrl_x_ctrl_e_opens_the_editor_and_ctrl_e_alone_does_not() {
+    let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+    let mut app = app();
+    typed(&mut app, "ab");
+    app.on_key(ctrl('e'));
+    assert!(!app.external_edit);
+    app.on_key(ctrl('x'));
+    app.on_key(ctrl('e'));
+    assert!(app.external_edit);
+    assert_eq!(app.editor.text(), "ab");
+}
