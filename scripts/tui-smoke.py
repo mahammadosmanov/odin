@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Terminal UI smoke test: a fake model (local HTTP, fake key, no network)
 asks for a shell command; the UI must show the approval question, run the
-command only after `y`, show the final answer, and quit on /quit.
+command only after `y` (and never after `n`, telling the model), show the
+final answer, and quit on /quit. Runs inline and with --fullscreen.
 
 Usage: scripts/tui-smoke.py [path/to/odin]   (default: target/debug/odin)
 Exit code 0 on success. macOS and Linux (needs a pseudo-terminal).
@@ -33,12 +34,13 @@ def message(block, stop):
     return sse(events)
 
 
-ANSWERS = [message(("tool", "touch approved-file"), "tool_use"), message(("text", "FINAL-ANSWER-SHOWN"), "end_turn")]
+ANSWERS = []
+BODIES = []
 
 
 class Fake(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
-        self.rfile.read(int(self.headers["content-length"]))
+        BODIES.append(self.rfile.read(int(self.headers["content-length"])).decode())
         body = ANSWERS.pop(0) if ANSWERS else message(("text", "extra"), "end_turn")
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
@@ -49,15 +51,15 @@ class Fake(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def main():
-    server = http.server.HTTPServer(("127.0.0.1", 0), Fake)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+def scenario(server, key, extra):
+    ANSWERS[:] = [message(("tool", "touch approved-file"), "tool_use"), message(("text", "FINAL-ANSWER-SHOWN"), "end_turn")]
+    BODIES.clear()
     with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as data:
         env = dict(os.environ, XDG_DATA_HOME=data, XDG_CONFIG_HOME="/nonexistent", ANTHROPIC_API_KEY="fake-key")
         pid, fd = pty.fork()
         if pid == 0:
             os.execve(ODIN, [ODIN, "-C", work, "--no-log", "--sandbox", "off", "--provider", "anthropic",
-                             "--base-url", f"http://127.0.0.1:{server.server_address[1]}"], env)
+                             "--base-url", f"http://127.0.0.1:{server.server_address[1]}", *extra], env)
         fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 0, 0))
         output = bytearray()
 
@@ -87,10 +89,15 @@ def main():
         os.write(fd, b"make the file\r")
         pump(2)
         checks = {"approval shown": "touch approved-file" in text(),
-                  "nothing ran before y": not os.path.exists(os.path.join(work, "approved-file"))}
-        os.write(fd, b"y")
+                  "nothing ran before the answer": not os.path.exists(os.path.join(work, "approved-file"))}
+        os.write(fd, key)
         pump(2)
-        checks["ran after y"] = os.path.exists(os.path.join(work, "approved-file"))
+        exists = os.path.exists(os.path.join(work, "approved-file"))
+        if key == b"y":
+            checks["ran after y"] = exists
+        else:
+            checks["not run after n"] = not exists
+            checks["model told it was denied"] = len(BODIES) > 1 and '"is_error":true' in BODIES[1]
         checks["final answer shown"] = "FINAL-ANSWER-SHOWN" in text()
         os.write(fd, b"/quit\r")
         pump(1)
@@ -98,10 +105,19 @@ def main():
         checks["quit on /quit"] = quit_pid != 0
         if not quit_pid:
             os.kill(pid, signal.SIGKILL)
+    return checks
+
+
+def main():
+    server = http.server.HTTPServer(("127.0.0.1", 0), Fake)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    passed = True
+    for label, key, extra in [("inline, y", b"y", []), ("inline, n", b"n", []), ("fullscreen, y", b"y", ["--fullscreen"])]:
+        for name, ok in scenario(server, key, extra).items():
+            print(("ok    " if ok else "FAIL  ") + f"{label}: {name}")
+            passed &= ok
     server.shutdown()
-    for name, ok in checks.items():
-        print(("ok    " if ok else "FAIL  ") + name)
-    sys.exit(0 if all(checks.values()) else 1)
+    sys.exit(0 if passed else 1)
 
 
 main()
