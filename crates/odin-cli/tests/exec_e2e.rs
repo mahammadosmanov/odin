@@ -564,3 +564,83 @@ fn serve_speaks_the_protocol_over_stdio() {
     drop(stdin);
     assert!(child.wait().unwrap().success());
 }
+
+#[test]
+fn acp_agent_runs_a_prompt_turn_with_a_permission_request() {
+    let (url, _) = serve(vec![
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_1", "name": "write", "input": {"path": "made.txt", "content": "ok"}}),
+            )],
+            "tool_use",
+        ),
+        message(&[("text", "Made it.".into())], "end_turn"),
+    ]);
+    let work = tempfile::tempdir().unwrap();
+    let cwd = work.path().canonicalize().unwrap();
+    let mut child = odin()
+        .args([
+            "acp",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "--mode",
+            "ask",
+            "--sandbox",
+            "off",
+        ])
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut seen: Vec<serde_json::Value> = Vec::new();
+    let mut until = |done: &dyn Fn(&serde_json::Value) -> bool| -> serde_json::Value {
+        loop {
+            let line = lines.next().expect("a message").unwrap();
+            let message: serde_json::Value = serde_json::from_str(&line).unwrap();
+            seen.push(message.clone());
+            if done(&message) {
+                return message;
+            }
+        }
+    };
+    let mut send = |value: serde_json::Value| writeln!(stdin, "{value}").unwrap();
+    send(
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {}}}),
+    );
+    let init = until(&|m| m["id"] == 1);
+    assert_eq!(init["result"]["protocolVersion"], 1);
+    send(
+        serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": cwd, "mcpServers": []}}),
+    );
+    let session = until(&|m| m["id"] == 2)["result"]["sessionId"].clone();
+    send(
+        serde_json::json!({"jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+        "params": {"sessionId": session, "prompt": [{"type": "text", "text": "make a file"}]}}),
+    );
+    let ask = until(&|m| m["method"] == "session/request_permission");
+    assert_eq!(ask["params"]["toolCall"]["toolCallId"], "toolu_1");
+    send(
+        serde_json::json!({"jsonrpc": "2.0", "id": ask["id"], "result": {"outcome": {"outcome": "selected", "optionId": "allow-once"}}}),
+    );
+    let done = until(&|m| m["id"] == 3);
+    assert_eq!(done["result"]["stopReason"], "end_turn");
+    let updates: Vec<&str> = seen
+        .iter()
+        .filter_map(|m| m["params"]["update"]["sessionUpdate"].as_str())
+        .collect();
+    assert!(
+        updates.contains(&"tool_call") && updates.contains(&"tool_call_update"),
+        "{updates:?}"
+    );
+    assert!(updates.contains(&"agent_message_chunk"), "{updates:?}");
+    assert_eq!(std::fs::read_to_string(cwd.join("made.txt")).unwrap(), "ok");
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}

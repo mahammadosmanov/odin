@@ -10,6 +10,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
+mod acp;
 mod eval;
 use odin_core::session::{Entry, SessionLog, data_dir};
 use odin_core::{Answer, ApprovalRequest, Client, Engine, Guard, Mode, Rule, Thread};
@@ -40,6 +41,9 @@ enum Command {
     /// op per line on stdin, one JSON event per line on stdout. Closing
     /// stdin interrupts a running turn and ends the session.
     Serve(Box<Common>),
+    /// Run as an Agent Client Protocol agent on stdio, for editors such as
+    /// Zed. One session per process.
+    Acp(Box<Common>),
     /// List recent sessions.
     Sessions {
         /// How many to show.
@@ -84,7 +88,7 @@ struct ExecArgs {
 }
 
 /// Options for every surface that runs turns.
-#[derive(clap::Args)]
+#[derive(clap::Args, Clone)]
 struct Common {
     /// anthropic, openai (any OpenAI-compatible API), or ollama.
     /// Default: anthropic if ANTHROPIC_API_KEY is set, else openai if
@@ -297,6 +301,7 @@ fn main() -> ExitCode {
         Some(Command::Exec(args)) => runtime.block_on(exec(*args)),
         Some(Command::Eval(args)) => runtime.block_on(eval_command(*args)),
         Some(Command::Serve(common)) => runtime.block_on(serve_stdio(*common)),
+        Some(Command::Acp(common)) => runtime.block_on(acp::run(*common)),
         Some(Command::Sessions { limit }) => sessions(limit),
     };
     match result {
