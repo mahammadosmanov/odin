@@ -18,6 +18,8 @@ pub struct Editor {
     draft: String,
     /// Ctrl+R search: the query and the history index of the last match.
     search: Option<(String, usize)>,
+    /// The last text Ctrl+W, Ctrl+U, or Ctrl+K deleted, for Ctrl+Y.
+    killed: String,
 }
 
 impl Editor {
@@ -103,9 +105,11 @@ impl Editor {
             KeyCode::Char('f') if ctrl => self.cursor = self.next(),
             KeyCode::Char('b') if alt => self.cursor = self.word_left(),
             KeyCode::Char('f') if alt => self.cursor = self.word_right(),
-            KeyCode::Char('w') if ctrl => self.delete_to(self.word_left()),
-            KeyCode::Char('u') if ctrl => self.delete_to(self.line_start()),
-            KeyCode::Char('k') if ctrl => self.delete_to(self.line_end()),
+            KeyCode::Char('w') if ctrl => self.kill_to(self.word_left()),
+            KeyCode::Char('u') if ctrl => self.kill_to(self.line_start()),
+            KeyCode::Char('k') if ctrl => self.kill_to(self.line_end()),
+            // Claude Code's Ctrl+Y (notes `ui_ux_patterns.md`).
+            KeyCode::Char('y') if ctrl => self.insert(&self.killed.clone()),
             KeyCode::Char('d') if ctrl => self.delete_to(self.next()),
             KeyCode::Char('h') if ctrl => self.delete_to(self.prev()),
             KeyCode::Char(c) if !ctrl && !alt && !c.is_control() => {
@@ -221,6 +225,14 @@ impl Editor {
             .map_or(self.text.len(), |index| self.cursor + index)
     }
 
+    fn kill_to(&mut self, other: usize) {
+        let (start, end) = (self.cursor.min(other), self.cursor.max(other));
+        if start < end {
+            self.killed = self.text[start..end].to_owned();
+        }
+        self.delete_to(other);
+    }
+
     fn delete_to(&mut self, other: usize) {
         let (start, end) = (self.cursor.min(other), self.cursor.max(other));
         self.text.replace_range(start..end, "");
@@ -319,6 +331,18 @@ mod tests {
             editor.key(key(KeyCode::Char(c)));
         }
         editor
+    }
+
+    #[test]
+    fn ctrl_y_pastes_back_deleted_text() {
+        let mut editor = typed("hello big world");
+        editor.key(ctrl('w'));
+        editor.key(ctrl('a'));
+        editor.key(ctrl('y'));
+        assert_eq!(editor.text(), "worldhello big ");
+        editor.key(ctrl('d'));
+        editor.key(ctrl('y'));
+        assert_eq!(editor.text(), "worldworldello big ");
     }
 
     #[test]
