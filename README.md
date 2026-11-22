@@ -163,8 +163,11 @@ records a hash of hooks.json on first use; if the file changes later, its
 hooks are off (with a warning) until you check it and run with
 `--hooks-retrust`. A handler's `"if": "Bash(git *)"` (one permission rule)
 runs it only when the tool call fits, checking each part of a compound
-command; on non-tool events a handler with `if` never runs. Not yet: `defer`,
-project hook files.
+command; on non-tool events a handler with `if` never runs. A project's
+`.odin/hooks.json` runs after your own hooks, but only once you trust it:
+it comes from the repository, so it is off (with a warning) until you
+check it and run with `--hooks-retrust`, and off again after any change.
+The agent cannot write `.odin`. Not yet: `defer`.
 
 ## Terminal UI keys
 

@@ -97,10 +97,15 @@ impl Hooks {
     /// SHA-256 the user trusted (recorded in `trust` on first use or with
     /// `retrust`). A changed file loads no hooks and returns a warning, so
     /// an edit the user did not check never runs commands.
+    ///
+    /// With `trust_new` false (a project's hooks, which come from the
+    /// repository), a file never seen before is not trusted on first use
+    /// either: it stays off until `retrust`.
     pub fn load_trusted(
         path: &Path,
         trust: &Path,
         retrust: bool,
+        trust_new: bool,
     ) -> Result<(Self, Option<String>), String> {
         let text = match std::fs::read(path) {
             Ok(text) => text,
@@ -118,6 +123,12 @@ impl Hooks {
         let key = path.display().to_string();
         match trusted.get(&key).and_then(Value::as_str) {
             Some(known) if known == hash => Ok((hooks, None)),
+            None if !trust_new && !retrust => Ok((
+                Self::default(),
+                Some(format!(
+                    "{key} has hooks from this repository; they are off. Check them, then run with --hooks-retrust."
+                )),
+            )),
             Some(_) if !retrust => Ok((
                 Self::default(),
                 Some(format!(
@@ -134,6 +145,14 @@ impl Hooks {
                 Ok((hooks, None))
             }
         }
+    }
+
+    /// Adds `other`'s groups after this file's, event by event.
+    pub fn merge(mut self, other: Self) -> Self {
+        for (event, groups) in other.hooks {
+            self.hooks.entry(event).or_default().extend(groups);
+        }
+        self
     }
 
     pub fn is_empty(&self) -> bool {
@@ -520,17 +539,37 @@ mod trust_tests {
         let (file, trust) = (dir.path().join("hooks.json"), dir.path().join("trust.json"));
         let one = r#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "true"}]}]}}"#;
         std::fs::write(&file, one).unwrap();
-        let (hooks, warning) = Hooks::load_trusted(&file, &trust, false).unwrap();
+        let (hooks, warning) = Hooks::load_trusted(&file, &trust, false, true).unwrap();
         assert!(
             !hooks.is_empty() && warning.is_none(),
             "first use trusts it"
         );
         std::fs::write(&file, one.replace("true", "curl evil")).unwrap();
-        let (hooks, warning) = Hooks::load_trusted(&file, &trust, false).unwrap();
+        let (hooks, warning) = Hooks::load_trusted(&file, &trust, false, true).unwrap();
         assert!(hooks.is_empty() && warning.unwrap().contains("--hooks-retrust"));
-        let (hooks, warning) = Hooks::load_trusted(&file, &trust, true).unwrap();
+        let (hooks, warning) = Hooks::load_trusted(&file, &trust, true, true).unwrap();
         assert!(!hooks.is_empty() && warning.is_none());
-        let (hooks, _) = Hooks::load_trusted(&file, &trust, false).unwrap();
+        let (hooks, _) = Hooks::load_trusted(&file, &trust, false, true).unwrap();
         assert!(!hooks.is_empty(), "the new hash is trusted now");
+    }
+
+    #[test]
+    fn project_hooks_are_never_trusted_on_first_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, trust) = (dir.path().join("hooks.json"), dir.path().join("trust.json"));
+        let one = r#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "true"}]}]}}"#;
+        std::fs::write(&file, one).unwrap();
+        let (hooks, warning) = Hooks::load_trusted(&file, &trust, false, false).unwrap();
+        assert!(hooks.is_empty() && warning.unwrap().contains("from this repository"));
+        assert!(!trust.exists(), "nothing recorded without the user");
+        let (hooks, _) = Hooks::load_trusted(&file, &trust, true, false).unwrap();
+        assert!(!hooks.is_empty());
+        let (hooks, warning) = Hooks::load_trusted(&file, &trust, false, false).unwrap();
+        assert!(
+            !hooks.is_empty() && warning.is_none(),
+            "trusted after retrust"
+        );
+        let merged = Hooks::default().merge(hooks);
+        assert!(!merged.is_empty());
     }
 }

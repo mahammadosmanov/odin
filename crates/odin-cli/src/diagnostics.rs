@@ -139,22 +139,17 @@ pub(crate) async fn doctor(common: Common) -> Result<ExitCode, String> {
             }
         )),
     );
-    check(
-        "hooks",
-        odin_core::hooks::Hooks::load_trusted(
-            &config.join("hooks.json"),
-            &data_dir().join("hook-trust.json"),
-            false,
-        )
-        .and_then(|(_, warning)| match warning {
-            Some(warning) => Err(warning),
-            None => Ok("loaded".to_owned()),
-        }),
-    );
     let cwd = match &common.cd {
         Some(dir) => dir.clone(),
         None => std::env::current_dir().map_err(|error| error.to_string())?,
     };
+    check(
+        "hooks",
+        crate::load_hooks(&cwd, false).and_then(|(_, warnings)| match warnings.is_empty() {
+            true => Ok("loaded".to_owned()),
+            false => Err(warnings.join("; ")),
+        }),
+    );
     let mcp_config = common
         .mcp
         .clone()

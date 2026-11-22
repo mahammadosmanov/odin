@@ -445,12 +445,8 @@ impl Common {
             parse(&self.deny)?,
         );
         guard.sandbox = sandbox;
-        let (hooks, warning) = odin_core::hooks::Hooks::load_trusted(
-            &odin_core::session::config_dir().join("hooks.json"),
-            &data_dir().join("hook-trust.json"),
-            self.hooks_retrust,
-        )?;
-        if let Some(warning) = warning {
+        let (hooks, warnings) = load_hooks(&thread.cwd, self.hooks_retrust)?;
+        for warning in warnings {
             eprintln!("odin: {warning}");
         }
         let mut engine = Engine::new(provider, guard)
@@ -832,6 +828,27 @@ async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
         Ok(_) => ExitCode::from(3),  // Stopped before a final answer.
         Err(_) => ExitCode::FAILURE, // Already reported as an event.
     })
+}
+
+/// The user's hooks (`~/.config/odin/hooks.json`, trusted on first use)
+/// and the project's (`.odin/hooks.json` in `cwd`, which comes from the
+/// repository: never trusted until `--hooks-retrust`). Both are pinned by
+/// SHA-256 in `hook-trust.json`; the agent cannot write `.odin` (protected).
+fn load_hooks(
+    cwd: &std::path::Path,
+    retrust: bool,
+) -> Result<(odin_core::hooks::Hooks, Vec<String>), String> {
+    use odin_core::hooks::Hooks;
+    let trust = data_dir().join("hook-trust.json");
+    let user = odin_core::session::config_dir().join("hooks.json");
+    let (hooks, user_warning) = Hooks::load_trusted(&user, &trust, retrust, true)?;
+    let (project, project_warning) =
+        Hooks::load_trusted(&cwd.join(".odin/hooks.json"), &trust, retrust, false)?;
+    let warnings = [user_warning, project_warning]
+        .into_iter()
+        .flatten()
+        .collect();
+    Ok((hooks.merge(project), warnings))
 }
 
 /// Builds the provider and lists the env vars that hold its secret, so tool
