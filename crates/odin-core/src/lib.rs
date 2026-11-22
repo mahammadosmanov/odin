@@ -8,6 +8,7 @@
 mod context;
 pub mod guard;
 pub mod hooks;
+mod raven;
 mod server;
 pub mod session;
 
@@ -78,6 +79,7 @@ pub struct Engine {
 impl Engine {
     pub fn new(provider: Provider, guard: Guard) -> Self {
         let mut tool_specs: Vec<ToolSpec> = Tool::ALL.iter().map(|tool| tool.spec()).collect();
+        tool_specs.push(raven::spec());
         tool_specs.sort_by(|a, b| a.name.cmp(&b.name));
         Self {
             provider,
@@ -430,8 +432,9 @@ impl Engine {
                     (vec![Output::error(note); calls.len()], false)
                 }
                 _ => {
-                    let (outputs, interrupted, audit) =
+                    let (outputs, interrupted, audit, subagent) =
                         self.run_tools(thread, &calls, client, interrupt).await;
+                    *usage += subagent;
                     for entry in audit {
                         thread.record(&entry)?;
                     }
@@ -477,7 +480,7 @@ impl Engine {
         calls: &[(String, String, String)],
         client: &mut C,
         interrupt: &mut (impl Future<Output = ()> + Send + Unpin),
-    ) -> (Vec<Output>, bool, Vec<Entry>) {
+    ) -> (Vec<Output>, bool, Vec<Entry>, Usage) {
         // PreToolUse hooks run first: they may rewrite an input, and the
         // permission check must see the input that will run.
         let mut pre: Vec<hooks::Outcome> = Vec::new();
@@ -527,6 +530,7 @@ impl Engine {
             let offered = self.tool_specs.iter().any(|spec| spec.name == *name);
             let tool = match (Tool::from_name(name), mcp_tool) {
                 (Some(tool), _) if offered => Runner::Tool(tool),
+                (None, _) if offered && name == raven::NAME => Runner::Raven,
                 (None, Some(_)) => Runner::Mcp,
                 _ => {
                     decided(index, "unknown tool".into());
@@ -544,6 +548,8 @@ impl Engine {
                 (Runner::Tool(builtin), _) => self.guard().check(builtin, input),
                 (Runner::Mcp, Some(mcp_tool)) => self.mcp_decision(mcp_tool),
                 (Runner::Mcp, None) => unreachable!("set above"),
+                // A raven only reads; its own calls go through the guard.
+                (Runner::Raven, _) => Decision::Allow,
             };
             if let Some(outcome) = pre.get_mut(index) {
                 let outcome = std::mem::take(outcome);
@@ -611,6 +617,8 @@ impl Engine {
                                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                                         .insert(name.clone());
                                 }
+                                // A hook made it ask; nothing to remember.
+                                Runner::Raven => {}
                             }
                             allowed.push((index, tool));
                         }
@@ -626,6 +634,7 @@ impl Engine {
             }
         }
 
+        let mut subagent_usage = Usage::default();
         let mut position = 0;
         while position < allowed.len() && !interrupted {
             let read_only = allowed[position].1.read_only();
@@ -638,6 +647,22 @@ impl Engine {
                 position + 1
             };
             let batch = &allowed[position..end];
+            // A raven runs here, not as a spawned task: it uses the engine.
+            if let [(index, Runner::Raven)] = *batch {
+                let (id, name, input) = &calls[index];
+                report(client, id, name, input, None);
+                tokio::select! {
+                    (output, used) = self.raven(thread, input) => {
+                        client.event(Event::SubagentUsage { usage: used });
+                        subagent_usage += used;
+                        report(client, id, name, input, Some(&output));
+                        outputs[index] = Some(output);
+                    }
+                    () = &mut *interrupt => interrupted = true,
+                }
+                position = end;
+                continue;
+            }
             let mut tasks = tokio::task::JoinSet::new();
             let (progress, mut chunks) = tokio::sync::mpsc::unbounded_channel();
             for &(index, tool) in batch {
@@ -656,6 +681,8 @@ impl Engine {
                             odin_tools::cap(Output { content, is_error }, &id, &ctx)
                         }
                         (Runner::Mcp, None) => Output::error("MCP is not running."),
+                        // Never batched: a raven runs alone, above.
+                        (Runner::Raven, _) => Output::error("A raven cannot run here."),
                     };
                     (index, output)
                 });
@@ -765,7 +792,7 @@ impl Engine {
                 output.content.push_str(&format!("\n\n[Hook] {note}"));
             }
         }
-        (outputs, interrupted, audit)
+        (outputs, interrupted, audit, subagent_usage)
     }
 }
 
@@ -774,6 +801,7 @@ impl Engine {
 enum Runner {
     Tool(Tool),
     Mcp,
+    Raven,
 }
 
 impl Runner {

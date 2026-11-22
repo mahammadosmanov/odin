@@ -895,3 +895,49 @@ async fn lifecycle_hooks_see_failures_prompts_compaction_and_the_end() {
     let log = std::fs::read_to_string(&log).unwrap();
     assert_eq!(log, "notified\ncompacted\nended\n");
 }
+
+#[tokio::test]
+async fn a_raven_researches_read_only_and_reports_back() {
+    let s = setup();
+    std::fs::write(s.cwd.join("notes.txt"), "the answer is 42\n").unwrap();
+    let mut report = Response::text("The answer is 42 (notes.txt:1).");
+    report.usage.output_tokens = 7;
+    let engine = engine(
+        vec![
+            calls(&[("c1", "raven", json!({"task": "Find the answer."}))]),
+            // The raven's own calls: one it may not make, one it may.
+            calls(&[
+                ("r1", "write", json!({"path": "x.txt", "content": "x"})),
+                ("r2", "read", json!({"path": "notes.txt"})),
+            ]),
+            report,
+            Response::text("It is 42."),
+        ],
+        &s.cwd,
+        Mode::Full,
+        &[],
+    );
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    let mut client = Recorder::default();
+    run(&engine, &mut thread, "what is the answer?", &mut client)
+        .await
+        .unwrap();
+    let sent = requests(&engine);
+    // The raven started fresh: one message with only its task.
+    assert_eq!(sent[1].len(), 1);
+    assert!(sent[1][0].text().ends_with("Task: Find the answer."));
+    let raven_results = results(&sent[2]);
+    assert!(raven_results[0].2 && raven_results[0].1.contains("only use read, grep, and glob"));
+    assert!(raven_results[1].1.contains("the answer is 42"));
+    assert!(!s.cwd.join("x.txt").exists());
+    // The main thread gets the report as the tool result.
+    assert_eq!(results(&sent[3])[0].1, "The answer is 42 (notes.txt:1).");
+    assert!(client.events.iter().any(|event| matches!(
+        event,
+        Event::SubagentUsage { usage } if usage.output_tokens == 7
+    )));
+    assert_eq!(
+        thread.usage.output_tokens, 7,
+        "the turn's usage counts the raven"
+    );
+}

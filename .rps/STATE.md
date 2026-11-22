@@ -46,6 +46,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   `updatedInput` re-checked by the guard, `updatedToolOutput`). `--web` server tools
   (pause_turn resumed), opt-in sandbox per MCP server. Open: Responses
   API, `apply_patch`. MCP streamable HTTP client done.
+- M7: `raven` read-only subagent tool. Not eval-measured.
 - Workspace: `main`, local only. Crates: odin-protocol, odin-llm,
   odin-tools, odin-core, odin-mcp, odin-tui, odin-cli.
 

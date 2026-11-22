@@ -220,6 +220,11 @@ pub enum Event {
     Usage {
         usage: Usage,
     },
+    /// Tokens a helper agent (raven) used: they count toward cost, not
+    /// toward this thread's context.
+    SubagentUsage {
+        usage: Usage,
+    },
     /// Information for the user, not part of a turn.
     Notice {
         message: String,

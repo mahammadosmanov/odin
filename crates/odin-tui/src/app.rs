@@ -321,6 +321,7 @@ impl App {
                     + usage.cache_write_tokens
                     + usage.output_tokens;
             }
+            Event::SubagentUsage { usage } => self.total += usage,
             Event::ApprovalRequested { request } => {
                 if !self.focused {
                     self.notify = Some(format!("Odin asks: allow {}?", request.tool));
