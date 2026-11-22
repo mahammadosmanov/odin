@@ -173,6 +173,9 @@ has one tool call: the run ends with stop `tool_deferred` and a notice naming
 the call; `odin exec --resume SESSION ""` later runs the call's hooks and
 permission check again (the hook can then allow, deny, or defer again).
 Interactive sessions ignore `defer` with a notice (as Claude Code does).
+A hook can answer the model's `question` tool by allowing it with
+`updatedInput` that adds `"answer": "..."`, so a deferred question can be
+answered from outside a headless run.
 
 ## Terminal UI keys
 

@@ -1806,3 +1806,31 @@ async fn defer_is_ignored_where_nobody_can_resume() {
             .any(|event| matches!(event, Event::Notice { message } if message.contains("ignored")))
     );
 }
+
+#[tokio::test]
+async fn a_hook_can_answer_a_question_through_updated_input() {
+    let s = setup();
+    let hooks: hooks::Hooks = serde_json::from_value(json!({"hooks": {"PreToolUse": [{"matcher": "Question", "hooks": [{"type": "command",
+        "command": "cat >/dev/null; echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"allow\",\"updatedInput\":{\"question\":\"Which color?\",\"answer\":\"blue\"}}}'"
+    }]}]}}))
+    .unwrap();
+    let engine = engine(
+        vec![
+            calls(&[("q1", "question", json!({"question": "Which color?"}))]),
+            Response::text("done"),
+        ],
+        &s.cwd,
+        Mode::Ask,
+        &[],
+    )
+    .with_hooks(hooks);
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    run(&engine, &mut thread, "go", &mut Recorder::default())
+        .await
+        .unwrap();
+    let sent = requests(&engine);
+    assert_eq!(
+        results(&sent[1]),
+        vec![("q1".into(), "The user answered: blue".into(), false)]
+    );
+}

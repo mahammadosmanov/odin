@@ -23,6 +23,17 @@ pub(crate) fn spec() -> ToolSpec {
     }
 }
 
+/// An answer a PreToolUse hook put in the input (`updatedInput`), as
+/// Claude Code's hooks answer a deferred question; the model never sets it
+/// (it is not in the schema).
+pub(crate) fn hook_answer(input: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(input)
+        .ok()?
+        .get("answer")?
+        .as_str()
+        .map(str::to_owned)
+}
+
 /// The question and its options, or a message for the model.
 pub(crate) fn parse(input: &str) -> Result<(String, Vec<String>), String> {
     let value: serde_json::Value =

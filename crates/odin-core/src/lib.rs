@@ -859,6 +859,9 @@ impl Engine {
                 decided(index, "allow".into());
                 let output = match question::parse(input) {
                     Err(message) => Output::error(message),
+                    Ok(_) if let Some(answer) = question::hook_answer(input) => {
+                        Output::ok(format!("The user answered: {answer}"))
+                    }
                     Ok((question, options)) => {
                         let answer = tokio::select! {
                             answer = client.ask(id, &question, &options) => Some(answer),
