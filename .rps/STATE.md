@@ -78,6 +78,10 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   2b5bd3f (3.0-3.4 ms), so no regression (budgets 30 MB, 10 ms, 10 MB).
   One earlier single run read 8 ms; repeated runs show that was noise. Under load average 8 earlier the
   same binary measured 7-8 ms; the load, not the code, made the difference.
+- 2026-11-22: a sandboxed `ln` of a file outside into the workspace fails
+  (`Operation not permitted`), so a hard link cannot route a later
+  workspace edit to an outside file; symlinks out are judged by their target
+  (guard test).
 - Sandbox: tool and e2e tests show writes outside the workspace, `.git`
   writes, and network fail inside it; a planted `*_TOKEN` variable never
   reaches the command or the model request.
