@@ -286,7 +286,7 @@ impl Guard {
     }
 }
 
-fn outside_sandbox(input: &str) -> bool {
+pub(crate) fn outside_sandbox(input: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(input)
         .is_ok_and(|value| value["outside_sandbox"] == true)
 }

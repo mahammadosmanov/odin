@@ -161,6 +161,13 @@ It runs at start, after each model call, on mode changes, and every
 `"refreshInterval"` seconds if set, 300 ms after the last change; a newer run
 stops an older one. Colors are removed.
 
+Rule of Two: once a session holds content from outside (an MCP tool's result
+or a `--web` search or fetch result), any action that can send data out asks,
+in every mode and despite allow rules: a shell command without the sandbox,
+outside it, or with `--allow-domain`; an MCP tool not marked read-only.
+(`exec` cannot ask, so it refuses them.) A page or tool result could carry
+instructions to leak your files; this keeps a person in that loop.
+
 On macOS, shell commands run in the OS sandbox (Seatbelt) by default: no
 network, and writes only inside the working directory (not `.git`) and temp
 directories. Sandboxed commands run without asking. A command the sandbox

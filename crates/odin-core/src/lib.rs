@@ -174,6 +174,27 @@ impl Engine {
 
     /// The permission decision for an MCP tool. Deny-first rules for MCP
     /// tools are not supported yet.
+    /// The action can reach the network: a shell command without the
+    /// sandbox, outside it, or with the egress proxy; an MCP tool that
+    /// does more than read.
+    fn sends_out(
+        &self,
+        tool: &Runner,
+        mcp_tool: Option<&odin_mcp::McpTool>,
+        input: &str,
+        thread: &Thread,
+    ) -> bool {
+        match tool {
+            Runner::Tool(Tool::Bash) => {
+                !self.guard().sandbox
+                    || guard::outside_sandbox(input)
+                    || thread.tools.proxy_port.is_some()
+            }
+            Runner::Mcp => mcp_tool.is_none_or(|tool| !tool.read_only),
+            _ => false,
+        }
+    }
+
     fn mcp_decision(&self, tool: &odin_mcp::McpTool) -> Decision {
         let mode = self.guard().mode;
         let allowed = self
@@ -627,6 +648,18 @@ impl Engine {
                     (None, Some("allow"), _) => Decision::Allow,
                     (None, _, decision) => decision,
                 };
+            }
+            // Rule of Two (Meta, notes `general_agents_and_security.md`):
+            // private data (the workspace) is always present, so once
+            // untrusted content is in the session, an action that can send
+            // data out needs a person, whatever the mode or rules say.
+            if matches!(decision, Decision::Allow)
+                && self.sends_out(&tool, mcp_tool, input, thread)
+                && untrusted_content(&thread.messages)
+            {
+                decision = Decision::Ask(
+                    "web or MCP results are in this session, and this action can send data out (Rule of Two)".into(),
+                );
             }
             match decision {
                 Decision::Allow => {
@@ -1339,4 +1372,28 @@ mod tests;
 /// Length of `value` as JSON.
 fn json_len(value: &impl serde::Serialize) -> usize {
     serde_json::to_vec(value).map_or(0, |bytes| bytes.len())
+}
+
+/// The conversation holds content from outside: an MCP tool's result or a
+/// server-side web search or fetch result.
+fn untrusted_content(messages: &[Message]) -> bool {
+    let mcp_calls: std::collections::HashSet<&str> = messages
+        .iter()
+        .flat_map(|message| message.tool_calls())
+        .filter(|call| call.name.starts_with("mcp__"))
+        .map(|call| call.id)
+        .collect();
+    messages
+        .iter()
+        .flat_map(|message| &message.content)
+        .any(|part| match part {
+            Part::ToolResult { call_id, .. } => mcp_calls.contains(call_id.as_str()),
+            Part::Opaque(opaque) => serde_json::from_str::<serde_json::Value>(&opaque.json)
+                .is_ok_and(|block| {
+                    block["type"].as_str().is_some_and(|kind| {
+                        kind.starts_with("web_") && kind.ends_with("_tool_result")
+                    })
+                }),
+            _ => false,
+        })
 }

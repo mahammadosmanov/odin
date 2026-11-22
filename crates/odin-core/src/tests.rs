@@ -1212,3 +1212,50 @@ async fn the_mode_is_announced_at_start_and_on_change() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn after_web_results_commands_that_can_send_data_out_ask() {
+    use odin_protocol::Opaque;
+    let s = setup();
+    let bash = r#"{"command":"echo hi"}"#;
+    // The first reply carries a server-side web result and a shell call.
+    let mut web = Response::tool_calls(&[("c1", "bash", bash)]);
+    web.message.content.insert(
+        0,
+        Part::Opaque(Opaque {
+            provider: "anthropic".into(),
+            json: r#"{"type":"web_fetch_tool_result","tool_use_id":"s1","content":{}}"#.into(),
+        }),
+    );
+    let engine = engine(
+        vec![
+            Response::tool_calls(&[("c0", "bash", bash)]),
+            web,
+            Response::text("done"),
+        ],
+        &s.cwd,
+        Mode::Full,
+        &[],
+    );
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    let mut client = Recorder::default();
+    run(&engine, &mut thread, "go", &mut client).await.unwrap();
+    // Full mode, no sandbox: the first command runs without asking; the one
+    // after the web result asks, and the denial reaches the model.
+    assert_eq!(client.approvals.len(), 1, "{:?}", client.approvals);
+    assert!(client.approvals[0].reason.contains("Rule of Two"));
+    assert!(!untrusted_content(&thread.messages[..2]));
+    assert!(untrusted_content(&thread.messages));
+    // An MCP tool's result counts too; a call with no result yet does not.
+    let call = Response::tool_calls(&[("m1", "mcp__docs__fetch", "{}")]).message;
+    assert!(!untrusted_content(std::slice::from_ref(&call)));
+    let result = Message {
+        role: Role::User,
+        content: vec![Part::ToolResult {
+            call_id: "m1".into(),
+            content: "page text".into(),
+            is_error: false,
+        }],
+    };
+    assert!(untrusted_content(&[call, result]));
+}
