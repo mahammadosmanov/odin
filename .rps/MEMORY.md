@@ -25,3 +25,7 @@
   commands (`cargo test && rm -rf ~`). Deny patterns over shell text stay
   best effort ("a denylist over shell strings is structurally incomplete":
   Hermes SECURITY.md, cited in `.../general_agents_and_security.md`).
+- 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
+  need; unencrypted traffic). HTTPS (CONNECT) only.
+- 2026-11-22: Session logs hold an OS file lock while open. A forked child
+  holds a copy until exec, so lock attempts retry for up to 1 s.
