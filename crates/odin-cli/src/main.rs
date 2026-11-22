@@ -12,6 +12,7 @@ use clap::{Parser, Subcommand};
 
 mod acp;
 mod eval;
+mod long_task;
 use odin_core::session::{Entry, SessionLog, data_dir};
 use odin_core::{Answer, ApprovalRequest, Client, Engine, Guard, Mode, Rule, Thread};
 use odin_llm::{Anthropic, OpenAiChat, Provider};
@@ -44,6 +45,10 @@ enum Command {
     /// Run as an Agent Client Protocol agent on stdio, for editors such as
     /// Zed. One session per process.
     Acp(Box<Common>),
+    /// Long work across many fresh sessions, with state in files: `init`
+    /// writes the template, `run` loops sessions until every feature passes.
+    #[command(subcommand)]
+    LongTask(LongTask),
     /// Print the JSON Schema of the `odin serve` protocol (ops and events),
     /// for generating client types.
     Schema,
@@ -74,6 +79,21 @@ struct EvalArgs {
     /// nobody can answer questions during an eval.
     #[command(flatten)]
     common: Common,
+}
+
+#[derive(Subcommand)]
+enum LongTask {
+    /// Write features.json, progress.md, init.sh, and LONG_TASK.md here
+    /// (existing files are kept).
+    Init,
+    /// Run fresh sessions until every feature in features.json passes.
+    Run {
+        /// At most this many sessions.
+        #[arg(long, default_value_t = 10)]
+        sessions: usize,
+        #[command(flatten)]
+        common: Box<Common>,
+    },
 }
 
 #[derive(clap::Args)]
@@ -370,6 +390,12 @@ fn main() -> ExitCode {
         Some(Command::Exec(args)) => runtime.block_on(exec(*args)),
         Some(Command::Eval(args)) => runtime.block_on(eval_command(*args)),
         Some(Command::Serve(common)) => runtime.block_on(serve_stdio(*common)),
+        Some(Command::LongTask(LongTask::Init)) => std::env::current_dir()
+            .map_err(|error| error.to_string())
+            .and_then(|dir| long_task::init(&dir)),
+        Some(Command::LongTask(LongTask::Run { sessions, common })) => {
+            runtime.block_on(long_task::run(*common, sessions))
+        }
         Some(Command::Acp(common)) => runtime.block_on(acp::run(*common)),
         Some(Command::Sessions { limit }) => sessions(limit),
         Some(Command::Schema) => {

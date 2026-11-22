@@ -22,6 +22,10 @@ ANTHROPIC_API_KEY=... target/release/odin
   under the data directory, so parallel runs do not touch your checkout or
   each other. Uncommitted changes are not copied; the worktree stays for
   review (`git worktree remove` when done).
+- `odin long-task init` writes a template (features.json, progress.md,
+  init.sh, LONG_TASK.md); `odin long-task run --worktree` then runs fresh
+  sessions until every feature passes. Odin keeps only `passes` changes in
+  features.json and commits after each session.
 - `odin serve` runs the engine for another program: one JSON op per line
   on stdin (`{"op": "send", "text": "..."}`, `interrupt`, `approve`
   with `call_id` and `answer`, `set_mode`, `new_thread`, `compact`, `undo`),

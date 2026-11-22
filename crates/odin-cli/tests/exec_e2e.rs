@@ -793,3 +793,85 @@ fn worktree_runs_keep_the_checkout_untouched() {
     );
     assert!(std::path::Path::new(worktree).join("readme.txt").exists());
 }
+
+#[test]
+fn long_task_runs_sessions_until_features_pass() {
+    let repo = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-C"])
+            .arg(repo.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.name", "t"]);
+    git(&["config", "user.email", "t@example.com"]);
+    let init = odin()
+        .args(["long-task", "init"])
+        .current_dir(repo.path())
+        .output()
+        .unwrap();
+    assert!(init.status.success());
+    let features = r#"[{"id": "done", "description": "create done.txt", "passes": false}]"#;
+    std::fs::write(repo.path().join("features.json"), features).unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "start"]);
+    let passed = r#"[{"id": "done", "description": "create done.txt", "passes": true}]"#;
+    let (url, bodies) = serve(vec![
+        message(
+            &[
+                (
+                    "tool",
+                    serde_json::json!({"id": "t1", "name": "read", "input": {"path": "features.json"}}),
+                ),
+                (
+                    "tool",
+                    serde_json::json!({"id": "t2", "name": "write", "input": {"path": "done.txt", "content": "ok"}}),
+                ),
+                (
+                    "tool",
+                    serde_json::json!({"id": "t3", "name": "write", "input": {"path": "features.json", "content": passed}}),
+                ),
+            ],
+            "tool_use",
+        ),
+        message(&[("text", "Feature done.".into())], "end_turn"),
+    ]);
+    let output = odin()
+        .args([
+            "long-task",
+            "run",
+            "--sessions",
+            "3",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "--mode",
+            "full",
+            "--sandbox",
+            "off",
+            "-C",
+        ])
+        .arg(repo.path())
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .env("XDG_DATA_HOME", data.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("every feature passes"), "{stderr}");
+    assert_eq!(
+        bodies.lock().unwrap().len(),
+        2,
+        "one session, then the loop stopped"
+    );
+    assert!(git(&["log", "--oneline"]).contains("long-task: session 1"));
+    assert!(repo.path().join("done.txt").exists());
+}
