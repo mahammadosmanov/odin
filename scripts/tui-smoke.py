@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Terminal UI smoke test: a fake model (local HTTP, fake key, no network)
+asks for a shell command; the UI must show the approval question, run the
+command only after `y`, show the final answer, and quit on /quit.
+
+Usage: scripts/tui-smoke.py [path/to/odin]   (default: target/debug/odin)
+Exit code 0 on success. macOS and Linux (needs a pseudo-terminal).
+"""
+import fcntl, http.server, json, os, pty, re, select, signal, struct, sys, tempfile, termios, threading, time
+
+ODIN = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "target/debug/odin")
+
+
+def sse(events):
+    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+
+
+def message(block, stop):
+    events = [{"type": "message_start", "message": {"id": "m", "type": "message", "role": "assistant",
+               "model": "claude-opus-5-5", "content": [], "stop_reason": None,
+               "usage": {"input_tokens": 10, "output_tokens": 1}}}]
+    kind, value = block
+    if kind == "text":
+        start, delta = {"type": "text", "text": ""}, {"type": "text_delta", "text": value}
+    else:
+        start = {"type": "tool_use", "id": "t1", "name": "bash", "input": {}}
+        delta = {"type": "input_json_delta", "partial_json": json.dumps({"command": value})}
+    events += [{"type": "content_block_start", "index": 0, "content_block": start},
+               {"type": "content_block_delta", "index": 0, "delta": delta},
+               {"type": "content_block_stop", "index": 0},
+               {"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": 5}},
+               {"type": "message_stop"}]
+    return sse(events)
+
+
+ANSWERS = [message(("tool", "touch approved-file"), "tool_use"), message(("text", "FINAL-ANSWER-SHOWN"), "end_turn")]
+
+
+class Fake(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers["content-length"]))
+        body = ANSWERS.pop(0) if ANSWERS else message(("text", "extra"), "end_turn")
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+    def log_message(self, *args):
+        pass
+
+
+def main():
+    server = http.server.HTTPServer(("127.0.0.1", 0), Fake)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as data:
+        env = dict(os.environ, XDG_DATA_HOME=data, XDG_CONFIG_HOME="/nonexistent", ANTHROPIC_API_KEY="fake-key")
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execve(ODIN, [ODIN, "-C", work, "--no-log", "--sandbox", "off", "--provider", "anthropic",
+                             "--base-url", f"http://127.0.0.1:{server.server_address[1]}"], env)
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 0, 0))
+        output = bytearray()
+
+        def pump(seconds):
+            end = time.time() + seconds
+            while time.time() < end:
+                ready, _, _ = select.select([fd], [], [], 0.1)
+                if not ready:
+                    continue
+                try:
+                    chunk = os.read(fd, 65536)
+                except OSError:
+                    return
+                output.extend(chunk)
+                # Answer the terminal queries a real terminal would.
+                if b"\x1b[6n" in chunk:
+                    os.write(fd, b"\x1b[1;1R")
+                if b"\x1b[?u" in chunk:
+                    os.write(fd, b"\x1b[?0u")
+                if b"\x1b[c" in chunk:
+                    os.write(fd, b"\x1b[?62c")
+
+        def text():
+            return re.sub(rb"\x1b\[[0-9;?<>]*[a-zA-Z]", b"", bytes(output)).decode(errors="replace")
+
+        pump(1.5)
+        os.write(fd, b"make the file\r")
+        pump(2)
+        checks = {"approval shown": "touch approved-file" in text(),
+                  "nothing ran before y": not os.path.exists(os.path.join(work, "approved-file"))}
+        os.write(fd, b"y")
+        pump(2)
+        checks["ran after y"] = os.path.exists(os.path.join(work, "approved-file"))
+        checks["final answer shown"] = "FINAL-ANSWER-SHOWN" in text()
+        os.write(fd, b"/quit\r")
+        pump(1)
+        quit_pid, _ = os.waitpid(pid, os.WNOHANG)
+        checks["quit on /quit"] = quit_pid != 0
+        if not quit_pid:
+            os.kill(pid, signal.SIGKILL)
+    server.shutdown()
+    for name, ok in checks.items():
+        print(("ok    " if ok else "FAIL  ") + name)
+    sys.exit(0 if all(checks.values()) else 1)
+
+
+main()
