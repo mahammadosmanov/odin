@@ -188,6 +188,7 @@ and dim stay), per no-color.org.
 | Ctrl+G (or Ctrl+X Ctrl+E) | edit the input in `$VISUAL` or `$EDITOR` (run by `sh`, so `code -w` works); saving loads it back |
 | Ctrl+A / E / B / F, Alt+B / F | line start / end, char back / forward, word back / forward |
 | Ctrl+W / U / K / D / H | delete word back / to line start / to line end / char forward / char back |
+| Ctrl+Z | undo the last change to the input (typed words undo together) |
 | Ctrl+S | put the input aside and clear it; on an empty input, bring it back; with text and a stash, swap them |
 | Ctrl+Y, then Alt+Y | paste back the text Ctrl+W, Ctrl+U, or Ctrl+K deleted last; Alt+Y swaps it for older deletions (last 10) |
 | Ctrl+R | replace the input with the newest older prompt that contains it; again for older |

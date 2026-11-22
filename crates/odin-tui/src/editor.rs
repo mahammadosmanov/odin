@@ -26,6 +26,10 @@ pub struct Editor {
     yanked: Option<(usize, usize)>,
     /// Ctrl+S: text and cursor put aside, restored by Ctrl+S on an empty input.
     stash: Option<(String, usize)>,
+    /// Ctrl+Z: earlier (text, cursor) states, newest last (at most 100).
+    undo: Vec<(String, usize)>,
+    /// The last change was a typed word character (they undo together).
+    typing: bool,
 }
 
 impl Editor {
@@ -47,6 +51,7 @@ impl Editor {
 
     /// Takes the text out to send it, and remembers it in the history.
     pub fn take(&mut self) -> String {
+        self.undo.clear();
         let text = std::mem::take(&mut self.text);
         self.cursor = 0;
         self.browsing = None;
@@ -93,7 +98,34 @@ impl Editor {
     }
 
     /// Handles an editing key; returns `false` for keys it does not use.
+    /// Ctrl+Z undoes the last change (Codex added composer undo in 0.171.0;
+    /// the key is Odin's choice). Characters typed in a row are one step.
     pub fn key(&mut self, key: KeyEvent) -> bool {
+        if key.code == KeyCode::Char('z') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            if let Some((text, cursor)) = self.undo.pop() {
+                self.text = text;
+                self.cursor = cursor;
+            }
+            self.typing = false;
+            return true;
+        }
+        let before = (self.text.clone(), self.cursor);
+        let used = self.edit_key(key);
+        if self.text != before.0 {
+            let typing = matches!(key.code, KeyCode::Char(c) if c.is_alphanumeric())
+                && key.modifiers.difference(KeyModifiers::SHIFT).is_empty();
+            if !(typing && self.typing) {
+                if self.undo.len() == 100 {
+                    self.undo.remove(0);
+                }
+                self.undo.push(before);
+            }
+            self.typing = typing;
+        }
+        used
+    }
+
+    fn edit_key(&mut self, key: KeyEvent) -> bool {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         if key.code == KeyCode::Char('r') && ctrl {
@@ -149,7 +181,6 @@ impl Editor {
                     self.cursor = cursor;
                 }
             }
-            // Claude Code's Ctrl+Y (notes `ui_ux_patterns.md`).
             KeyCode::Char('d') if ctrl => self.delete_to(self.next()),
             KeyCode::Char('h') if ctrl => self.delete_to(self.prev()),
             KeyCode::Char(c) if !ctrl && !alt && !c.is_control() => {
@@ -374,6 +405,23 @@ mod tests {
             editor.key(key(KeyCode::Char(c)));
         }
         editor
+    }
+
+    #[test]
+    fn ctrl_z_undoes_words_and_deletions() {
+        let mut editor = typed("hello world");
+        editor.key(ctrl('w'));
+        assert_eq!(editor.text(), "hello ");
+        editor.key(ctrl('z'));
+        assert_eq!(editor.text(), "hello world");
+        editor.key(ctrl('z'));
+        assert_eq!(editor.text(), "hello ", "the word typed after the space");
+        editor.key(ctrl('z'));
+        assert_eq!(editor.text(), "hello");
+        editor.key(ctrl('z'));
+        assert_eq!(editor.text(), "");
+        editor.key(ctrl('z'));
+        assert_eq!(editor.text(), "", "nothing more to undo");
     }
 
     #[test]
