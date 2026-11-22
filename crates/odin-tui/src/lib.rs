@@ -94,6 +94,9 @@ pub async fn run(
     let status_command = app.status_command().map(str::to_owned);
     let mut status_at: Option<tokio::time::Instant> = None;
     let mut status_job: Option<std::pin::Pin<Box<dyn Future<Output = Vec<String>>>>> = None;
+    let mut refresh = app
+        .status_refresh()
+        .map(|every| tokio::time::interval_at(tokio::time::Instant::now() + every, every));
 
     let mut stdout = std::io::stdout();
     loop {
@@ -152,6 +155,9 @@ pub async fn run(
                 None => break,
             },
             _ = tick.tick(), if app.running() => app.tick += 1,
+            _ = async { refresh.as_mut().expect("guarded").tick().await }, if refresh.is_some() => {
+                app.status_due = true;
+            }
             () = sleep_until(status_at), if status_at.is_some() => {
                 status_at = None;
                 if let Some(command) = &status_command {

@@ -445,6 +445,9 @@ struct StatusLine {
     command: String,
     #[serde(default)]
     padding: usize,
+    /// Also re-run every this many seconds (at least 1).
+    #[serde(default, rename = "refreshInterval")]
+    refresh_interval: Option<u64>,
 }
 
 #[derive(serde::Deserialize, Clone)]
@@ -650,6 +653,11 @@ async fn tui(common: Common) -> Result<ExitCode, String> {
             line.command.clone()
         }),
         status_padding: common.status_line.as_ref().map_or(0, |line| line.padding),
+        status_refresh: common
+            .status_line
+            .as_ref()
+            .and_then(|line| line.refresh_interval)
+            .map(|seconds| std::time::Duration::from_secs(seconds.max(1))),
         sessions_dir: data.as_ref().map(|dir| dir.join("sessions")),
     };
     let logging = data.is_some();

@@ -33,6 +33,8 @@ pub struct Config {
     /// Status line command (gets session JSON on stdin) and its left padding.
     pub status_command: Option<String>,
     pub status_padding: usize,
+    /// Re-run the status line command this often, besides on changes.
+    pub status_refresh: Option<std::time::Duration>,
     /// Where session logs are, for the status line's `transcript_path`.
     pub sessions_dir: Option<std::path::PathBuf>,
 }
@@ -218,6 +220,12 @@ impl App {
             status: Vec::new(),
             status_due: true,
         }
+    }
+
+    pub fn status_refresh(&self) -> Option<std::time::Duration> {
+        self.config
+            .status_refresh
+            .filter(|_| self.config.status_command.is_some())
     }
 
     pub fn status_command(&self) -> Option<&str> {

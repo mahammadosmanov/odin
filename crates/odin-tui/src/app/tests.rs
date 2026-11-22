@@ -14,6 +14,7 @@ fn app() -> App {
             fullscreen: false,
             status_command: None,
             status_padding: 1,
+            status_refresh: None,
             sessions_dir: Some("/data/sessions".into()),
         },
         60,
