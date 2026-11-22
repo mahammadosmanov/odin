@@ -255,8 +255,11 @@ fn apply(event: &str, code: Option<i32>, stdout: &str, stderr: &str, outcome: &m
                     Some("deny") => {
                         outcome.block.get_or_insert_with(|| cut(reason));
                     }
-                    // Precedence: deny > ask > allow.
-                    Some("ask") => outcome.permission = Some("ask".into()),
+                    // Precedence: deny > defer > ask > allow (reference).
+                    Some("defer") => outcome.permission = Some("defer".into()),
+                    Some("ask") if outcome.permission.as_deref() != Some("defer") => {
+                        outcome.permission = Some("ask".into());
+                    }
                     Some("allow") if outcome.permission.is_none() => {
                         outcome.permission = Some("allow".into());
                     }

@@ -65,6 +65,11 @@ pub trait Client: Send {
     fn steer(&mut self) -> Vec<String> {
         Vec::new()
     }
+    /// Whether a PreToolUse hook may defer a tool call here: only headless
+    /// runs, as Claude Code honors `defer` only with `-p`.
+    fn can_defer(&self) -> bool {
+        false
+    }
     /// Asks the user a question from the model; the turn waits, with no
     /// time limit. `None`: no one can answer here.
     fn ask(
@@ -517,7 +522,32 @@ impl Engine {
         turn_id: &str,
         usage: &mut Usage,
     ) -> Result<StopReason, Error> {
-        thread.close_dangling_calls()?;
+        // A deferred call (from a headless run) goes through its hooks and
+        // the permission check again now; any other unanswered call is closed.
+        let pending: Vec<(String, String, String)> = if std::mem::take(&mut thread.deferred) {
+            thread
+                .messages
+                .last()
+                .filter(|message| message.role == Role::Assistant)
+                .map(|message| {
+                    message
+                        .tool_calls()
+                        .map(|call| {
+                            (
+                                call.id.to_owned(),
+                                call.name.to_owned(),
+                                call.input.to_owned(),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if pending.is_empty() {
+            thread.close_dangling_calls()?;
+        }
         // A thread that holds only a server compaction block gets the
         // environment and project instructions again, as a new one does.
         let fresh = match thread.messages.as_slice() {
@@ -589,6 +619,30 @@ impl Engine {
         prompt.content.extend(images);
         for note in notes {
             client.event(Event::Notice { message: note });
+        }
+        if !pending.is_empty() {
+            let (outputs, interrupted, audit, subagent, deferred) =
+                self.run_tools(thread, &pending, client, interrupt).await;
+            *usage += subagent;
+            for entry in audit {
+                thread.record(&entry)?;
+            }
+            if deferred {
+                thread.deferred = true;
+                return Ok(StopReason::ToolDeferred);
+            }
+            // Results first, then the new message (one user message).
+            let mut content: Vec<Part> = pending
+                .iter()
+                .zip(outputs)
+                .map(|((id, _, _), output)| result_part(id, output))
+                .collect();
+            content.append(&mut prompt.content);
+            prompt.content = content;
+            if interrupted {
+                thread.push(prompt)?;
+                return Ok(StopReason::Interrupted);
+            }
         }
         thread.push(prompt)?;
 
@@ -671,11 +725,15 @@ impl Engine {
                     (vec![Output::error(note); calls.len()], false)
                 }
                 _ => {
-                    let (outputs, interrupted, audit, subagent) =
+                    let (outputs, interrupted, audit, subagent, deferred) =
                         self.run_tools(thread, &calls, client, interrupt).await;
                     *usage += subagent;
                     for entry in audit {
                         thread.record(&entry)?;
+                    }
+                    if deferred {
+                        thread.deferred = true;
+                        return Ok(StopReason::ToolDeferred);
                     }
                     (outputs, interrupted)
                 }
@@ -719,7 +777,7 @@ impl Engine {
         calls: &[(String, String, String)],
         client: &mut C,
         interrupt: &mut (impl Future<Output = ()> + Send + Unpin),
-    ) -> (Vec<Output>, bool, Vec<Entry>, Usage) {
+    ) -> (Vec<Output>, bool, Vec<Entry>, Usage, bool) {
         // PreToolUse hooks run first: they may rewrite an input, and the
         // permission check must see the input that will run.
         let mut pre: Vec<hooks::Outcome> = Vec::new();
@@ -739,6 +797,36 @@ impl Engine {
                     *input = hooks::odin_tool_input(updated);
                 }
                 pre.push(outcome);
+            }
+        }
+        // A PreToolUse `defer` ends the turn so the call can be answered
+        // later; honored only headless and for a single call (reference).
+        if pre
+            .iter()
+            .any(|outcome| outcome.permission.as_deref() == Some("defer"))
+        {
+            if calls.len() == 1 && client.can_defer() {
+                let (call_id, tool, input) = calls[0].clone();
+                client.event(Event::Notice {
+                    message: format!(
+                        "Deferred tool call {call_id}: {tool} {input}. Resume this session to run it; its PreToolUse hooks run again."
+                    ),
+                });
+                let audit = vec![Entry::Decision {
+                    call_id,
+                    tool,
+                    input,
+                    decision: "deferred by a hook".into(),
+                }];
+                return (Vec::new(), false, audit, Usage::default(), true);
+            }
+            client.event(Event::Notice {
+                message: "A hook asked to defer a tool call; ignored (only headless runs with one tool call can defer).".into(),
+            });
+            for outcome in &mut pre {
+                if outcome.permission.as_deref() == Some("defer") {
+                    outcome.permission = None;
+                }
             }
         }
         let calls = calls.as_slice();
@@ -1122,7 +1210,7 @@ impl Engine {
                 output.content.push_str(&format!("\n\n[Hook] {note}"));
             }
         }
-        (outputs, interrupted, audit, subagent_usage)
+        (outputs, interrupted, audit, subagent_usage, false)
     }
 }
 

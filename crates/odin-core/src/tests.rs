@@ -7,6 +7,8 @@ struct Recorder {
     events: Vec<Event>,
     approvals: Vec<ApprovalRequest>,
     allow: bool,
+    /// Acts as a headless client (hooks may defer).
+    headless: bool,
 }
 
 impl Client for Recorder {
@@ -22,6 +24,10 @@ impl Client for Recorder {
             Answer::Deny
         };
         async move { answer }
+    }
+
+    fn can_defer(&self) -> bool {
+        self.headless
     }
 }
 
@@ -1711,4 +1717,92 @@ async fn a_forked_session_is_told_once() {
         "{b}"
     );
     assert_eq!(sent[2].last().unwrap().text(), "c");
+}
+
+#[tokio::test]
+async fn a_deferred_call_waits_for_resume_then_runs() {
+    let s = setup();
+    let data = s.cwd.join("data");
+    std::fs::write(s.cwd.join("a.txt"), "alpha").unwrap();
+    let answer = s.cwd.join("ANSWER");
+    let hooks: hooks::Hooks = serde_json::from_value(json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command",
+        "command": format!("cat >/dev/null; if [ -f {} ]; then d=allow; else d=defer; fi; echo \"{{\\\"hookSpecificOutput\\\":{{\\\"hookEventName\\\":\\\"PreToolUse\\\",\\\"permissionDecision\\\":\\\"$d\\\"}}}}\"", answer.display())
+    }]}]}}))
+    .unwrap();
+    let engine = engine(
+        vec![
+            calls(&[("c1", "read", json!({"path": "a.txt"}))]),
+            Response::text("done"),
+        ],
+        &s.cwd,
+        Mode::Ask,
+        &[],
+    )
+    .with_hooks(hooks);
+    let headless = || Recorder {
+        headless: true,
+        ..Recorder::default()
+    };
+    let mut thread = Thread::new(s.cwd.clone(), "test", Some(&data)).unwrap();
+    let stop = run(&engine, &mut thread, "read it", &mut headless())
+        .await
+        .unwrap();
+    assert_eq!(stop, StopReason::ToolDeferred);
+    let path = thread.log_path().unwrap().to_owned();
+    drop(thread);
+    // Still deferred after a resume while the hook has no answer.
+    let mut thread = Thread::resume(path.clone(), Some(&data)).unwrap();
+    let stop = run(&engine, &mut thread, "", &mut headless())
+        .await
+        .unwrap();
+    assert_eq!(stop, StopReason::ToolDeferred);
+    assert_eq!(requests(&engine).len(), 1, "no model call while deferred");
+    drop(thread);
+    std::fs::write(&answer, "").unwrap();
+    let mut thread = Thread::resume(path, Some(&data)).unwrap();
+    let stop = run(&engine, &mut thread, "", &mut headless())
+        .await
+        .unwrap();
+    assert_eq!(stop, StopReason::EndTurn);
+    let sent = requests(&engine);
+    assert_eq!(
+        results(&sent[1]),
+        vec![("c1".into(), "     1\talpha\n".into(), false)]
+    );
+}
+
+#[tokio::test]
+async fn defer_is_ignored_where_nobody_can_resume() {
+    let s = setup();
+    std::fs::write(s.cwd.join("a.txt"), "alpha").unwrap();
+    let hooks: hooks::Hooks = serde_json::from_value(json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command",
+        "command": "cat >/dev/null; echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"defer\"}}'"
+    }]}]}}))
+    .unwrap();
+    let engine = engine(
+        vec![
+            calls(&[("c1", "read", json!({"path": "a.txt"}))]),
+            Response::text("done"),
+        ],
+        &s.cwd,
+        Mode::Ask,
+        &[],
+    )
+    .with_hooks(hooks);
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    let mut client = Recorder::default();
+    let stop = run(&engine, &mut thread, "read it", &mut client)
+        .await
+        .unwrap();
+    assert_eq!(
+        stop,
+        StopReason::EndTurn,
+        "interactive: the call runs as usual"
+    );
+    assert!(
+        client
+            .events
+            .iter()
+            .any(|event| matches!(event, Event::Notice { message } if message.contains("ignored")))
+    );
 }

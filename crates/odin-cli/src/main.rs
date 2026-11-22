@@ -991,6 +991,7 @@ fn stop_label(stop: &StopReason) -> String {
         StopReason::Refusal => "declined".into(),
         StopReason::Interrupted => "interrupted".into(),
         StopReason::RoundLimit => "round limit reached".into(),
+        StopReason::ToolDeferred => "tool call deferred by a hook".into(),
         StopReason::Error => "failed".into(),
         StopReason::Other(other) => other.clone(),
     }

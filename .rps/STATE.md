@@ -49,8 +49,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   Recursive `rm` of root/home/top-level/working folder always asks.
   `--hashline` edit format (opt-in; eval it against `edit`).
   Hooks: `if` field, SessionStart sources (startup/resume/fork/compact),
-  project `.odin/hooks.json` (off until `--hooks-retrust`). Not built:
-  `defer`, `PermissionDenied` (no classifier in Odin). Tolerant `edit`,
+  project `.odin/hooks.json` (off until `--hooks-retrust`). `defer` (headless,
+  one call; resume re-runs it). Not built: `PermissionDenied` (no classifier). Tolerant `edit`,
   closest-lines errors, `--raven-effort`, Ctrl+Z input undo.
   Review 2026-11-23: no `unwrap`/`expect` outside tests reachable from
   user input (left: poisoned locks, checked invariants).

@@ -28,6 +28,9 @@ pub struct Thread {
     pub(crate) session_start: Option<&'static str>,
     /// Resumed from a forked log; the next message says so.
     pub(crate) forked: bool,
+    /// The last turn ended with a hook deferring its one tool call; the
+    /// next turn runs that call (through hooks and permissions) first.
+    pub(crate) deferred: bool,
 }
 
 impl Thread {
@@ -105,6 +108,7 @@ impl Thread {
             told_mode: None,
             session_start: Some("startup"),
             forked: false,
+            deferred: false,
         })
     }
 
@@ -141,19 +145,24 @@ impl Thread {
             told_mode: None,
             session_start: Some("resume"),
             forked: false,
+            deferred: false,
         };
         for entry in entries {
             match entry {
                 Entry::Message { message } => thread.push(message)?,
-                Entry::Turn { turn, usage, .. } => {
+                Entry::Turn { turn, usage, stop } => {
                     thread.turns = turn;
                     thread.usage += usage;
+                    thread.deferred = stop == StopReason::ToolDeferred;
                 }
                 Entry::Header { .. } => {
                     return Err(Error::Session("second header in the log".into()));
                 }
                 Entry::Decision { .. } => {}
-                Entry::Rewind { messages } => thread.messages.truncate(messages),
+                Entry::Rewind { messages } => {
+                    thread.messages.truncate(messages);
+                    thread.deferred = false;
+                }
             }
         }
         thread.log = Some(log);
@@ -244,6 +253,7 @@ impl Thread {
             None => Vec::new(),
         };
         self.messages.truncate(start);
+        self.deferred = false;
         self.recheck_folders();
         self.record(&Entry::Rewind { messages: start })?;
         Ok(Some(restored))

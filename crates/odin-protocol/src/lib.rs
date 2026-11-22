@@ -157,6 +157,9 @@ pub enum StopReason {
     Interrupted,
     /// The turn hit Odin's tool-round limit.
     RoundLimit,
+    /// A PreToolUse hook deferred the turn's one tool call (headless runs
+    /// only); resuming the session runs the call's hooks again.
+    ToolDeferred,
     /// The turn failed; an `error` event says why.
     Error,
     /// Any other provider value, kept as text.

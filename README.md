@@ -167,7 +167,12 @@ command; on non-tool events a handler with `if` never runs. A project's
 `.odin/hooks.json` runs after your own hooks, but only once you trust it:
 it comes from the repository, so it is off (with a warning) until you
 check it and run with `--hooks-retrust`, and off again after any change.
-The agent cannot write `.odin`. Not yet: `defer`.
+The agent cannot write `.odin`. A PreToolUse hook may answer
+`"permissionDecision": "defer"` in headless runs (`odin exec`) when the turn
+has one tool call: the run ends with stop `tool_deferred` and a notice naming
+the call; `odin exec --resume SESSION ""` later runs the call's hooks and
+permission check again (the hook can then allow, deny, or defer again).
+Interactive sessions ignore `defer` with a notice (as Claude Code does).
 
 ## Terminal UI keys
 

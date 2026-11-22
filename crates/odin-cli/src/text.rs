@@ -201,6 +201,10 @@ impl Client for ExecClient {
         std::future::ready(Answer::Deny)
     }
 
+    fn can_defer(&self) -> bool {
+        !self.ask
+    }
+
     fn ask(
         &mut self,
         _call_id: &str,
