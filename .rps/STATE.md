@@ -58,7 +58,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 
 ## Verification evidence
 
-- 2026-11-22, after the settings.json commit: `cargo fmt --check` OK; `cargo clippy
+- 2026-11-22, after commit d600b69: `cargo fmt --check` OK; `cargo clippy
   --all-targets -- -D warnings` OK; `cargo test` 153 passed. macOS arm64.
   Budgets (2026-11-22, commit f6f6065): binary 12.0 MB, `--version`
   3.9 ms best of 10, peak memory 7.5 MB (budgets 30 MB, 10 ms, 10 MB). Under load average 8 earlier the
@@ -72,6 +72,10 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   output shown and sent to the model; a turn ran; `/rewind` reported.
 - 2026-11-22, commit 2b5bd3f: PTY smoke test of `--fullscreen`: answer
   shown, PgUp shows the scroll marker, alternate screen entered and left.
+- 2026-11-22, commit d600b69: PTY smoke tests: status line rows shown and
+  `refreshInterval` 1 s gave 4 runs in 3.8 s; `odin attach` showed a `!echo`
+  result from a `serve --socket` session, and the session kept running
+  after `/quit`.
 - Not run: real provider calls (no keys by design); Linux; iTerm2/Ghostty/
   tmux/Zellij; real-terminal resize.
 
@@ -83,8 +87,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 
 ## Next safe action
 
-Next candidates (sourced, verifiable on macOS): live view of running agents
-(M7). Owner check when awake:
+Next candidates (sourced, verifiable on macOS): send the engine's mode in
+the protocol so `odin attach` shows it; Draupnir schedules (M7). Owner check when awake:
 `cargo build --release`, run `target/release/odin` in a test folder with
 `ANTHROPIC_API_KEY` set; `odin eval evals -k 3` gives a first baseline (costs
 money).
