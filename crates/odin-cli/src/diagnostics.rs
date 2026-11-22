@@ -150,9 +150,19 @@ pub(crate) async fn doctor(common: Common) -> Result<ExitCode, String> {
         "instructions",
         Ok(match files.is_empty() {
             true => "none (AGENTS.md, CLAUDE.md)".into(),
+            // Claude Code's target: under 200 lines per file; longer files
+            // "reduce adherence" (notes `general_agents_and_security.md`).
             false => files
                 .iter()
-                .map(|(path, _)| path.display().to_string())
+                .map(|(path, text)| match text.lines().count() {
+                    lines @ 201.. => {
+                        format!(
+                            "{} ({lines} lines; over 200 may be followed less well)",
+                            path.display()
+                        )
+                    }
+                    _ => path.display().to_string(),
+                })
                 .collect::<Vec<_>>()
                 .join(", "),
         }),
