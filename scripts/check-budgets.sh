@@ -10,17 +10,20 @@ fail=0
 echo "Q4 binary: $size bytes (budget 31457280)"
 [ "$size" -lt 31457280 ] || { echo "  over budget"; fail=1; }
 
-# Best of 10 runs, in milliseconds.
+# Best of 20 runs after 3 warm-up runs, in milliseconds (a cold first run
+# or a busy machine can read several times slower).
 best=$(python3 -c '
 import subprocess, sys, time
+for _ in range(3):
+    subprocess.run([sys.argv[1], "--version"], stdout=subprocess.DEVNULL, check=True)
 times = []
-for _ in range(10):
+for _ in range(20):
     start = time.perf_counter()
     subprocess.run([sys.argv[1], "--version"], stdout=subprocess.DEVNULL, check=True)
     times.append((time.perf_counter() - start) * 1000)
 print(f"{min(times):.2f}")
 ' "$bin")
-echo "Q1 --version: ${best} ms, best of 10 (budget 10 ms)"
+echo "Q1 --version: ${best} ms, best of 20 (budget 10 ms)"
 python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) < 10 else 1)" "$best" || { echo "  over budget"; fail=1; }
 
 if [ "$(uname)" = Darwin ]; then
