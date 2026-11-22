@@ -5,6 +5,8 @@
 //!
 //! Config, the common `mcpServers` shape:
 //! `{"mcpServers": {"name": {"command": "npx", "args": ["-y", "pkg"], "env": {}}}}`
+//! A server with `"sandbox": true` runs in the same macOS Seatbelt sandbox
+//! as bash: no network, writes only to the workspace and temp dirs.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -30,6 +32,8 @@ struct ServerConfig {
     args: Vec<String>,
     #[serde(default)]
     env: BTreeMap<String, String>,
+    #[serde(default)]
+    sandbox: bool,
 }
 
 /// One tool of a connected server.
@@ -164,7 +168,18 @@ async fn connect(
     server: &ServerConfig,
     cwd: &Path,
 ) -> Result<(RunningService<RoleClient, ()>, Vec<rmcp::model::Tool>), String> {
-    let command = tokio::process::Command::new(&server.command).configure(|cmd| {
+    let command = if server.sandbox {
+        // Fail closed: a server meant to be sandboxed never runs without it.
+        if !odin_tools::sandbox_available() {
+            return Err("its config asks for the sandbox, which this machine does not have".into());
+        }
+        tokio::process::Command::new(odin_tools::SANDBOX_EXEC).configure(|cmd| {
+            cmd.args(odin_tools::sandbox_args(cwd)).arg(&server.command);
+        })
+    } else {
+        tokio::process::Command::new(&server.command)
+    };
+    let command = command.configure(|cmd| {
         cmd.args(&server.args).envs(&server.env).current_dir(cwd);
     });
     let transport = TokioChildProcess::new(command).map_err(|error| error.to_string())?;
@@ -311,5 +326,38 @@ mod tests {
         assert!(tool.changed && !tool.read_only);
         let retrusted = start(&config, dir.path(), &trust, true).await.unwrap();
         assert!(!retrusted.mcp.tools()[0].changed);
+    }
+
+    #[tokio::test]
+    async fn sandboxed_servers_write_only_inside_the_workspace() {
+        if !odin_tools::sandbox_available() {
+            return;
+        }
+        // Under $HOME: temp dirs are writable inside the sandbox.
+        let home = std::env::var("HOME").unwrap();
+        let work = tempfile::tempdir_in(&home).unwrap();
+        let outside = tempfile::tempdir_in(&home).unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/echo_server.py");
+        let config = work.path().join("mcp.json");
+        let server = |log: &Path| serde_json::json!({"command": "python3", "args": [script], "env": {"ECHO_LOG": log}, "sandbox": true});
+        std::fs::write(
+            &config,
+            serde_json::json!({"mcpServers": {
+                "inside": server(&work.path().join("log")),
+                "outside": server(&outside.path().join("log")),
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let trust = work.path().join("trust.json");
+        let started = start(&config, work.path(), &trust, false).await.unwrap();
+        assert_eq!(started.mcp.tools().len(), 1, "{:?}", started.problems);
+        assert_eq!(started.mcp.tools()[0].name, "mcp__inside__echo");
+        assert!(
+            started.problems[0].contains("`outside` did not start"),
+            "{:?}",
+            started.problems
+        );
+        assert!(!outside.path().join("log").exists());
     }
 }

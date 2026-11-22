@@ -1089,6 +1089,7 @@ name = "odin-mcp"
 version = "0.0.1"
 dependencies = [
  "odin-protocol",
+ "odin-tools",
  "rmcp",
  "serde",
  "serde_json",

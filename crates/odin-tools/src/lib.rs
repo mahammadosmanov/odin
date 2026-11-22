@@ -111,9 +111,41 @@ pub fn is_secret_name(name: &str) -> bool {
         && !matches!(upper.as_str(), "SSH_AUTH_SOCK" | "GPG_AGENT_INFO")
 }
 
+pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+/// Arguments for [`SANDBOX_EXEC`] (before the program to run) that apply
+/// [`SEATBELT_POLICY`] with `workspace` as the writable directory.
+pub fn sandbox_args(workspace: &Path) -> Vec<String> {
+    let workspace = workspace
+        .canonicalize()
+        .unwrap_or_else(|_| workspace.to_owned());
+    let temp = std::env::temp_dir();
+    let temp = temp.canonicalize().unwrap_or(temp);
+    let rules: Vec<String> = (0..PROTECTED.len())
+        .map(|index| {
+            format!(
+                "(require-not (literal (param \"PROTECT_{index}\"))) (require-not (subpath (param \"PROTECT_{index}\")))"
+            )
+        })
+        .collect();
+    let mut args = vec![
+        "-p".to_owned(),
+        SEATBELT_POLICY.replace("PROTECTED_RULES", &rules.join(" ")),
+        format!("-DWORKSPACE={}", workspace.display()),
+        format!("-DTMP={}", temp.display()),
+    ];
+    for (index, name) in PROTECTED.iter().enumerate() {
+        args.push(format!(
+            "-DPROTECT_{index}={}",
+            workspace.join(name).display()
+        ));
+    }
+    args
+}
+
 /// Whether this machine has the OS sandbox Odin uses.
 pub fn sandbox_available() -> bool {
-    cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").exists()
+    cfg!(target_os = "macos") && Path::new(SANDBOX_EXEC).exists()
 }
 
 /// File state when the agent last read or wrote it.
@@ -713,29 +745,8 @@ async fn bash(
     );
     let sandboxed = ctx.sandbox && !input.outside_sandbox && sandbox_available();
     let mut command = if sandboxed {
-        let mut command = tokio::process::Command::new("/usr/bin/sandbox-exec");
-        let workspace = ctx.cwd.canonicalize().unwrap_or_else(|_| ctx.cwd.clone());
-        let temp = std::env::temp_dir();
-        let temp = temp.canonicalize().unwrap_or(temp);
-        let rules: Vec<String> = (0..PROTECTED.len())
-            .map(|index| {
-                format!(
-                    "(require-not (literal (param \"PROTECT_{index}\"))) (require-not (subpath (param \"PROTECT_{index}\")))"
-                )
-            })
-            .collect();
-        command
-            .arg("-p")
-            .arg(SEATBELT_POLICY.replace("PROTECTED_RULES", &rules.join(" ")))
-            .arg(format!("-DWORKSPACE={}", workspace.display()))
-            .arg(format!("-DTMP={}", temp.display()));
-        for (index, name) in PROTECTED.iter().enumerate() {
-            command.arg(format!(
-                "-DPROTECT_{index}={}",
-                workspace.join(name).display()
-            ));
-        }
-        command.arg("bash");
+        let mut command = tokio::process::Command::new(SANDBOX_EXEC);
+        command.args(sandbox_args(&ctx.cwd)).arg("bash");
         command
     } else {
         tokio::process::Command::new("bash")
