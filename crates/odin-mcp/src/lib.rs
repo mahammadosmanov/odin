@@ -232,13 +232,13 @@ fn http_config(
         headers.insert(
             name.parse()
                 .map_err(|_| format!("bad header name `{name}`"))?,
-            value
+            expand(value, var)?
                 .parse()
                 .map_err(|_| format!("bad value for header `{name}`"))?,
         );
     }
     let mut config =
-        StreamableHttpClientTransportConfig::with_uri(url.to_owned()).custom_headers(headers);
+        StreamableHttpClientTransportConfig::with_uri(expand(url, var)?).custom_headers(headers);
     if let Some(var) = &server.bearer_token_env {
         let token = std::env::var(var)
             .ok()
@@ -263,7 +263,7 @@ fn child(server: &ServerConfig, program: &str, cwd: &Path) -> Result<TokioChildP
     };
     let mut env = BTreeMap::new();
     for (name, value) in &server.env {
-        env.insert(name, expand(value, |var| std::env::var(var).ok())?);
+        env.insert(name, expand(value, var)?);
     }
     let command = command.configure(|cmd| {
         cmd.env_clear()
@@ -273,6 +273,10 @@ fn child(server: &ServerConfig, program: &str, cwd: &Path) -> Result<TokioChildP
             .current_dir(cwd);
     });
     TokioChildProcess::new(command).map_err(|error| error.to_string())
+}
+
+fn var(name: &str) -> Option<String> {
+    std::env::var(name).ok()
 }
 
 /// Expands `${VAR}` and `${VAR:-default}` (Claude Code's `.mcp.json` forms),
@@ -535,7 +539,7 @@ mod tests {
         std::fs::write(
             &config,
             serde_json::json!({"mcpServers": {"web": {
-                "url": format!("http://127.0.0.1:{}/mcp", port.trim()),
+                "url": format!("http://${{ODIN_TEST_UNSET:-127.0.0.1}}:{}/mcp", port.trim()),
                 "bearer_token_env": "HOME"
             }}})
             .to_string(),

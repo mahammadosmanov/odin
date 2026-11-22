@@ -117,7 +117,8 @@ only `PATH`, `HOME`, `USER`, `LANG`, `LC_ALL`, `TERM`, `SHELL`, `TMPDIR` and
 variable stops that server). They are not sandboxed unless their entry has
 `"sandbox": true` (macOS: no network, writes only to the workspace; a
 server that needs the network will fail). A remote server (MCP streamable
-HTTP) uses `"url"` instead of `"command"`, with optional `"headers"` and
+HTTP) uses `"url"` instead of `"command"`, with optional `"headers"` (the
+same `${VAR}` forms work in `url` and header values) and
 `"bearer_token_env": "VAR"` (the token is read from that variable). With `--tool-search` (Anthropic), MCP tool definitions load through
 Anthropic's server-side tool search instead of being sent on every request
 (worth it past roughly 10K tokens of MCP schemas; not yet tried against the

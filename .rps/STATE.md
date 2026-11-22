@@ -48,7 +48,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   deny-rule reasons. Sandboxed commands cannot read credential stores
   (`~/.ssh`, `~/.aws`, `~/.netrc`, â€¦; macOS e2e test).
 - MCP stdio servers inherit only a safe variable list (Hermes, Gemini CLI);
-  `env` values expand `${VAR}` / `${VAR:-default}` (Claude Code forms).
+  `env`, `url` and header values expand `${VAR}` / `${VAR:-default}` (Claude Code forms).
 - M5: Agent Skills (index + `skill` tool), handoff compaction (`/compact`,
   auto at 85%), MCP stdio client (rmcp =3.11.0) with tool-list hash
   pinning (`--mcp-retrust`), command hooks in Claude Code format (13 events,
