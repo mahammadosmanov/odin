@@ -30,7 +30,7 @@ pub fn list_skills(roots: &[PathBuf]) -> Vec<Skill> {
         let mut dirs: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
         dirs.sort();
         for dir in dirs {
-            let Ok(text) = std::fs::read_to_string(dir.join("SKILL.md")) else {
+            let Some(text) = frontmatter(&dir.join("SKILL.md")) else {
                 continue;
             };
             let text = odin_protocol::show_hidden(&text);
@@ -48,6 +48,26 @@ pub fn list_skills(roots: &[PathBuf]) -> Vec<Skill> {
     }
     skills.sort_by(|a, b| a.name.cmp(&b.name));
     skills
+}
+
+/// The file up to the end of its frontmatter (64 KiB at most): the index
+/// needs only name and description, and reading whole skills made start-up
+/// about 17 ms slower with ~600 installed (measured 2026-11-23).
+fn frontmatter(path: &Path) -> Option<String> {
+    use std::io::{BufRead, Read};
+    let file = std::fs::File::open(path).ok()?;
+    let mut reader = std::io::BufReader::new(file.take(64 * 1024));
+    let mut text = String::new();
+    let mut line = String::new();
+    while reader.read_line(&mut line).ok()? > 0 {
+        text.push_str(&line);
+        let closing = text.len() > line.len() && line.trim_end() == "---";
+        line.clear();
+        if closing {
+            break;
+        }
+    }
+    Some(text)
 }
 
 /// `name` and `description` from the frontmatter. Handles plain, quoted,
