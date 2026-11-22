@@ -161,8 +161,10 @@ question), `SubagentStart` (`additionalContext` goes to the raven) and
 Hooks see Claude-style tool names (`Bash`, `Edit`) and `file_path`. Odin
 records a hash of hooks.json on first use; if the file changes later, its
 hooks are off (with a warning) until you check it and run with
-`--hooks-retrust`. Not yet:
-`defer`, `if`, project hook files.
+`--hooks-retrust`. A handler's `"if": "Bash(git *)"` (one permission rule)
+runs it only when the tool call fits, checking each part of a compound
+command; on non-tool events a handler with `if` never runs. Not yet: `defer`,
+project hook files.
 
 ## Terminal UI keys
 

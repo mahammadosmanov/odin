@@ -328,6 +328,21 @@ fn is_protected(relative: &Path) -> bool {
         .is_some_and(|first| PROTECTED.contains(&first))
 }
 
+/// Hook `if` (Claude Code hooks reference): whether one permission rule
+/// fits a tool call; every part of a compound command is checked, as for
+/// deny rules. A rule Odin cannot parse fits, so the hook still runs (the
+/// reference runs the hook when it cannot split the command).
+pub(crate) fn rule_fits(rule: &str, tool_name: &str, input: &str, workspace: &Path) -> bool {
+    let Ok(rule) = Rule::parse(rule) else {
+        return true;
+    };
+    let Some(tool) = Tool::from_name(&tool_name.to_lowercase()) else {
+        return false;
+    };
+    let guard = Guard::new(workspace.to_owned(), Mode::Ask, Vec::new(), Vec::new());
+    rule.denies(tool, &guard.subject(tool, input))
+}
+
 /// A recursive `rm` whose target is `/`, a top-level folder, home, `..`,
 /// the working folder, or all of its contents. ponytail: a word-level
 /// heuristic, not a shell parser (variables other than HOME, `find

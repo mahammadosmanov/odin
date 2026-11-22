@@ -45,7 +45,20 @@ struct Handler {
     /// Seconds; the reference's default for command hooks is 600.
     #[serde(default)]
     timeout: Option<u64>,
+    /// One permission rule (`Bash(git *)`); the handler runs only when the
+    /// tool call fits it, and only on tool events.
+    #[serde(default, rename = "if")]
+    condition: Option<String>,
 }
+
+/// Events where `if` is checked; elsewhere a handler with `if` never runs
+/// (reference; Odin has no `PermissionDenied` event).
+const TOOL_EVENTS: [&str; 4] = [
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "PermissionRequest",
+];
 
 /// What the hooks for one event decided, merged.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -146,6 +159,18 @@ impl Hooks {
                 .iter()
                 .filter(|handler| handler.kind == "command")
             {
+                if let Some(rule) = &handler.condition {
+                    let fits = TOOL_EVENTS.contains(&event)
+                        && crate::guard::rule_fits(
+                            rule,
+                            target,
+                            &odin_tool_input(input["tool_input"].clone()),
+                            cwd,
+                        );
+                    if !fits {
+                        continue;
+                    }
+                }
                 // The reference's SessionEnd default is 1.5 s; others 600 s.
                 let default = if event == "SessionEnd" { 1.5 } else { 600.0 };
                 let (code, stdout, stderr) = run_command(handler, &stdin, cwd, default).await;
@@ -377,6 +402,47 @@ mod tests {
         assert!(
             matches(Some("Edit.*"), "NotebookEdit"),
             "regex is unanchored"
+        );
+    }
+
+    #[tokio::test]
+    async fn if_runs_a_handler_only_when_the_call_fits() {
+        let dir = tempfile::tempdir().unwrap();
+        let hooks: Hooks = serde_json::from_value(json!({"hooks": {
+            "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "if": "Bash(git *)",
+                "command": "cat >/dev/null; echo 'no git' >&2; exit 2"}]}],
+            "UserPromptSubmit": [{"hooks": [{"type": "command", "if": "Bash(*)",
+                "command": "cat >/dev/null; echo 'never'"}]}]
+        }}))
+        .unwrap();
+        let bash = |command: &str| json!({"tool_name": "Bash", "tool_input": {"command": command}});
+        let run = |command: &'static str| {
+            let hooks = &hooks;
+            let dir = dir.path().to_owned();
+            async move {
+                hooks
+                    .run("PreToolUse", "Bash", bash(command), &dir)
+                    .await
+                    .block
+            }
+        };
+        assert_eq!(run("git push").await.as_deref(), Some("no git"));
+        assert_eq!(
+            run("npm test && git push").await.as_deref(),
+            Some("no git"),
+            "each part"
+        );
+        assert_eq!(
+            run("npm test").await,
+            None,
+            "no fit: the handler does not run"
+        );
+        let prompt = hooks
+            .run("UserPromptSubmit", "", json!({"prompt": "hi"}), dir.path())
+            .await;
+        assert!(
+            prompt.context.is_empty(),
+            "if on a non-tool event never runs"
         );
     }
 
