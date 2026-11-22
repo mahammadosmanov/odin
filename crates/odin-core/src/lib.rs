@@ -92,6 +92,8 @@ pub struct Engine {
     pub max_rounds: usize,
     /// The model `/mimir` consults for a second opinion.
     oracle: Option<Provider>,
+    /// The provider ravens use when it differs (another effort level).
+    raven_provider: Option<Provider>,
     /// Try the provider's own compaction before the handoff summary.
     server_compact: bool,
 }
@@ -120,6 +122,7 @@ impl Engine {
             tool_specs,
             max_rounds: DEFAULT_MAX_ROUNDS,
             oracle: None,
+            raven_provider: None,
             server_compact: false,
         }
     }
@@ -172,6 +175,12 @@ impl Engine {
             .as_str()?
             .to_owned();
         Some((block, summary, response.usage))
+    }
+
+    /// Ravens call this provider instead of the main one.
+    pub fn with_raven_provider(mut self, provider: Provider) -> Self {
+        self.raven_provider = Some(provider);
+        self
     }
 
     pub fn with_oracle(mut self, oracle: Provider) -> Self {
@@ -950,6 +959,8 @@ impl Engine {
                     done = flights => {
                         for (&(index, _), (output, used)) in batch.iter().zip(done) {
                             let (id, name, input) = &calls[index];
+                            // A long report goes to a file, as other tool output does.
+                            let output = odin_tools::cap(output, id, &thread.tools);
                             client.event(Event::SubagentUsage { usage: used });
                             subagent_usage += used;
                             report(client, id, name, input, Some(&output));

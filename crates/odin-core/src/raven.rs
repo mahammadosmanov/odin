@@ -73,7 +73,8 @@ impl Engine {
                 messages: &messages,
                 tools: &tools,
             };
-            let response = match self.provider.stream(&request, &mut |_| {}).await {
+            let provider = self.raven_provider.as_ref().unwrap_or(&self.provider);
+            let response = match provider.stream(&request, &mut |_| {}).await {
                 Ok(response) => response,
                 Err(error) => return (Output::error(format!("raven failed: {error}")), usage),
             };

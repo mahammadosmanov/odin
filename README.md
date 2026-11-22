@@ -201,6 +201,11 @@ where the lines match apart from trailing spaces and one shared extra
 indent, and indents the new text the same way (Aider's tolerant matching,
 narrowed; the tool result says so).
 
+Ravens (read-only helper agents) use `--effort` unless `--raven-effort
+LEVEL` sets their own (lower effort suits subagents, per Claude's effort
+docs). A report over 40,000 characters goes to a file, like other long tool
+output.
+
 Edit format: `--hashline` makes `read` and `grep` show each line as `N#tag|text` and
 replaces `edit` with `hashline_edit`, which changes lines by tag and writes
 nothing if a tagged line changed since. In one author's benchmark it

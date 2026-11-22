@@ -284,6 +284,10 @@ struct Common {
     /// opinion (for example a stronger one).
     #[arg(long, value_name = "MODEL")]
     oracle_model: Option<String>,
+    /// Effort for ravens (read-only helpers), if it should differ from
+    /// `--effort`; lower effort suits subagents (Claude effort docs).
+    #[arg(long, value_name = "LEVEL")]
+    raven_effort: Option<String>,
     /// Let sandboxed commands reach this domain (and its subdomains) over
     /// HTTPS through Odin's local proxy. Repeatable. Needs the sandbox.
     #[arg(long = "allow-domain", value_name = "DOMAIN")]
@@ -455,6 +459,11 @@ impl Common {
         engine.max_rounds = self.max_rounds.max(1);
         if self.hashline {
             engine = engine.with_hashline();
+        }
+        if let Some(effort) = &self.raven_effort {
+            let mut raven = self.clone();
+            raven.effort = effort.clone();
+            engine = engine.with_raven_provider(crate::provider(&raven)?.0);
         }
         if let Some(model) = &self.oracle_model {
             let mut oracle = self.clone();

@@ -2003,3 +2003,57 @@ fn hashline_reads_tag_lines_and_edits_by_tag() {
         bodies[1]
     );
 }
+
+#[test]
+fn ravens_use_their_own_effort() {
+    let (url, bodies) = serve(vec![
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_1", "name": "raven", "input": {"task": "look around"}}),
+            )],
+            "tool_use",
+        ),
+        message(&[("text", "RAVEN REPORT".into())], "end_turn"),
+        message(&[("text", "Done.".into())], "end_turn"),
+    ]);
+    let work = tempfile::tempdir().unwrap();
+    let output = odin()
+        .args([
+            "exec",
+            "--provider",
+            "anthropic",
+            "--model",
+            "claude-opus-5-5",
+        ])
+        .args([
+            "--base-url",
+            &url,
+            "--no-log",
+            "--raven-effort",
+            "low",
+            "-C",
+        ])
+        .arg(work.path())
+        .arg("research")
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let bodies = bodies.lock().unwrap();
+    let effort = |body: &str| {
+        let json = body
+            .lines()
+            .filter(|line| !line.starts_with("BETA:"))
+            .collect::<String>();
+        serde_json::from_str::<serde_json::Value>(&json).unwrap()["output_config"]["effort"].clone()
+    };
+    assert_eq!(effort(&bodies[0]), "high");
+    assert_eq!(effort(&bodies[1]), "low", "the raven's call");
+    assert_eq!(effort(&bodies[2]), "high");
+    assert!(bodies[2].contains("RAVEN REPORT"));
+}
