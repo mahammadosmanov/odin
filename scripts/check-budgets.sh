@@ -1,6 +1,7 @@
 #!/bin/sh
 # Checks the release budgets from docs/PLAN.md §7: Q1 (`odin --version`
-# under 10 ms and 10 MB) and Q4 (binary under 30 MB). macOS or Linux.
+# under 10 ms and 10 MB), Q4 (binary under 30 MB), and Q6 (under 2 ms of
+# harness time per tool call). macOS or Linux.
 set -eu
 cd "$(dirname "$0")/.."
 cargo build --release -q
@@ -33,4 +34,8 @@ else
 fi
 echo "Q1 peak memory: $rss bytes (budget 10485760)"
 [ "$rss" -lt 10485760 ] || { echo "  over budget"; fail=1; }
+
+# Q6: harness overhead per tool call, enforced by a release-mode test.
+q6=$(cargo test -q --release -p odin-core q6_harness_overhead -- --nocapture 2>&1) || { echo "$q6"; fail=1; }
+echo "$q6" | grep '^Q6:' || true
 exit $fail
