@@ -161,6 +161,7 @@ and dim stay), per no-color.org.
 | PgUp / PgDn | with `--fullscreen`: scroll the transcript |
 | Up | while a turn runs, with an empty input: take back the newest queued or steering text not yet used |
 | Up / Down | older / newer prompts (kept across runs in the data directory's `history.jsonl`; not with `--no-log`) |
+| Ctrl+G | edit the input in `$VISUAL` or `$EDITOR` (run by `sh`, so `code -w` works); saving loads it back |
 | Ctrl+R | replace the input with the newest older prompt that contains it; again for older |
 | Shift+Tab | approval mode: ask → accept-edits → read-only |
 | y / a / n | approve once / approve this exact action for the session / deny |

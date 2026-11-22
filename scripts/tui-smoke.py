@@ -2,7 +2,8 @@
 """Terminal UI smoke test: a fake model (local HTTP, fake key, no network)
 asks for a shell command; the UI must show the approval question, run the
 command only after `y` (and never after `n`, telling the model), show the
-final answer, and quit on /quit. Runs inline and with --fullscreen.
+final answer, and quit on /quit. Ctrl+G must edit the input in $EDITOR.
+Runs inline and with --fullscreen.
 
 Usage: scripts/tui-smoke.py [path/to/odin]   (default: target/debug/odin)
 Exit code 0 on success. macOS and Linux (needs a pseudo-terminal).
@@ -51,11 +52,19 @@ class Fake(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def scenario(server, key, extra):
+def scenario(server, key, extra, editor=None):
     ANSWERS[:] = [message(("tool", "touch approved-file"), "tool_use"), message(("text", "FINAL-ANSWER-SHOWN"), "end_turn")]
     BODIES.clear()
     with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as data:
         env = dict(os.environ, XDG_DATA_HOME=data, XDG_CONFIG_HOME="/nonexistent", ANTHROPIC_API_KEY="fake-key")
+        env.pop("VISUAL", None)
+        if editor:
+            # A fake editor: appends to what Odin wrote, after a pause.
+            script = os.path.join(data, "fake-editor")
+            with open(script, "w") as f:
+                f.write('#!/bin/sh\nsleep 1\nprintf "%s+edited\\n" "$(cat "$1")" > "$1"\n')
+            os.chmod(script, 0o700)
+            env["EDITOR"] = script
         pid, fd = pty.fork()
         if pid == 0:
             os.execve(ODIN, [ODIN, "-C", work, "--no-log", "--sandbox", "off", "--provider", "anthropic",
@@ -86,6 +95,25 @@ def scenario(server, key, extra):
             return re.sub(rb"\x1b\[[0-9;?<>]*[a-zA-Z]", b"", bytes(output)).decode(errors="replace")
 
         pump(1.5)
+        if editor:
+            os.write(fd, b"draft\x07")  # Ctrl+G
+            pump(0.3)
+            pump(1.5)
+            os.write(fd, b"X\r")
+            pump(2)
+            sent = BODIES[0] if BODIES else ""
+            checks = {"editor text sent": "draft+editedX" in sent}
+            if not checks["editor text sent"]:
+                print(text()[-600:], sent[-300:])
+            os.write(fd, b"\x03" if not BODIES else b"y")
+            pump(2)
+            os.write(fd, b"/quit\r")
+            pump(1)
+            quit_pid, _ = os.waitpid(pid, os.WNOHANG)
+            checks["quit on /quit"] = quit_pid != 0
+            if not quit_pid:
+                os.kill(pid, signal.SIGKILL)
+            return checks
         os.write(fd, b"make the file\r")
         pump(2)
         checks = {"approval shown": "touch approved-file" in text(),
@@ -112,8 +140,10 @@ def main():
     server = http.server.HTTPServer(("127.0.0.1", 0), Fake)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     passed = True
-    for label, key, extra in [("inline, y", b"y", []), ("inline, n", b"n", []), ("fullscreen, y", b"y", ["--fullscreen"])]:
-        for name, ok in scenario(server, key, extra).items():
+    for label, key, extra, editor in [("inline, y", b"y", [], False), ("inline, n", b"n", [], False),
+                                      ("fullscreen, y", b"y", ["--fullscreen"], False),
+                                      ("inline, Ctrl+G", b"y", [], True), ("fullscreen, Ctrl+G", b"y", ["--fullscreen"], True)]:
+        for name, ok in scenario(server, key, extra, editor).items():
             print(("ok    " if ok else "FAIL  ") + f"{label}: {name}")
             passed &= ok
     server.shutdown()

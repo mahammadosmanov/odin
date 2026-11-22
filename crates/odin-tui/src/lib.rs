@@ -79,11 +79,32 @@ pub async fn run(
     let mut app = App::new(config, usize::from(width), usize::from(height));
 
     // crossterm reads input with a blocking call, so it gets its own thread.
+    // It polls so it can pause while an external editor owns the terminal.
     let (keys_tx, mut keys) = mpsc::unbounded_channel();
+    let paused = std::sync::Arc::new(AtomicBool::new(false));
+    let (paused_tx, paused_rx) = std::sync::mpsc::channel();
+    let pause = paused.clone();
     std::thread::spawn(move || {
-        while let Ok(input) = crossterm::event::read() {
-            if keys_tx.send(input).is_err() {
-                break;
+        let mut told = false;
+        loop {
+            if pause.load(Ordering::Relaxed) {
+                if !told && paused_tx.send(()).is_err() {
+                    break;
+                }
+                told = true;
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+            told = false;
+            match crossterm::event::poll(Duration::from_millis(50)) {
+                Ok(false) => {}
+                Ok(true) => {
+                    let sent = crossterm::event::read().map(|input| keys_tx.send(input));
+                    if !matches!(sent, Ok(Ok(()))) {
+                        break;
+                    }
+                }
+                Err(_) => break,
             }
         }
     });
@@ -153,6 +174,25 @@ pub async fn run(
         if app.quit {
             break;
         }
+        if std::mem::take(&mut app.external_edit) {
+            paused.store(true, Ordering::Relaxed);
+            let _ = paused_rx.recv_timeout(Duration::from_secs(1));
+            if let Renderer::Inline(inline) = &mut screen {
+                stdout.write_all(&inline.clear())?;
+                stdout.flush()?;
+            }
+            _terminal.suspend();
+            let edited = edit_externally(app.editor.text()).await;
+            _terminal.resume()?;
+            paused.store(false, Ordering::Relaxed);
+            let (width, height) = terminal::size()?;
+            screen.resize(width, height);
+            match edited {
+                Ok(text) => app.editor.set(text),
+                Err(error) => app.warn(&error),
+            }
+            continue;
+        }
         tokio::select! {
             input = keys.recv() => match input {
                 Some(Input::Key(key)) => match (&mut screen, key.code) {
@@ -210,6 +250,59 @@ pub async fn run(
     })
 }
 
+/// Opens `text` in `$VISUAL` or `$EDITOR` (run by `sh`, so it may hold
+/// flags such as `code -w`) and returns the saved text without its final
+/// newline. The temp file is private (0600) and removed afterwards.
+async fn edit_externally(text: &str) -> Result<String, String> {
+    let editor = ["VISUAL", "EDITOR"]
+        .into_iter()
+        .find_map(|name| {
+            std::env::var(name)
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        })
+        .ok_or("Ctrl+G: set $VISUAL or $EDITOR to edit the input in an editor")?;
+    let path = std::env::temp_dir().join(format!(
+        "odin-prompt-{}-{}.md",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |time| time.as_nanos())
+    ));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let result = async {
+        options
+            .open(&path)
+            .and_then(|mut file| file.write_all(text.as_bytes()))
+            .map_err(|error| format!("Ctrl+G: {error}"))?;
+        let status = tokio::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("{editor} \"$1\""))
+            .arg("odin")
+            .arg(&path)
+            .status()
+            .await
+            .map_err(|error| format!("Ctrl+G: {error}"))?;
+        if !status.success() {
+            return Err(format!(
+                "Ctrl+G: the editor exited with {status}; input unchanged"
+            ));
+        }
+        let mut edited =
+            std::fs::read_to_string(&path).map_err(|error| format!("Ctrl+G: {error}"))?;
+        if edited.ends_with('\n') {
+            edited.pop();
+        }
+        Ok(edited)
+    }
+    .await;
+    let _ = std::fs::remove_file(&path);
+    result
+}
+
 async fn sleep_until(at: Option<tokio::time::Instant>) {
     if let Some(at) = at {
         tokio::time::sleep_until(at).await;
@@ -249,6 +342,30 @@ impl Terminal {
             previous(info);
         }));
         Ok(Self { keyboard })
+    }
+}
+
+impl Terminal {
+    /// Gives the terminal back (for an external editor).
+    fn suspend(&self) {
+        restore(self.keyboard);
+    }
+
+    /// Takes the terminal again after `suspend`.
+    fn resume(&self) -> std::io::Result<()> {
+        terminal::enable_raw_mode()?;
+        let mut stdout = std::io::stdout();
+        if FULLSCREEN.load(Ordering::Relaxed) {
+            execute!(stdout, terminal::EnterAlternateScreen)?;
+        }
+        execute!(stdout, EnableBracketedPaste, EnableFocusChange)?;
+        if self.keyboard {
+            execute!(
+                stdout,
+                PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+            )?;
+        }
+        Ok(())
     }
 }
 

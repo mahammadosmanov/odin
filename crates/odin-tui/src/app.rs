@@ -181,6 +181,8 @@ pub struct App {
     planned: bool,
     /// `/fullscreen` asked to switch between inline and fullscreen.
     pub toggle_screen: bool,
+    /// Ctrl+G asked to edit the input in `$VISUAL` / `$EDITOR`.
+    pub external_edit: bool,
     /// Long pasted texts, shown as `[Pasted text #N]` chips until sent.
     pastes: Vec<String>,
     /// The prompt that started the last turn, for Esc Esc.
@@ -229,6 +231,7 @@ impl App {
             status_due: true,
             pastes: Vec::new(),
             toggle_screen: false,
+            external_edit: false,
             planned: false,
             last_prompt: None,
             last_esc: None,
@@ -268,6 +271,11 @@ impl App {
         for line in clean(text).lines() {
             self.history.push(format!("{style}{line}{RESET}"));
         }
+    }
+
+    /// A warning in the transcript (for the run loop).
+    pub fn warn(&mut self, text: &str) {
+        self.note(WARN, text);
     }
 
     pub fn on_event(&mut self, event: Event) {
@@ -573,6 +581,8 @@ impl App {
                 }
             }
             KeyCode::Char('d') if ctrl && self.editor.is_empty() => self.quit = !self.running(),
+            // Claude Code's Ctrl+G (notes `ui_ux_patterns.md`).
+            KeyCode::Char('g') if ctrl => self.external_edit = true,
             KeyCode::Esc if self.running() => self.ops.push(Op::Interrupt),
             // Take back the newest queued or steering text (Codex users
             // asked for this; notes `ui_ux_patterns.md`).
