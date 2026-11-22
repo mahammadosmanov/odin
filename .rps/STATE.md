@@ -1,6 +1,6 @@
 # Current project state
 
-Updated: 2026-11-22
+Updated: 2026-11-23
 RPS protocol: `.rps/PROTOCOL.md` (starter 0.1.0)
 Stage: implementation (M0, M1 done; M2 inline UI usable; M3, M4, M5 started)
 Profile: P1 (provisional: personal tool, one owner, no external users)
@@ -40,7 +40,9 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   Ctrl+G external editor, `question` tool (waits, never auto-answers),
   subfolder instruction files in tool results. `odin worktrees [--prune]`.
   E2E test: request prefix byte-identical across turns (cache rule).
-- M3: `odin eval` (pass@k, pass^k), 10 starter tasks in `evals/`,
+  Mode changes reach the model as a `<mode>` block in the next message.
+- M3: `odin eval` (pass@k, pass^k), 11 starter tasks in `evals/` (a test
+  checks each fails untouched),
   `scripts/check-budgets.sh`. `--bash-only` control run, `--replay SESSION` (logged answers, no
   model call; eval trials log sessions).
 - M4: macOS Seatbelt for bash, secret-env scrubbing, `/undo`, audit
