@@ -46,7 +46,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   `updatedInput` re-checked by the guard, `updatedToolOutput`). `--web` server tools
   (pause_turn resumed), opt-in sandbox per MCP server. Open: Responses
   API, `apply_patch`. MCP streamable HTTP client done.
-- M6: `odin serve` (stdio JSON lines), `odin acp` (ACP v1 agent, several
+- M6: `odin serve` (stdio JSON lines; `--socket` for several clients), `odin acp` (ACP v1 agent, several
   sessions, editor MCP servers; not yet tried with a real editor),
   `odin schema`.
 - M7: `raven` read-only subagent tool (parallel in one step), `/mimir`
@@ -56,8 +56,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 
 ## Verification evidence
 
-- 2026-11-22, after commit a658ac3: `cargo fmt --check` OK; `cargo clippy
-  --all-targets -- -D warnings` OK; `cargo test` 127 passed. macOS arm64.
+- 2026-11-22, after commit 3b601c2: `cargo fmt --check` OK; `cargo clippy
+  --all-targets -- -D warnings` OK; `cargo test` 133 passed. macOS arm64.
   Budgets: binary 11.0 MB (after MCP HTTP), `--version` 3.4 ms / 7.1 MB
   (7.3-8.6 ms on 2026-11-22 under load average 8; the commit before MCP
   HTTP measured the same, so the change did not slow startup).
