@@ -801,3 +801,32 @@ async fn every_decision_goes_to_the_audit_log() {
     // A log with audit entries still resumes.
     Thread::resume(thread.log_path().unwrap().to_owned(), Some(&data)).unwrap();
 }
+
+#[tokio::test]
+async fn bash_only_rejects_other_tools() {
+    let s = setup();
+    std::fs::write(s.cwd.join("a.txt"), "x\n").unwrap();
+    let engine = engine(
+        vec![
+            calls(&[
+                ("c1", "read", json!({"path": "a.txt"})),
+                ("c2", "bash", json!({"command": "cat a.txt"})),
+            ]),
+            Response::text("ok"),
+        ],
+        &s.cwd,
+        Mode::Full,
+        &[],
+    )
+    .bash_only();
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    run(&engine, &mut thread, "go", &mut Recorder::default())
+        .await
+        .unwrap();
+    let results = results(&requests(&engine)[1]);
+    assert!(
+        results[0].2 && results[0].1.contains("Unknown tool"),
+        "{results:?}"
+    );
+    assert!(!results[1].2 && results[1].1.contains('x'), "{results:?}");
+}

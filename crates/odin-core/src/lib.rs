@@ -101,6 +101,20 @@ impl Engine {
         self
     }
 
+    /// The control setup for evals: bash is the only tool (the
+    /// mini-swe-agent baseline in `docs/PLAN.md`), so a run shows what the
+    /// other tools add.
+    pub fn bash_only(mut self) -> Self {
+        self.tool_specs.retain(|spec| spec.name == "bash");
+        let tools = "- Explore with read, grep, and glob. Prefer them to shell equivalents.\n- Change existing files with edit (read the file first). Use write for new files or full rewrites.\n";
+        debug_assert!(self.system.contains(tools));
+        self.system = self.system.replace(
+            tools,
+            "- Your only tool is bash: use it to explore, change files, and run commands.\n",
+        );
+        self
+    }
+
     /// Runs these command hooks (Claude Code format) at their events.
     pub fn with_hooks(mut self, hooks: hooks::Hooks) -> Self {
         if !hooks.is_empty() {
@@ -487,10 +501,12 @@ impl Engine {
         };
         for (index, (id, name, input)) in calls.iter().enumerate() {
             let mcp_tool = self.mcp.as_ref().and_then(|mcp| mcp.tool(name));
+            // A tool the model was not given (bash-only runs) is unknown.
+            let offered = self.tool_specs.iter().any(|spec| spec.name == *name);
             let tool = match (Tool::from_name(name), mcp_tool) {
-                (Some(tool), _) => Runner::Tool(tool),
+                (Some(tool), _) if offered => Runner::Tool(tool),
                 (None, Some(_)) => Runner::Mcp,
-                (None, None) => {
+                _ => {
                     decided(index, "unknown tool".into());
                     settle(
                         client,

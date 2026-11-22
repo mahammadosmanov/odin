@@ -55,6 +55,10 @@ struct EvalArgs {
     /// Print one JSON line per trial.
     #[arg(long)]
     json: bool,
+    /// Control run: the model gets only the bash tool, to measure what the
+    /// other tools add.
+    #[arg(long)]
+    bash_only: bool,
     /// Options as for `exec`. Mode `ask` becomes `accept-edits` here, since
     /// nobody can answer questions during an eval.
     #[command(flatten)]
@@ -337,6 +341,7 @@ async fn eval_command(args: EvalArgs) -> Result<ExitCode, String> {
         sandbox: common.sandbox()?,
         secret_vars,
         json: args.json,
+        bash_only: args.bash_only,
     };
     let passed = eval::run(&args.paths, || provider(common).map(|(p, _)| p), settings).await?;
     Ok(if passed {

@@ -60,6 +60,8 @@ pub struct Settings {
     pub sandbox: bool,
     pub secret_vars: Vec<String>,
     pub json: bool,
+    /// Give the model only bash (the control run).
+    pub bash_only: bool,
 }
 
 /// Runs every task under `paths` (a task folder, or a folder of them).
@@ -142,7 +144,10 @@ async fn trial_run(
     let model = provider.model().to_owned();
     let mut guard = Guard::new(root.clone(), settings.mode, Vec::new(), Vec::new());
     guard.sandbox = settings.sandbox;
-    let engine = Engine::new(provider, guard);
+    let mut engine = Engine::new(provider, guard);
+    if settings.bash_only {
+        engine = engine.bash_only();
+    }
     let mut thread = Thread::new(root.clone(), &model, None).map_err(|error| error.to_string())?;
     thread.scrub_env(settings.secret_vars.clone());
     thread.set_sandbox(settings.sandbox);
