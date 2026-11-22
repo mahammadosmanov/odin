@@ -450,7 +450,7 @@ fn parse<T: DeserializeOwned>(input: &str) -> Result<T, Output> {
 }
 
 /// Cuts long output and saves the full text to a file the model can read.
-fn cap(output: Output, call_id: &str, ctx: &Context) -> Output {
+pub fn cap(output: Output, call_id: &str, ctx: &Context) -> Output {
     if output.content.len() <= OUTPUT_LIMIT {
         return output;
     }

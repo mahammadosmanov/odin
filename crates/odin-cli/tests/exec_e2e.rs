@@ -364,3 +364,61 @@ fn eval_reports_pass_rates() {
         "{stdout}"
     );
 }
+
+#[test]
+fn mcp_tools_reach_the_model_and_run() {
+    let work = tempfile::tempdir().unwrap();
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../odin-mcp/tests/echo_server.py");
+    let config = work.path().join("mcp.json");
+    std::fs::write(
+        &config,
+        serde_json::json!({"mcpServers": {"echo": {"command": "python3", "args": [script]}}})
+            .to_string(),
+    )
+    .unwrap();
+    let (url, bodies) = serve(vec![
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_1", "name": "mcp__echo__echo", "input": {"text": "hi"}}),
+            )],
+            "tool_use",
+        ),
+        message(&[("text", "It echoed.".into())], "end_turn"),
+    ]);
+    let output = Command::new(env!("CARGO_BIN_EXE_odin"))
+        .args([
+            "exec",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "--mcp",
+        ])
+        .arg(&config)
+        .arg("-C")
+        .arg(work.path())
+        .arg("echo hi")
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let bodies = bodies.lock().unwrap();
+    let first: serde_json::Value = serde_json::from_str(&bodies[0]).unwrap();
+    let names: Vec<&str> = first["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"mcp__echo__echo"), "{names:?}");
+    let second: serde_json::Value = serde_json::from_str(&bodies[1]).unwrap();
+    // readOnlyHint lets it run without asking, even though exec cannot ask.
+    assert_eq!(second["messages"][2]["content"][0]["content"], "echo: hi");
+}

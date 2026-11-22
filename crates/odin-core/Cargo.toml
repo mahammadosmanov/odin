@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 globset = "0.4.21"
 odin-llm = { version = "0.0.1", path = "../odin-llm" }
+odin-mcp = { version = "0.0.1", path = "../odin-mcp" }
 odin-protocol = { version = "0.0.1", path = "../odin-protocol" }
 odin-tools = { version = "0.0.1", path = "../odin-tools" }
 serde = { version = "1.0.229", features = ["derive"] }

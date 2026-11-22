@@ -29,6 +29,12 @@ Skills (Agent Skills `SKILL.md` folders) are read from the project's
 your home (plus `~/.codex/skills`). The model sees their names and loads a
 skill with the `skill` tool when it needs one.
 
+MCP servers: put `{"mcpServers": {"name": {"command": "...", "args": [],
+"env": {}}}}` in `~/.config/odin/mcp.json` (or pass `--mcp FILE`). Their tools
+appear as `mcp__<server>__<tool>`. Tools marked read-only by the server run
+freely; others ask (allow-for-session covers that tool). Servers are not
+sandboxed and run with your environment.
+
 ## Terminal UI keys
 
 | Key | Action |

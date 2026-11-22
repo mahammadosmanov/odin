@@ -62,6 +62,9 @@ pub trait Client: Send {
 pub struct Engine {
     provider: Provider,
     guard: Mutex<Guard>,
+    mcp: Option<Arc<odin_mcp::Mcp>>,
+    /// MCP tools the user allowed for the session.
+    mcp_allowed: Mutex<std::collections::HashSet<String>>,
     system: String,
     tool_specs: Vec<ToolSpec>,
     pub max_rounds: usize,
@@ -74,9 +77,41 @@ impl Engine {
         Self {
             provider,
             guard: Mutex::new(guard),
+            mcp: None,
+            mcp_allowed: Mutex::default(),
             system: SYSTEM_PROMPT.to_owned(),
             tool_specs,
             max_rounds: DEFAULT_MAX_ROUNDS,
+        }
+    }
+
+    /// Adds the tools of connected MCP servers. Call before the first turn:
+    /// the tool list is part of the cached prompt prefix.
+    pub fn with_mcp(mut self, mcp: Arc<odin_mcp::Mcp>) -> Self {
+        self.tool_specs
+            .extend(mcp.tools().iter().map(|tool| tool.spec.clone()));
+        self.tool_specs.sort_by(|a, b| a.name.cmp(&b.name));
+        self.mcp = Some(mcp);
+        self
+    }
+
+    /// The permission decision for an MCP tool. Deny-first rules for MCP
+    /// tools are not supported yet.
+    fn mcp_decision(&self, tool: &odin_mcp::McpTool) -> Decision {
+        let mode = self.guard().mode;
+        let allowed = self
+            .mcp_allowed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&tool.name);
+        match mode {
+            Mode::Full => Decision::Allow,
+            Mode::ReadOnly if tool.read_only => Decision::Allow,
+            Mode::ReadOnly => {
+                Decision::Deny("read-only mode allows only tools that only read".into())
+            }
+            _ if tool.read_only || allowed => Decision::Allow,
+            _ => Decision::Ask("calls a tool of an MCP server".into()),
         }
     }
 
@@ -315,7 +350,7 @@ impl Engine {
         interrupt: &mut (impl Future<Output = ()> + Send + Unpin),
     ) -> (Vec<Output>, bool) {
         let mut outputs: Vec<Option<Output>> = vec![None; calls.len()];
-        let mut allowed: Vec<(usize, Tool)> = Vec::new();
+        let mut allowed: Vec<(usize, Runner)> = Vec::new();
         let mut interrupted = false;
         // Calls that never run still show up for the client, as failed items.
         let mut settle = |client: &mut C, index: usize, output: Output| {
@@ -325,17 +360,26 @@ impl Engine {
             outputs[index] = Some(output);
         };
         for (index, (id, name, input)) in calls.iter().enumerate() {
-            let Some(tool) = Tool::from_name(name) else {
-                settle(
-                    client,
-                    index,
-                    Output::error(format!(
-                        "Unknown tool `{name}`. Available tools: read, write, edit, bash, grep, glob."
-                    )),
-                );
-                continue;
+            let mcp_tool = self.mcp.as_ref().and_then(|mcp| mcp.tool(name));
+            let tool = match (Tool::from_name(name), mcp_tool) {
+                (Some(tool), _) => Runner::Tool(tool),
+                (None, Some(_)) => Runner::Mcp,
+                (None, None) => {
+                    settle(
+                        client,
+                        index,
+                        Output::error(format!(
+                            "Unknown tool `{name}`. Use only the tools in the tool list."
+                        )),
+                    );
+                    continue;
+                }
             };
-            let decision = self.guard().check(tool, input);
+            let decision = match (tool, mcp_tool) {
+                (Runner::Tool(builtin), _) => self.guard().check(builtin, input),
+                (Runner::Mcp, Some(mcp_tool)) => self.mcp_decision(mcp_tool),
+                (Runner::Mcp, None) => unreachable!("set above"),
+            };
             match decision {
                 Decision::Allow => allowed.push((index, tool)),
                 Decision::Deny(reason) => {
@@ -360,7 +404,15 @@ impl Engine {
                         }
                         Some(Answer::AllowOnce) => allowed.push((index, tool)),
                         Some(Answer::AllowSession) => {
-                            self.guard().allow_exactly(tool, input);
+                            match tool {
+                                Runner::Tool(builtin) => self.guard().allow_exactly(builtin, input),
+                                Runner::Mcp => {
+                                    self.mcp_allowed
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                        .insert(name.clone());
+                                }
+                            }
                             allowed.push((index, tool));
                         }
                         Some(Answer::Deny) => {
@@ -394,9 +446,20 @@ impl Engine {
                 report(client, &id, &name, &input, None);
                 let ctx = Arc::clone(&thread.tools);
                 let progress = progress.clone();
-                tasks.spawn(
-                    async move { (index, tool.run(&input, &id, &ctx, Some(&progress)).await) },
-                );
+                let mcp = self.mcp.clone();
+                tasks.spawn(async move {
+                    let output = match (tool, mcp) {
+                        (Runner::Tool(tool), _) => {
+                            tool.run(&input, &id, &ctx, Some(&progress)).await
+                        }
+                        (Runner::Mcp, Some(mcp)) => {
+                            let (content, is_error) = mcp.call(&name, &input).await;
+                            odin_tools::cap(Output { content, is_error }, &id, &ctx)
+                        }
+                        (Runner::Mcp, None) => Output::error("MCP is not running."),
+                    };
+                    (index, output)
+                });
             }
             drop(progress);
             loop {
@@ -459,6 +522,21 @@ impl Engine {
             })
             .collect();
         (outputs, interrupted)
+    }
+}
+
+/// How an allowed call runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Runner {
+    Tool(Tool),
+    Mcp,
+}
+
+impl Runner {
+    /// Consecutive read-only calls run at the same time. MCP calls run one
+    /// at a time.
+    fn read_only(self) -> bool {
+        matches!(self, Runner::Tool(tool) if tool.read_only())
     }
 }
 

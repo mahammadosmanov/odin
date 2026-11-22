@@ -1,0 +1,242 @@
+//! MCP client: starts the stdio MCP servers in a config file and exposes
+//! their tools as `mcp__<server>__<tool>` (the naming Claude Code uses). Built
+//! on the official Rust SDK `rmcp`, pinned (`docs/PLAN.md` §4.9; research
+//! notes `protocols_and_extensibility.md` §1).
+//!
+//! Config, the common `mcpServers` shape:
+//! `{"mcpServers": {"name": {"command": "npx", "args": ["-y", "pkg"], "env": {}}}}`
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+
+use odin_protocol::ToolSpec;
+use rmcp::model::CallToolRequestParams;
+use rmcp::service::{RoleClient, RunningService};
+use rmcp::transport::TokioChildProcess;
+use rmcp::{ServiceExt, transport::ConfigureCommandExt};
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+struct Config {
+    #[serde(rename = "mcpServers", default)]
+    servers: BTreeMap<String, ServerConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ServerConfig {
+    command: String,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
+}
+
+/// One tool of a connected server.
+#[derive(Debug, Clone)]
+pub struct McpTool {
+    /// `mcp__<server>__<tool>`.
+    pub name: String,
+    pub spec: ToolSpec,
+    /// The server says the tool only reads (an untrusted hint from a server
+    /// the user configured).
+    pub read_only: bool,
+    server: usize,
+    tool: String,
+}
+
+/// Connected servers and their tools.
+pub struct Mcp {
+    servers: Vec<(String, RunningService<RoleClient, ()>)>,
+    tools: Vec<McpTool>,
+}
+
+impl std::fmt::Debug for Mcp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Mcp")
+            .field("tools", &self.tools.len())
+            .finish()
+    }
+}
+
+/// What starting the servers produced: the client and one line per problem.
+pub struct Started {
+    pub mcp: Arc<Mcp>,
+    pub problems: Vec<String>,
+}
+
+/// Starts every server in the config file at `path` (missing file: none).
+/// A server that fails to start is reported and skipped.
+pub async fn start(path: &Path, cwd: &Path) -> Result<Started, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    let config: Config = if text.trim().is_empty() {
+        Config {
+            servers: BTreeMap::new(),
+        }
+    } else {
+        serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?
+    };
+    let mut servers = Vec::new();
+    let mut tools = Vec::new();
+    let mut problems = Vec::new();
+    for (name, server) in config.servers {
+        if !valid_name(&name) {
+            problems.push(format!(
+                "MCP server `{name}`: names use a-z, 0-9, - and _ only"
+            ));
+            continue;
+        }
+        match connect(&server, cwd).await {
+            Ok((client, list)) => {
+                let index = servers.len();
+                for tool in list {
+                    let full = format!("mcp__{name}__{}", tool.name);
+                    tools.push(McpTool {
+                        spec: ToolSpec {
+                            name: full.clone(),
+                            description: tool.description.as_deref().unwrap_or_default().to_owned(),
+                            input_schema: serde_json::Value::Object((*tool.input_schema).clone()),
+                        },
+                        read_only: tool
+                            .annotations
+                            .as_ref()
+                            .and_then(|annotations| annotations.read_only_hint)
+                            .unwrap_or(false),
+                        name: full,
+                        server: index,
+                        tool: tool.name.into_owned(),
+                    });
+                }
+                servers.push((name, client));
+            }
+            Err(error) => problems.push(format!("MCP server `{name}` did not start: {error}")),
+        }
+    }
+    // Stable order keeps the prompt prefix (and its cache) the same.
+    tools.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(Started {
+        mcp: Arc::new(Mcp { servers, tools }),
+        problems,
+    })
+}
+
+async fn connect(
+    server: &ServerConfig,
+    cwd: &Path,
+) -> Result<(RunningService<RoleClient, ()>, Vec<rmcp::model::Tool>), String> {
+    let command = tokio::process::Command::new(&server.command).configure(|cmd| {
+        cmd.args(&server.args).envs(&server.env).current_dir(cwd);
+    });
+    let transport = TokioChildProcess::new(command).map_err(|error| error.to_string())?;
+    let client = tokio::time::timeout(std::time::Duration::from_secs(30), ().serve(transport))
+        .await
+        .map_err(|_| "no answer within 30 s".to_owned())?
+        .map_err(|error| error.to_string())?;
+    let tools = client
+        .list_all_tools()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok((client, tools))
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+impl Mcp {
+    pub fn tools(&self) -> &[McpTool] {
+        &self.tools
+    }
+
+    pub fn tool(&self, name: &str) -> Option<&McpTool> {
+        self.tools.iter().find(|tool| tool.name == name)
+    }
+
+    /// Calls a tool; returns (text, is_error).
+    pub async fn call(&self, name: &str, input: &str) -> (String, bool) {
+        let Some(tool) = self.tool(name) else {
+            return (format!("Unknown MCP tool `{name}`."), true);
+        };
+        let arguments = match serde_json::from_str::<serde_json::Value>(input) {
+            Ok(serde_json::Value::Object(map)) => map,
+            Ok(serde_json::Value::Null) | Err(_) if input.trim().is_empty() => Default::default(),
+            _ => {
+                return (
+                    format!("Invalid input for {name}: expected a JSON object."),
+                    true,
+                );
+            }
+        };
+        let params = CallToolRequestParams::new(tool.tool.clone()).with_arguments(arguments);
+        match self.servers[tool.server].1.call_tool(params).await {
+            Ok(result) => {
+                let value = serde_json::to_value(&result).unwrap_or_default();
+                let mut text: Vec<String> = value["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|block| match block["text"].as_str() {
+                        Some(text) => text.to_owned(),
+                        None => format!("[{} content]", block["type"].as_str().unwrap_or("other")),
+                    })
+                    .collect();
+                if text.is_empty()
+                    && let Some(structured) = result.structured_content.as_ref()
+                {
+                    text.push(structured.to_string());
+                }
+                (text.join("\n"), result.is_error.unwrap_or(false))
+            }
+            Err(error) => (format!("MCP call failed: {error}"), true),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn starts_a_server_lists_and_calls_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log.jsonl");
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/echo_server.py");
+        let config = dir.path().join("mcp.json");
+        std::fs::write(
+            &config,
+            serde_json::json!({"mcpServers": {
+                "echo": {"command": "python3", "args": [script], "env": {"ECHO_LOG": log}},
+                "Bad Name": {"command": "x"},
+                "missing": {"command": "/nonexistent/server"}
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let started = start(&config, dir.path()).await.unwrap();
+        let methods: Vec<String> = std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| {
+                serde_json::from_str::<serde_json::Value>(line).unwrap()["method"].to_string()
+            })
+            .collect();
+        eprintln!("methods: {methods:?}; problems: {:?}", started.problems);
+        assert_eq!(started.problems.len(), 2, "{:?}", started.problems);
+        let tools = started.mcp.tools();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].name, "mcp__echo__echo");
+        assert!(tools[0].read_only);
+        let (text, is_error) = started
+            .mcp
+            .call("mcp__echo__echo", r#"{"text":"hi"}"#)
+            .await;
+        assert_eq!((text.as_str(), is_error), ("echo: hi", false));
+    }
+}

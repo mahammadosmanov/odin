@@ -1,0 +1,28 @@
+"""A minimal stdio MCP server for tests: one tool, `echo`. Logs every
+request method to the file named in ECHO_LOG."""
+import json, os, sys
+
+log = open(os.environ["ECHO_LOG"], "a") if os.environ.get("ECHO_LOG") else None
+TOOL = {"name": "echo", "description": "Echo the text back.",
+        "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+        "annotations": {"readOnlyHint": True}}
+
+for line in sys.stdin:
+    msg = json.loads(line)
+    method = msg.get("method")
+    if log:
+        log.write(json.dumps(msg) + "\n"); log.flush()
+    if "id" not in msg:
+        continue  # notification
+    if method == "initialize":
+        result = {"protocolVersion": msg["params"].get("protocolVersion", "2025-11-25"),
+                  "capabilities": {"tools": {}}, "serverInfo": {"name": "echo", "version": "1"}}
+    elif method == "tools/list":
+        result = {"tools": [TOOL]}
+    elif method == "tools/call":
+        text = msg["params"].get("arguments", {}).get("text", "")
+        result = {"content": [{"type": "text", "text": "echo: " + text}], "isError": False}
+    else:
+        print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32601, "message": "unknown method " + str(method)}}), flush=True)
+        continue
+    print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}), flush=True)

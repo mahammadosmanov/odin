@@ -1,0 +1,20 @@
+[package]
+name = "odin-mcp"
+description = "Odin's MCP client: starts configured MCP servers and exposes their tools."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+odin-protocol = { version = "0.0.1", path = "../odin-protocol" }
+rmcp = { version = "=3.11.0", default-features = false, features = ["client", "transport-child-process"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+tokio = { version = "1.54.1", features = ["process", "time", "macros", "rt"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

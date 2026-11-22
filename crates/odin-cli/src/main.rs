@@ -101,6 +101,10 @@ struct Common {
     /// directory, so they run without asking in `ask` mode.
     #[arg(long, default_value = "auto")]
     sandbox: String,
+    /// MCP config file ({"mcpServers": {...}}). Default:
+    /// ~/.config/odin/mcp.json when it exists.
+    #[arg(long, value_name = "FILE")]
+    mcp: Option<PathBuf>,
     /// Allow rule, for example 'bash(cargo test*)' or 'edit(src/**)'. Repeatable.
     #[arg(long = "allow", value_name = "RULE")]
     allow: Vec<String>,
@@ -144,7 +148,7 @@ impl Common {
         }
     }
 
-    fn setup(&self) -> Result<Setup, String> {
+    async fn setup(&self) -> Result<Setup, String> {
         let cwd = match &self.cd {
             Some(dir) => dir.clone(),
             None => std::env::current_dir().map_err(|error| error.to_string())?,
@@ -190,9 +194,21 @@ impl Common {
             parse(&self.deny)?,
         );
         guard.sandbox = sandbox;
+        let mut engine = Engine::new(provider, guard);
+        let config = self
+            .mcp
+            .clone()
+            .unwrap_or_else(|| odin_core::session::config_dir().join("mcp.json"));
+        let started = odin_mcp::start(&config, &thread.cwd).await?;
+        for problem in &started.problems {
+            eprintln!("odin: {problem}");
+        }
+        if !started.mcp.tools().is_empty() {
+            engine = engine.with_mcp(started.mcp);
+        }
         Ok(Setup {
             sandbox,
-            engine: Engine::new(provider, guard),
+            engine,
             cwd: thread.cwd.clone(),
             thread,
             data,
@@ -257,7 +273,7 @@ async fn tui(common: Common) -> Result<ExitCode, String> {
         cwd,
         data,
         secret_vars,
-    } = common.setup()?;
+    } = common.setup().await?;
     let model = engine.provider().model().to_owned();
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let shown_cwd = match home.as_deref().and_then(|home| cwd.strip_prefix(home).ok()) {
@@ -333,7 +349,7 @@ async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
     };
     let Setup {
         engine, mut thread, ..
-    } = args.common.setup()?;
+    } = args.common.setup().await?;
 
     let mut client = ExecClient {
         json: args.json,
