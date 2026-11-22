@@ -169,6 +169,8 @@ fn exec_refuses_unapproved_shell_commands_and_reports_json() {
         .args([
             "exec",
             "--json",
+            "--sandbox",
+            "off",
             "--provider",
             "anthropic",
             "--base-url",
@@ -255,4 +257,52 @@ fn continue_picks_the_latest_session_in_this_directory() {
     assert_eq!(messages.len(), 3);
     assert_eq!(messages[1]["content"][0]["text"], "first answer");
     assert_eq!(messages[2]["content"][0]["text"], "second question");
+}
+
+#[test]
+fn sandboxed_commands_run_without_asking_and_stay_inside() {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let home = std::env::var("HOME").unwrap();
+    let work = tempfile::tempdir_in(&home).unwrap();
+    let outside = tempfile::tempdir_in(&home).unwrap();
+    let escape = outside.path().join("escape.txt");
+    let command = format!("touch made && echo x > {}", escape.display());
+    let (url, bodies) = serve(vec![
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_1", "name": "bash", "input": {"command": command}}),
+            )],
+            "tool_use",
+        ),
+        message(&[("text", "Done.".into())], "end_turn"),
+    ]);
+    let output = Command::new(env!("CARGO_BIN_EXE_odin"))
+        .args([
+            "exec",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "-C",
+        ])
+        .arg(work.path())
+        .arg("make files")
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(work.path().join("made").exists(), "ran without approval");
+    assert!(!escape.exists(), "the sandbox blocked the write outside");
+    let body: serde_json::Value = serde_json::from_str(&bodies.lock().unwrap()[1]).unwrap();
+    let result = body["messages"][2]["content"][0]["content"]
+        .as_str()
+        .unwrap();
+    assert!(
+        result.contains("Operation not permitted") && result.contains("outside_sandbox"),
+        "{result}"
+    );
 }

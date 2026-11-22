@@ -287,3 +287,41 @@ async fn bash_streams_output_as_it_arrives() {
     assert_eq!(seen, "a\né\n");
     assert!(parts >= 2, "output came in {parts} part(s)");
 }
+
+#[tokio::test]
+async fn sandbox_keeps_writes_in_the_workspace_and_blocks_network() {
+    if !sandbox_available() {
+        return; // Seatbelt is macOS only.
+    }
+    // Outside the temp dir, which the sandbox may write to.
+    let home = std::env::var("HOME").unwrap();
+    let dir = tempfile::tempdir_in(&home).unwrap();
+    let mut ctx = Context::new(dir.path().to_owned(), dir.path().join("spill"));
+    ctx.sandbox = true;
+    let outside = tempfile::tempdir_in(&home).unwrap();
+    let escape = outside.path().join("escape.txt");
+    let run = |command: String| {
+        let input = serde_json::json!({ "command": command }).to_string();
+        let ctx = &ctx;
+        async move { Tool::Bash.run(&input, "c", ctx, None).await.content }
+    };
+    assert_eq!(
+        run("echo ok > inside.txt && cat inside.txt".into()).await,
+        "ok\n"
+    );
+    let blocked = run(format!("echo x > {}", escape.display())).await;
+    assert!(blocked.contains("Operation not permitted"), "{blocked}");
+    assert!(!escape.exists());
+    let git = run("mkdir .git".into()).await;
+    assert!(git.contains("Operation not permitted"), "{git}");
+    let net = run("curl -s -m 5 -o /dev/null http://1.1.1.1; echo status=$?".into()).await;
+    assert!(net.starts_with("status=7"), "{net}");
+    // Opting out runs plainly (the guard asks first).
+    let input =
+        serde_json::json!({ "command": "mkdir .git && echo made", "outside_sandbox": true })
+            .to_string();
+    assert_eq!(
+        Tool::Bash.run(&input, "c", &ctx, None).await.content,
+        "made\n"
+    );
+}

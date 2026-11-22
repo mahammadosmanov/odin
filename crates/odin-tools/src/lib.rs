@@ -36,7 +36,46 @@ pub struct Context {
     /// Environment variables removed from child processes, for example the
     /// variable that holds Odin's own provider key.
     pub scrub_env: Vec<String>,
+    /// Run bash inside the OS sandbox (macOS Seatbelt) unless a call opts
+    /// out with `outside_sandbox`, which the guard sends for approval.
+    pub sandbox: bool,
     seen: Mutex<HashMap<PathBuf, Stamp>>,
+}
+
+/// Directories inside a workspace that hold history or agent settings.
+/// Changes to them always need approval; the sandbox blocks writes there.
+pub const PROTECTED: &[&str] = &[".git", ".odin", ".claude", ".codex", ".agents"];
+
+/// The Seatbelt profile for sandboxed commands. Reads are open; writes go
+/// only to the workspace (minus protected directories) and temp dirs;
+/// network and most system services (DNS, opening URLs) are closed, so
+/// what a command reads cannot leave the machine. Syntax follows Codex's
+/// `codex-rs/sandboxing/src/seatbelt.rs` and `seatbelt_base_policy.sbpl`;
+/// each rule was checked with `/usr/bin/sandbox-exec` on macOS (2026-11-22).
+const SEATBELT_POLICY: &str = r#"(version 1)
+(allow default)
+(deny network*)
+(deny mach-lookup)
+(allow mach-lookup
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.logd")
+  (global-name "com.apple.system.notification_center"))
+(deny file-write*)
+(allow file-write*
+  (require-all
+    (subpath (param "WORKSPACE"))
+    PROTECTED_RULES)
+  (subpath (param "TMP"))
+  (subpath "/private/tmp")
+  (literal "/dev/null")
+  (literal "/dev/zero")
+  (regex #"^/dev/ttys[0-9]+"))
+"#;
+
+/// Whether this machine has the OS sandbox Odin uses.
+pub fn sandbox_available() -> bool {
+    cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").exists()
 }
 
 /// File state when the agent last read or wrote it.
@@ -52,6 +91,7 @@ impl Context {
             cwd,
             spill_dir,
             scrub_env: Vec::new(),
+            sandbox: false,
             seen: Mutex::default(),
         }
     }
@@ -181,10 +221,11 @@ impl Tool {
                 }, "required": ["path", "old_string", "new_string"]}),
             ),
             Tool::Bash => (
-                "Run a bash command in the working directory. stdout and stderr are combined. Default timeout 120000 ms, maximum 600000 ms. Commands cannot read input; avoid interactive programs.",
+                "Run a bash command in the working directory. stdout and stderr are combined. Default timeout 120000 ms, maximum 600000 ms. Commands cannot read input; avoid interactive programs. Commands may run in a sandbox: no network, and writes only inside the working directory (not .git) and temp directories.",
                 json!({"type": "object", "properties": {
                     "command": {"type": "string"},
-                    "timeout_ms": {"type": "integer"}
+                    "timeout_ms": {"type": "integer"},
+                    "outside_sandbox": {"type": "boolean", "description": "Run without the sandbox. Use only after the sandbox blocked the command (network, or writes outside the working directory). The user must approve."}
                 }, "required": ["command"]}),
             ),
             Tool::Grep => (
@@ -517,6 +558,8 @@ async fn edit(input: EditInput, ctx: &Context) -> Output {
 struct BashInput {
     command: String,
     timeout_ms: Option<u64>,
+    #[serde(default)]
+    outside_sandbox: bool,
 }
 
 /// Output as it arrives: (call id, text).
@@ -536,7 +579,35 @@ async fn bash(
             .unwrap_or(BASH_TIMEOUT_MS)
             .min(BASH_TIMEOUT_MAX_MS),
     );
-    let mut command = tokio::process::Command::new("bash");
+    let sandboxed = ctx.sandbox && !input.outside_sandbox && sandbox_available();
+    let mut command = if sandboxed {
+        let mut command = tokio::process::Command::new("/usr/bin/sandbox-exec");
+        let workspace = ctx.cwd.canonicalize().unwrap_or_else(|_| ctx.cwd.clone());
+        let temp = std::env::temp_dir();
+        let temp = temp.canonicalize().unwrap_or(temp);
+        let rules: Vec<String> = (0..PROTECTED.len())
+            .map(|index| {
+                format!(
+                    "(require-not (literal (param \"PROTECT_{index}\"))) (require-not (subpath (param \"PROTECT_{index}\")))"
+                )
+            })
+            .collect();
+        command
+            .arg("-p")
+            .arg(SEATBELT_POLICY.replace("PROTECTED_RULES", &rules.join(" ")))
+            .arg(format!("-DWORKSPACE={}", workspace.display()))
+            .arg(format!("-DTMP={}", temp.display()));
+        for (index, name) in PROTECTED.iter().enumerate() {
+            command.arg(format!(
+                "-DPROTECT_{index}={}",
+                workspace.join(name).display()
+            ));
+        }
+        command.arg("bash");
+        command
+    } else {
+        tokio::process::Command::new("bash")
+    };
     command
         // `exec 2>&1` merges stderr into stdout for the whole script, in order.
         .arg("-c")
@@ -594,10 +665,15 @@ async fn bash(
             text
         }),
         Ok(Ok(status)) => Output::ok(format!(
-            "{text}\n[exit code: {}]",
+            "{text}\n[exit code: {}]{}",
             status
                 .code()
-                .map_or_else(|| "killed by signal".to_owned(), |code| code.to_string())
+                .map_or_else(|| "killed by signal".to_owned(), |code| code.to_string()),
+            if sandboxed {
+                "\n[ran in the sandbox: no network; writes only in the working directory (not .git) and temp. If the sandbox caused the failure, retry with outside_sandbox: true; the user will be asked.]"
+            } else {
+                ""
+            }
         )),
         Ok(Err(error)) => Output::error(format!("{text}\n[error: {error}]")),
         Err(_) => {

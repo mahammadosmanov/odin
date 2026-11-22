@@ -591,6 +591,13 @@ impl Thread {
         Ok(thread)
     }
 
+    /// Runs shell commands in the OS sandbox (see `odin_tools::Context`).
+    pub fn set_sandbox(&mut self, on: bool) {
+        if let Some(tools) = Arc::get_mut(&mut self.tools) {
+            tools.sandbox = on;
+        }
+    }
+
     /// Removes these environment variables from tool processes.
     pub fn scrub_env(&mut self, names: Vec<String>) {
         if let Some(tools) = Arc::get_mut(&mut self.tools) {

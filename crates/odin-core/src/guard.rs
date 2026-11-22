@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use odin_tools::{Tool, resolve_path};
+use odin_tools::{PROTECTED, Tool, resolve_path};
 
 /// When to ask the user. The OS sandbox (M4) is a separate setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -161,13 +161,12 @@ enum Subject {
     Invalid,
 }
 
-/// Directories inside a workspace that hold history or agent settings.
-/// Changes to them always need approval.
-const PROTECTED: &[&str] = &[".git", ".odin", ".claude", ".codex", ".agents"];
-
 #[derive(Debug, Clone)]
 pub struct Guard {
     pub mode: Mode,
+    /// Shell commands run in the OS sandbox, so in `ask` and `accept-edits`
+    /// they run without asking unless they opt out of it.
+    pub sandbox: bool,
     workspace: PathBuf,
     allow: Vec<Rule>,
     deny: Vec<Rule>,
@@ -177,6 +176,7 @@ impl Guard {
     pub fn new(workspace: PathBuf, mode: Mode, allow: Vec<Rule>, deny: Vec<Rule>) -> Self {
         Self {
             mode,
+            sandbox: false,
             workspace,
             allow,
             deny,
@@ -213,6 +213,10 @@ impl Guard {
         }
         match (tool, &subject) {
             (_, Subject::Invalid) => Decision::Allow, // The tool reports the input error.
+            (Tool::Bash, _) if self.sandbox && !outside_sandbox(input) => Decision::Allow,
+            (Tool::Bash, _) if self.sandbox => {
+                Decision::Ask("runs a shell command outside the sandbox".into())
+            }
             (Tool::Bash, _) => Decision::Ask("runs a shell command".into()),
             (_, Subject::Command(_)) => Decision::Ask("unexpected input".into()),
             (_, Subject::Path { relative: None, .. }) => Decision::Ask(format!(
@@ -257,6 +261,11 @@ impl Guard {
             absolute,
         }
     }
+}
+
+fn outside_sandbox(input: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(input)
+        .is_ok_and(|value| value["outside_sandbox"] == true)
 }
 
 fn is_protected(relative: &Path) -> bool {
@@ -431,6 +440,28 @@ mod tests {
         assert!(matches!(
             g.check(Tool::Bash, &input("command", "ls x.rs")),
             Decision::Ask(_)
+        ));
+    }
+
+    #[test]
+    fn sandboxed_commands_run_without_asking() {
+        let mut g = guard(Mode::Ask, &[], &["bash(rm -rf*)"]);
+        g.sandbox = true;
+        assert_eq!(
+            g.check(Tool::Bash, &input("command", "cargo test")),
+            Decision::Allow
+        );
+        let out =
+            serde_json::json!({"command": "cargo fetch", "outside_sandbox": true}).to_string();
+        assert!(matches!(g.check(Tool::Bash, &out), Decision::Ask(_)));
+        assert!(matches!(
+            g.check(Tool::Bash, &input("command", "rm -rf x")),
+            Decision::Deny(_)
+        ));
+        g.mode = Mode::ReadOnly;
+        assert!(matches!(
+            g.check(Tool::Bash, &input("command", "ls")),
+            Decision::Deny(_)
         ));
     }
 

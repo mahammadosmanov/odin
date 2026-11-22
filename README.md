@@ -42,7 +42,13 @@ Mode `ask`: reads inside the working directory run freely; edits, shell
 commands, and anything outside the directory need approval. `--allow` and
 `--deny` take rules such as `bash(cargo test*)` or `edit(src/**)`; deny wins,
 and allow patterns never cover chained shell commands. API key variables are
-removed from tool processes. There is no OS sandbox yet (milestone M4).
+removed from tool processes.
+
+On macOS, shell commands run in the OS sandbox (Seatbelt) by default: no
+network, and writes only inside the working directory (not `.git`) and temp
+directories. Sandboxed commands run without asking. A command the sandbox
+blocks can be retried outside it, which always asks. `--sandbox off`
+turns this off. Linux has no sandbox yet.
 
 ## Docs
 

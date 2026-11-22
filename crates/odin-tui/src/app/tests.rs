@@ -8,6 +8,7 @@ fn app() -> App {
             cwd: "/work".into(),
             context_window: Some(1_000_000),
             root: std::path::PathBuf::from("/nonexistent"),
+            sandbox: true,
             price: Some([4.0, 20.0, 0.2]),
         },
         60,

@@ -74,6 +74,11 @@ struct Common {
     /// that need approval are refused unless a rule or mode allows them.
     #[arg(long, default_value = "ask")]
     mode: String,
+    /// auto (on where available: macOS), on, or off. Sandboxed shell
+    /// commands have no network and write only inside the working
+    /// directory, so they run without asking in `ask` mode.
+    #[arg(long, default_value = "auto")]
+    sandbox: String,
     /// Allow rule, for example 'bash(cargo test*)' or 'edit(src/**)'. Repeatable.
     #[arg(long = "allow", value_name = "RULE")]
     allow: Vec<String>,
@@ -96,6 +101,7 @@ struct Common {
 
 /// Everything a surface needs to run turns.
 struct Setup {
+    sandbox: bool,
     engine: Engine,
     thread: Thread,
     cwd: PathBuf,
@@ -118,6 +124,17 @@ impl Common {
                 self.mode
             )
         })?;
+        let sandbox = match self.sandbox.as_str() {
+            "auto" => odin_tools::sandbox_available(),
+            "off" => false,
+            "on" if odin_tools::sandbox_available() => true,
+            "on" => return Err("no OS sandbox on this machine (macOS only for now)".into()),
+            other => {
+                return Err(format!(
+                    "unknown --sandbox `{other}` (use auto, on, or off)"
+                ));
+            }
+        };
         let data = (!self.no_log).then(data_dir);
         let resume = match (&self.resume, self.continue_last) {
             (Some(target), _) if target.ends_with(".jsonl") => Some(PathBuf::from(target)),
@@ -136,18 +153,21 @@ impl Common {
                 .map_err(|error| error.to_string())?,
         };
         thread.scrub_env(secret_vars.clone());
+        thread.set_sandbox(sandbox);
         // A resumed thread keeps its own directory; the guard must judge
         // paths against the same directory the tools use.
         let parse = |rules: &[String]| -> Result<Vec<Rule>, String> {
             rules.iter().map(|rule| Rule::parse(rule)).collect()
         };
-        let guard = Guard::new(
+        let mut guard = Guard::new(
             thread.cwd.clone(),
             mode,
             parse(&self.allow)?,
             parse(&self.deny)?,
         );
+        guard.sandbox = sandbox;
         Ok(Setup {
+            sandbox,
             engine: Engine::new(provider, guard),
             cwd: thread.cwd.clone(),
             thread,
@@ -206,6 +226,7 @@ async fn tui(common: Common) -> Result<ExitCode, String> {
         return Err("the terminal UI needs a terminal; for scripts use `odin exec`".into());
     }
     let Setup {
+        sandbox,
         engine,
         thread,
         cwd,
@@ -227,10 +248,12 @@ async fn tui(common: Common) -> Result<ExitCode, String> {
         mode: engine.mode().name().to_owned(),
         cwd: shown_cwd,
         root: cwd.clone(),
+        sandbox,
     };
     let new_thread = || {
         let mut thread = Thread::new(cwd.clone(), &model, data.as_deref())?;
         thread.scrub_env(secret_vars.clone());
+        thread.set_sandbox(sandbox);
         Ok(thread)
     };
     let (ops_tx, ops_rx) = tokio::sync::mpsc::unbounded_channel();

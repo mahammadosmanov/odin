@@ -879,6 +879,7 @@ dependencies = [
  "odin-core",
  "odin-llm",
  "odin-protocol",
+ "odin-tools",
  "odin-tui",
  "serde_json",
  "tempfile",
