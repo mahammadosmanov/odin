@@ -280,8 +280,17 @@ edited. Steps 1–2 wait for the provider rules on edited history
 (preserved thinking) to be tested with a real key. Anthropic's on-demand
 server compaction (beta `compact-2026-09-04`) is researched and planned as
 an opt-in step 2 with handoff as the fallback [Notes:
-anthropic_api_constraints, server-side compaction]; not built, because the
-streaming payload and failure paths need one real run to verify.
+anthropic_api_constraints, server-side compaction]. Built 2026-11-22 as
+`--server-compact`: the request adds `"compaction": {"type": "summarize"}`
+and the beta header; the returned block becomes the new thread's first
+message and is replayed unchanged with the header on every later request;
+the next prompt gets the environment and instructions again; any failure
+(no block, other stop reason, HTTP error) or PreCompact instructions use the
+handoff. E2E tests with a fake server cover the request, the replay, and the
+fallback. Not yet run against the real API; compaction usage is read only
+from top-level fields (the docs put it in `usage.iterations`, whose
+streamed form is not documented on the read part), so its cost is not
+counted.
 
 ### 4.8 Heimdall — permissions and sandbox
 

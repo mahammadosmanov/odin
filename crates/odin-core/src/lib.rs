@@ -81,6 +81,8 @@ pub struct Engine {
     pub max_rounds: usize,
     /// The model `/mimir` consults for a second opinion.
     oracle: Option<Provider>,
+    /// Try the provider's own compaction before the handoff summary.
+    server_compact: bool,
 }
 
 impl Engine {
@@ -105,10 +107,50 @@ impl Engine {
             tool_specs,
             max_rounds: DEFAULT_MAX_ROUNDS,
             oracle: None,
+            server_compact: false,
         }
     }
 
     /// Sets the model that `/mimir` consults.
+    /// Compacts with Anthropic's on-demand server compaction when it works;
+    /// any failure falls back to the handoff summary.
+    pub fn with_server_compact(mut self, on: bool) -> Self {
+        self.server_compact = on;
+        self
+    }
+
+    /// The server's compaction block for `thread`, with the summary text and
+    /// usage; `None` when off, not Anthropic, or anything goes wrong.
+    pub(crate) async fn server_compaction(&self, thread: &Thread) -> Option<(Part, String, Usage)> {
+        let Provider::Anthropic(client) = &self.provider else {
+            return None;
+        };
+        if !self.server_compact {
+            return None;
+        }
+        // A last tool call without a result is rejected (400).
+        let messages = closed_calls(&thread.messages);
+        let request = Request {
+            system: &self.system,
+            messages: &messages,
+            tools: &self.tool_specs,
+        };
+        let response = client.compact(&request).await.ok()?;
+        if response.stop != StopReason::Other("compaction".into()) {
+            return None;
+        }
+        let block = response.message.content.into_iter().find(
+            |part| matches!(part, Part::Opaque(opaque) if odin_llm::is_compaction(&opaque.json)),
+        )?;
+        let Part::Opaque(opaque) = &block else {
+            return None;
+        };
+        let summary = serde_json::from_str::<serde_json::Value>(&opaque.json).ok()?["content"]
+            .as_str()?
+            .to_owned();
+        Some((block, summary, response.usage))
+    }
+
     pub fn with_oracle(mut self, oracle: Provider) -> Self {
         self.oracle = Some(oracle);
         self
@@ -303,21 +345,7 @@ impl Engine {
     /// Same system, tools, and model, so the call reads from the cache
     /// (notes `anthropic_api_constraints.md`: forks copy them byte-for-byte).
     async fn side_call(&self, thread: &Thread, ask: String) -> Result<(String, Usage), Error> {
-        let mut messages = thread.messages.clone();
-        if let Some(last) = messages.last()
-            && last.role == Role::Assistant
-        {
-            let open: Vec<Part> = last
-                .tool_calls()
-                .map(|call| result_part(call.id, Output::error("Not run.")))
-                .collect();
-            if !open.is_empty() {
-                messages.push(Message {
-                    role: Role::User,
-                    content: open,
-                });
-            }
-        }
+        let mut messages = closed_calls(&thread.messages);
         let ask = Part::Text { text: ask };
         match messages.last_mut() {
             Some(last) if last.role == Role::User => last.content.push(ask),
@@ -414,7 +442,16 @@ impl Engine {
         usage: &mut Usage,
     ) -> Result<StopReason, Error> {
         thread.close_dangling_calls()?;
-        let mut text = if thread.messages.is_empty() {
+        // A thread that holds only a server compaction block gets the
+        // environment and project instructions again, as a new one does.
+        let fresh = match thread.messages.as_slice() {
+            [] => true,
+            [only] => only.content.iter().all(
+                |part| matches!(part, Part::Opaque(opaque) if odin_llm::is_compaction(&opaque.json)),
+            ),
+            _ => false,
+        };
+        let mut text = if fresh {
             let start = self
                 .hook(
                     thread,
@@ -1157,4 +1194,25 @@ fn untrusted_content(messages: &[Message]) -> bool {
                 }),
             _ => false,
         })
+}
+
+/// The messages with the last assistant turn's open tool calls answered
+/// "Not run.", as side calls and compaction need.
+fn closed_calls(messages: &[Message]) -> Vec<Message> {
+    let mut messages = messages.to_vec();
+    if let Some(last) = messages.last()
+        && last.role == Role::Assistant
+    {
+        let open: Vec<Part> = last
+            .tool_calls()
+            .map(|call| result_part(call.id, Output::error("Not run.")))
+            .collect();
+        if !open.is_empty() {
+            messages.push(Message {
+                role: Role::User,
+                content: open,
+            });
+        }
+    }
+    messages
 }

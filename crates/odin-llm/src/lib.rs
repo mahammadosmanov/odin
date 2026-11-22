@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use odin_protocol::{Message, StopReason, ToolSpec, Usage};
 
-pub use anthropic::Anthropic;
+pub use anthropic::{Anthropic, is_compaction};
 pub use openai_chat::OpenAiChat;
 pub use openai_responses::OpenAiResponses;
 pub use scripted::Scripted;

@@ -83,10 +83,14 @@ fn serve(responses: Vec<String>) -> (String, Arc<Mutex<Vec<String>>>) {
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut length = 0;
             let mut key_ok = false;
+            let mut beta = String::new();
             loop {
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
                 let lower = line.to_ascii_lowercase();
+                if let Some(value) = lower.strip_prefix("anthropic-beta:") {
+                    beta = format!("BETA:{}\n", value.trim());
+                }
                 if let Some(value) = lower.strip_prefix("content-length:") {
                     length = value.trim().parse().unwrap();
                 }
@@ -98,7 +102,9 @@ fn serve(responses: Vec<String>) -> (String, Arc<Mutex<Vec<String>>>) {
             }
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
-            seen.lock().unwrap().push(String::from_utf8(body).unwrap());
+            seen.lock()
+                .unwrap()
+                .push(beta + &String::from_utf8(body).unwrap());
             let status = if key_ok { "200 OK" } else { "401 Unauthorized" };
             write!(
                 stream,
@@ -1361,4 +1367,139 @@ fn recipes_fill_parameters_and_retry_until_the_check_passes() {
     let bodies = bodies.lock().unwrap();
     assert!(bodies[0].contains("Create ok.txt."));
     assert!(bodies[1].contains("The check `test -f ok.txt` failed"));
+}
+
+#[test]
+fn server_compaction_replaces_the_history_with_its_block() {
+    use std::io::Write as _;
+    let work = tempfile::tempdir().unwrap();
+    let block = serde_json::json!({"type": "compaction", "content": "SUMMARY of the work", "signature": "sig-1"});
+    let compaction = [
+        serde_json::json!({"type": "message_start", "message": {"id": "m", "type": "message", "role": "assistant", "model": "claude-opus-5-5", "content": [], "stop_reason": null, "usage": {"input_tokens": 0, "output_tokens": 0}}}),
+        serde_json::json!({"type": "content_block_start", "index": 0, "content_block": block}),
+        serde_json::json!({"type": "content_block_stop", "index": 0}),
+        serde_json::json!({"type": "message_delta", "delta": {"stop_reason": "compaction"}, "usage": {"output_tokens": 0}}),
+        serde_json::json!({"type": "message_stop"}),
+    ]
+    .iter()
+    .map(|event| format!("event: {}\ndata: {event}\n\n", event["type"].as_str().unwrap()))
+    .collect::<String>();
+    let (url, bodies) = serve(vec![
+        message(&[("text", "Hello back.".into())], "end_turn"),
+        compaction,
+        message(&[("text", "After.".into())], "end_turn"),
+    ]);
+    let mut child = odin()
+        .args([
+            "serve",
+            "--server-compact",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "-C",
+        ])
+        .arg(work.path())
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut until = |kind: &str| {
+        for line in lines.by_ref() {
+            let event: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
+            if event["event"] == kind {
+                return event;
+            }
+        }
+        panic!("no {kind}");
+    };
+    writeln!(stdin, r#"{{"op": "send", "text": "hi"}}"#).unwrap();
+    until("turn_completed");
+    writeln!(stdin, r#"{{"op": "compact"}}"#).unwrap();
+    until("thread_started");
+    writeln!(stdin, r#"{{"op": "send", "text": "next"}}"#).unwrap();
+    until("turn_completed");
+    drop(stdin);
+    child.wait().unwrap();
+    let bodies = bodies.lock().unwrap();
+    let request: serde_json::Value =
+        serde_json::from_str(bodies[1].strip_prefix("BETA:compact-2026-09-04\n").unwrap()).unwrap();
+    assert_eq!(
+        request["compaction"],
+        serde_json::json!({"type": "summarize"})
+    );
+    let after = bodies[2]
+        .strip_prefix("BETA:compact-2026-09-04\n")
+        .expect("the beta header on later requests");
+    let after: serde_json::Value = serde_json::from_str(after).unwrap();
+    assert_eq!(after["messages"][0]["role"], "assistant");
+    assert_eq!(
+        after["messages"][0]["content"][0], block,
+        "the block goes back unchanged"
+    );
+    let user = after["messages"][1]["content"].to_string();
+    assert!(
+        user.contains("<environment>") && user.contains("next"),
+        "{user}"
+    );
+    assert_eq!(
+        after["messages"].as_array().unwrap().len(),
+        2,
+        "the summarized messages are gone"
+    );
+}
+
+#[test]
+fn failed_server_compaction_falls_back_to_the_handoff_summary() {
+    use std::io::Write as _;
+    let work = tempfile::tempdir().unwrap();
+    let (url, bodies) = serve(vec![
+        message(&[("text", "Hello back.".into())], "end_turn"),
+        // No compaction block: the documented failure shape (HTTP 200).
+        message(&[], "max_tokens"),
+        message(&[("text", "HANDOFF SUMMARY".into())], "end_turn"),
+        message(&[("text", "After.".into())], "end_turn"),
+    ]);
+    let mut child = odin()
+        .args([
+            "serve",
+            "--server-compact",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "-C",
+        ])
+        .arg(work.path())
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut until = |kind: &str| {
+        for line in lines.by_ref() {
+            let event: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
+            if event["event"] == kind {
+                return;
+            }
+        }
+        panic!("no {kind}");
+    };
+    writeln!(stdin, r#"{{"op": "send", "text": "hi"}}"#).unwrap();
+    until("turn_completed");
+    writeln!(stdin, r#"{{"op": "compact"}}"#).unwrap();
+    until("thread_started");
+    writeln!(stdin, r#"{{"op": "send", "text": "next"}}"#).unwrap();
+    until("turn_completed");
+    drop(stdin);
+    child.wait().unwrap();
+    let bodies = bodies.lock().unwrap();
+    assert!(bodies[3].contains("HANDOFF SUMMARY") && !bodies[3].starts_with("BETA:"));
 }

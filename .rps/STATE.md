@@ -72,7 +72,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 ## Verification evidence
 
 - 2026-11-22, after commit b88b194: `cargo fmt --check` OK; `cargo clippy
-  --all-targets -- -D warnings` OK; `cargo test` 178 passed. macOS arm64.
+  --all-targets -- -D warnings` OK; `cargo test` 180 passed. macOS arm64.
   Budgets (2026-11-22, commit f6f6065): binary 12.0 MB, `--version`
   3.9 ms best of 10, peak memory 7.5 MB (budgets 30 MB, 10 ms, 10 MB). Under load average 8 earlier the
   same binary measured 7-8 ms; the load, not the code, made the difference.
@@ -92,6 +92,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 - 2026-11-22: `cargo check -p odin-tools --target x86_64-unknown-linux-gnu
   --all-targets` OK (the whole workspace needs a Linux C cross-compiler for
   aws-lc-sys, not installed).
+- Owner check needed: `--server-compact` (Anthropic on-demand compaction,
+  beta) has only fake-server tests.
 - Not run: real provider calls (no keys by design); Linux; iTerm2/Ghostty/
   tmux/Zellij; real-terminal resize.
 

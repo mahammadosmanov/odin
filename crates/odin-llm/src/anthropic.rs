@@ -41,6 +41,14 @@ const WEB_TOOLS: [(&str, &str); 2] = [
     ("web_search", "web_search_20260209"),
 ];
 
+/// Beta header for on-demand compaction.
+const COMPACTION_BETA: &str = "compact-2026-09-04";
+
+/// An opaque block is a server compaction block.
+pub fn is_compaction(json: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(json).is_ok_and(|block| block["type"] == "compaction")
+}
+
 /// A paused server-tool loop is resumed at most this many times per call.
 const MAX_RESUMES: usize = 5;
 
@@ -110,17 +118,46 @@ impl Anthropic {
         Ok(response)
     }
 
+    /// On-demand server compaction (beta `compact-2026-09-04`, platform
+    /// docs `compaction-on-demand.md`, fetched 2026-11-22): the same request
+    /// plus `"compaction": {"type": "summarize"}`. On success the reply is one
+    /// `compaction` block (kept as an opaque part) and the stop reason is
+    /// `compaction`.
+    pub async fn compact(&self, request: &Request<'_>) -> Result<Response, Error> {
+        let mut body: serde_json::Value = serde_json::from_str(&self.body(request)?)
+            .map_err(|error| Error::Decode(error.to_string()))?;
+        body["compaction"] = serde_json::json!({"type": "summarize"});
+        self.send(body.to_string(), true, &mut |_| {}).await
+    }
+
     async fn stream_once(
         &self,
         request: &Request<'_>,
         on_event: &mut (dyn FnMut(StreamEvent) + Send),
     ) -> Result<Response, Error> {
-        let body = self.body(request)?;
+        // Every request that carries a compaction block needs the beta.
+        let compacted = request
+            .messages
+            .iter()
+            .flat_map(|m| &m.content)
+            .any(|part| matches!(part, Part::Opaque(opaque) if is_compaction(&opaque.json)));
+        self.send(self.body(request)?, compacted, on_event).await
+    }
+
+    async fn send(
+        &self,
+        body: String,
+        compaction: bool,
+        on_event: &mut (dyn FnMut(StreamEvent) + Send),
+    ) -> Result<Response, Error> {
         let url = format!("{}/v1/messages", self.base_url);
-        let headers = [
+        let mut headers = vec![
             ("x-api-key", self.api_key.as_str()),
             ("anthropic-version", API_VERSION),
         ];
+        if compaction {
+            headers.push(("anthropic-beta", COMPACTION_BETA));
+        }
         let mut decoder = Decoder::default();
         http::post_sse(&self.http, &url, &headers, body, |event| {
             decoder.on_event(&event, on_event)

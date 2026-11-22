@@ -265,6 +265,11 @@ struct Common {
     /// HTTPS through Odin's local proxy. Repeatable. Needs the sandbox.
     #[arg(long = "allow-domain", value_name = "DOMAIN")]
     allow_domain: Vec<String>,
+    /// Compact with Anthropic's on-demand server compaction (beta), falling
+    /// back to the handoff summary when it fails. Not yet tried against the
+    /// real API.
+    #[arg(long)]
+    server_compact: bool,
     /// Offer Anthropic's server-side web_search and web_fetch tools. They run
     /// on Anthropic's servers without Odin's approval or sandbox, and a page
     /// can try to make the model send your data out in a URL. Off by default.
@@ -401,7 +406,9 @@ impl Common {
         if let Some(warning) = warning {
             eprintln!("odin: {warning}");
         }
-        let mut engine = Engine::new(provider, guard).with_hooks(hooks);
+        let mut engine = Engine::new(provider, guard)
+            .with_hooks(hooks)
+            .with_server_compact(self.server_compact);
         if let Some(model) = &self.oracle_model {
             let mut oracle = self.clone();
             oracle.model = Some(model.clone());

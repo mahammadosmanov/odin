@@ -369,12 +369,29 @@ async fn compact(
         return None;
     }
     let instructions = (!pre.context.is_empty()).then(|| pre.context.join("\n"));
-    let result = match engine.summarize(thread, instructions.as_deref()).await {
-        Ok((summary, usage)) => {
-            say(Event::Usage { usage });
-            new_thread(Some((&thread.id, &summary))).map(|next| (next, summary))
+    // The provider's own compaction first (opt-in; hook instructions are
+    // not passed to it), then the handoff summary.
+    let server = match instructions {
+        None => engine.server_compaction(thread).await,
+        Some(_) => None,
+    };
+    let result = if let Some((block, summary, usage)) = server {
+        say(Event::Usage { usage });
+        new_thread(None).and_then(|mut next| {
+            next.push(odin_protocol::Message {
+                role: odin_protocol::Role::Assistant,
+                content: vec![block],
+            })?;
+            Ok((next, summary))
+        })
+    } else {
+        match engine.summarize(thread, instructions.as_deref()).await {
+            Ok((summary, usage)) => {
+                say(Event::Usage { usage });
+                new_thread(Some((&thread.id, &summary))).map(|next| (next, summary))
+            }
+            Err(error) => Err(error),
         }
-        Err(error) => Err(error),
     };
     match result {
         Ok((next, summary)) => {
