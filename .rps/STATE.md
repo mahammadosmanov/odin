@@ -33,7 +33,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 
 - M2 done so far: in-process protocol server, inline TUI, live tool output,
   cost/context/cache footer, `@` mentions, notifications, resume/continue.
-  `odin --resume` picker. Open: fullscreen mode.
+  `odin --resume` picker, `--fullscreen` mode.
 - M3: `odin eval` (pass@k, pass^k), 6 starter tasks in `evals/`,
   `scripts/check-budgets.sh`. `--bash-only` control run, `--replay SESSION` (logged answers, no
   model call; eval trials log sessions).

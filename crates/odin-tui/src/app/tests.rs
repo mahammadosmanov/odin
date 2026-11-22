@@ -11,6 +11,7 @@ fn app() -> App {
             sandbox: true,
             price: Some([4.0, 20.0, 0.2]),
             history_file: None,
+            fullscreen: false,
         },
         60,
         24,

@@ -91,12 +91,18 @@ Hooks see Claude-style tool names (`Bash`, `Edit`) and `file_path`. Not yet:
 
 ## Terminal UI keys
 
+The UI is inline by default: output goes into your terminal's scrollback.
+`--fullscreen` uses the alternate screen instead, with the transcript in a
+view you scroll with PgUp/PgDn; it is gone from the terminal when Odin quits
+(the session log keeps it).
+
 | Key | Action |
 |---|---|
 | Enter | send; while a turn runs, the text joins it at the next tool boundary |
 | Tab | queue the text for after the current turn; after `@name`, complete a file path |
 | Esc | stop the turn (finished tool results are kept) |
 | Ctrl+J (also Shift+Enter or Alt+Enter where the terminal sends them) | new line |
+| PgUp / PgDn | with `--fullscreen`: scroll the transcript |
 | Up / Down | older / newer prompts (kept across runs in the data directory's `history.jsonl`; not with `--no-log`) |
 | Ctrl+R | replace the input with the newest older prompt that contains it; again for older |
 | Shift+Tab | approval mode: ask → accept-edits → read-only |

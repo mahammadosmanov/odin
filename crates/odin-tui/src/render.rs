@@ -156,6 +156,114 @@ impl Screen {
     }
 }
 
+/// Fullscreen renderer (alternate screen): Odin keeps the transcript and
+/// redraws the whole screen each frame, inside synchronized output. The
+/// transcript fills the rows above the live area; PgUp/PgDn scroll it.
+/// Lines that do not fit whole at the top are left out.
+#[derive(Debug)]
+pub struct FullScreen {
+    width: usize,
+    height: usize,
+    log: Vec<String>,
+    /// Logical lines scrolled back from the end of the transcript.
+    scroll: usize,
+    last: Vec<u8>,
+}
+
+impl FullScreen {
+    pub fn new(width: u16, height: u16) -> Self {
+        Self {
+            width: usize::from(width).max(1),
+            height: usize::from(height).max(1),
+            log: Vec::new(),
+            scroll: 0,
+            last: Vec::new(),
+        }
+    }
+
+    pub fn resize(&mut self, width: u16, height: u16) {
+        self.width = usize::from(width).max(1);
+        self.height = usize::from(height).max(1);
+        self.last.clear();
+    }
+
+    /// Scrolls the transcript by `lines` (positive: back in time).
+    pub fn scroll(&mut self, lines: isize) {
+        let max = self.log.len().saturating_sub(1);
+        self.scroll = self.scroll.saturating_add_signed(lines).min(max);
+    }
+
+    pub fn draw(&mut self, history: &[String], frame: &Frame) -> Vec<u8> {
+        self.log.extend_from_slice(history);
+        if !history.is_empty() && self.scroll > 0 {
+            // Stay on the same lines while new ones arrive below.
+            self.scroll += history.len();
+        }
+        let budget = self.height.saturating_sub(1).max(1);
+        let mut skip = 0;
+        let mut live: usize = frame.lines.iter().map(|line| rows(line, self.width)).sum();
+        while live > budget && skip + 1 < frame.lines.len() {
+            live -= rows(&frame.lines[skip], self.width);
+            skip += 1;
+        }
+        let lines = &frame.lines[skip..];
+        let mut avail = self.height.saturating_sub(live);
+        let end = self.log.len().saturating_sub(self.scroll);
+        let mut marker = None;
+        if self.scroll > 0 && avail > 0 {
+            avail -= 1;
+            marker = Some(format!(
+                "\x1b[2m── {} more lines below · PgDn ──\x1b[0m",
+                self.scroll
+            ));
+        }
+        let mut start = end;
+        let mut used = 0;
+        while start > 0 {
+            let need = rows(&self.log[start - 1], self.width);
+            if used + need > avail {
+                break;
+            }
+            used += need;
+            start -= 1;
+        }
+        let mut out = String::from("\x1b[?2026h\x1b[?25l\x1b[H\x1b[2J");
+        out.push_str(&format!("\x1b[{};1H", avail - used + 1));
+        for line in &self.log[start..end] {
+            out.push_str(line);
+            out.push_str("\x1b[0m\r\n");
+        }
+        if let Some(marker) = marker {
+            out.push_str(&format!("\x1b[{};1H{marker}", avail + 1));
+        }
+        let top = self.height - live;
+        let mut row = top;
+        for line in lines {
+            out.push_str(&format!("\x1b[{};1H{line}\x1b[0m", row + 1));
+            row += rows(line, self.width);
+        }
+        let shown = frame
+            .cursor
+            .and_then(|(line, column)| line.checked_sub(skip).map(|line| (line, column)));
+        if let Some((line, column)) = shown {
+            let before: usize = lines.iter().take(line).map(|l| rows(l, self.width)).sum();
+            let caret_row = top + before + column / self.width;
+            out.push_str(&format!(
+                "\x1b[{};{}H\x1b[?25h",
+                caret_row + 1,
+                column % self.width + 1
+            ));
+        }
+        out.push_str("\x1b[?2026l");
+        let bytes = out.into_bytes();
+        if bytes == self.last {
+            return Vec::new();
+        }
+        self.last.clone_from(&bytes);
+        bytes
+    }
+}
+
 fn up(out: &mut String, rows: usize) {
     if rows > 0 {
         out.push_str(&format!("\x1b[{rows}A"));
@@ -371,5 +479,28 @@ mod tests {
     fn fit_cuts_with_an_ellipsis() {
         assert_eq!(fit("abcdef", 4), "abc…");
         assert_eq!(fit("abc", 4), "abc");
+    }
+
+    #[test]
+    fn fullscreen_shows_the_newest_lines_and_scrolls() {
+        let mut screen = FullScreen::new(20, 6);
+        let history: Vec<String> = (0..10).map(|n| format!("line {n}")).collect();
+        let frame = Frame {
+            lines: vec!["> input".into(), "footer".into()],
+            cursor: Some((0, 2)),
+        };
+        let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+        let first = text(screen.draw(&history, &frame));
+        assert!(first.contains("line 6") && first.contains("line 9") && !first.contains("line 5"));
+        assert!(
+            first.contains("\x1b[5;1H> input") && first.ends_with("\x1b[5;3H\x1b[?25h\x1b[?2026l")
+        );
+        assert!(screen.draw(&[], &frame).is_empty(), "no change, no output");
+        screen.scroll(3);
+        let back = text(screen.draw(&[], &frame));
+        assert!(back.contains("line 4") && back.contains("line 6") && !back.contains("line 7"));
+        assert!(back.contains("3 more lines below"));
+        screen.scroll(-10);
+        assert!(text(screen.draw(&[], &frame)).contains("line 9"));
     }
 }

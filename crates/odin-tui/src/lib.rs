@@ -4,7 +4,8 @@
 //!
 //! Rendering is inline: finished output goes into the terminal's own
 //! scrollback, and only the live area at the bottom is redrawn (see
-//! [`render`]). A fullscreen mode comes later.
+//! [`render`]). `Config::fullscreen` uses the alternate screen instead,
+//! with the transcript in a scrollable viewport (PgUp/PgDn).
 
 mod app;
 mod editor;
@@ -25,7 +26,32 @@ use tokio::sync::mpsc;
 
 use app::App;
 pub use app::Config;
-use render::Screen;
+use render::{Frame, FullScreen, Screen};
+
+/// Transcript lines one PgUp/PgDn moves in fullscreen mode.
+const PAGE: isize = 10;
+
+/// The inline or the fullscreen renderer.
+enum Renderer {
+    Inline(Screen),
+    Full(FullScreen),
+}
+
+impl Renderer {
+    fn draw(&mut self, history: &[String], frame: &Frame) -> Vec<u8> {
+        match self {
+            Self::Inline(screen) => screen.draw(history, frame),
+            Self::Full(screen) => screen.draw(history, frame),
+        }
+    }
+
+    fn resize(&mut self, width: u16, height: u16) {
+        match self {
+            Self::Inline(screen) => screen.resize(width, height),
+            Self::Full(screen) => screen.resize(width, height),
+        }
+    }
+}
 
 /// What the session left behind.
 #[derive(Debug, Clone)]
@@ -40,9 +66,14 @@ pub async fn run(
     ops: mpsc::UnboundedSender<Op>,
     mut events: mpsc::UnboundedReceiver<Event>,
 ) -> std::io::Result<Exit> {
-    let _terminal = Terminal::enter()?;
+    let fullscreen = config.fullscreen;
+    let _terminal = Terminal::enter(fullscreen)?;
     let (width, height) = terminal::size()?;
-    let mut screen = Screen::new(width, height);
+    let mut screen = if fullscreen {
+        Renderer::Full(FullScreen::new(width, height))
+    } else {
+        Renderer::Inline(Screen::new(width, height))
+    };
     let mut app = App::new(config, usize::from(width), usize::from(height));
 
     // crossterm reads input with a blocking call, so it gets its own thread.
@@ -79,7 +110,15 @@ pub async fn run(
         }
         tokio::select! {
             input = keys.recv() => match input {
-                Some(Input::Key(key)) => app.on_key(key),
+                Some(Input::Key(key)) => match (&mut screen, key.code) {
+                    (Renderer::Full(full), crossterm::event::KeyCode::PageUp) => {
+                        full.scroll(PAGE);
+                    }
+                    (Renderer::Full(full), crossterm::event::KeyCode::PageDown) => {
+                        full.scroll(-PAGE);
+                    }
+                    _ => app.on_key(key),
+                },
                 Some(Input::Paste(text)) => app.on_paste(&text),
                 Some(Input::FocusGained) => app.focused = true,
                 Some(Input::FocusLost) => app.focused = false,
@@ -104,8 +143,10 @@ pub async fn run(
             _ = tick.tick(), if app.running() => app.tick += 1,
         }
     }
-    stdout.write_all(&screen.clear())?;
-    stdout.flush()?;
+    if let Renderer::Inline(inline) = &mut screen {
+        stdout.write_all(&inline.clear())?;
+        stdout.flush()?;
+    }
     Ok(Exit {
         thread_id: app.thread_id,
     })
@@ -115,11 +156,15 @@ pub async fn run(
 /// undone on drop and on panic.
 struct Terminal {
     keyboard: bool,
+    fullscreen: bool,
 }
 
 impl Terminal {
-    fn enter() -> std::io::Result<Self> {
+    fn enter(fullscreen: bool) -> std::io::Result<Self> {
         terminal::enable_raw_mode()?;
+        if fullscreen {
+            execute!(std::io::stdout(), terminal::EnterAlternateScreen)?;
+        }
         // Shift+Enter and a lone Esc are only distinct with this protocol.
         let keyboard = terminal::supports_keyboard_enhancement().unwrap_or(false);
         let mut stdout = std::io::stdout();
@@ -132,21 +177,27 @@ impl Terminal {
         }
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            restore(keyboard);
+            restore(keyboard, fullscreen);
             previous(info);
         }));
-        Ok(Self { keyboard })
+        Ok(Self {
+            keyboard,
+            fullscreen,
+        })
     }
 }
 
 impl Drop for Terminal {
     fn drop(&mut self) {
-        restore(self.keyboard);
+        restore(self.keyboard, self.fullscreen);
     }
 }
 
-fn restore(keyboard: bool) {
+fn restore(keyboard: bool, fullscreen: bool) {
     let mut stdout = std::io::stdout();
+    if fullscreen {
+        let _ = execute!(stdout, terminal::LeaveAlternateScreen);
+    }
     if keyboard {
         let _ = execute!(stdout, PopKeyboardEnhancementFlags);
     }

@@ -182,6 +182,10 @@ struct Common {
     /// MCP servers given by an ACP client, in Odin's config shape.
     #[arg(skip)]
     extra_mcp: serde_json::Map<String, serde_json::Value>,
+    /// Terminal UI on the alternate screen, with the transcript in a
+    /// scrollable view (PgUp/PgDn). Default: inline, in your scrollback.
+    #[arg(long)]
+    fullscreen: bool,
     /// Work in a new git worktree of this repository, on a new branch
     /// `odin/<id>`, so the run cannot touch your checkout. Uncommitted
     /// changes are not in it. The worktree stays for you to review.
@@ -549,6 +553,7 @@ async fn tui(common: Common) -> Result<ExitCode, String> {
         root: cwd.clone(),
         sandbox,
         history_file: data.as_ref().map(|dir| dir.join("history.jsonl")),
+        fullscreen: common.fullscreen,
     };
     let logging = data.is_some();
     let new_thread = thread_maker(cwd, model, data, secret_vars, sandbox, proxy);

@@ -28,6 +28,8 @@ pub struct Config {
     pub price: Option<[f64; 3]>,
     /// Prompts are kept here across runs (one JSON string per line).
     pub history_file: Option<std::path::PathBuf>,
+    /// Use the alternate screen with a scrollable transcript.
+    pub fullscreen: bool,
 }
 
 /// At most this many saved prompts are loaded.
