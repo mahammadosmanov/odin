@@ -1192,9 +1192,22 @@ fn doctor_reports_each_check_and_fails_without_a_provider() {
     ] {
         assert!(text.contains(&format!("{name}: ")), "{name}: {text}");
     }
+    assert!(!text.contains("run any package"));
     let output = run(None);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stdout).contains("FAIL  provider"));
+    let warned = odin()
+        .env("XDG_DATA_HOME", data.path())
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .args(["doctor", "--allow", "bash(pnpm dlx *)", "-C"])
+        .arg(work.path())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&warned.stdout);
+    assert!(
+        text.contains("run any package") && text.contains("`bash(pnpm dlx *)`"),
+        "{text}"
+    );
 }
 
 #[test]

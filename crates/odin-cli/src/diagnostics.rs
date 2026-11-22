@@ -98,6 +98,33 @@ pub(crate) async fn doctor(common: Common) -> Result<ExitCode, String> {
         }),
     );
     let config = odin_core::session::config_dir();
+    // Claude Code's auto mode ignores allow rules "that run any package,
+    // like `Bash(pnpm dlx *)`" (2.1.327 changelog). Odin has no such mode,
+    // so it names them; the other runners are an inference.
+    const RUNNERS: [&str; 7] = [
+        "npx", "pnpm dlx", "yarn dlx", "bunx", "uvx", "pipx run", "deno run",
+    ];
+    let any_package: Vec<&String> = common
+        .allow
+        .iter()
+        .filter(|rule| {
+            let rule = rule.to_ascii_lowercase();
+            rule.starts_with("bash(")
+                && RUNNERS
+                    .iter()
+                    .any(|runner| rule.trim_start_matches("bash(").starts_with(runner))
+        })
+        .collect();
+    if !any_package.is_empty() {
+        println!(
+            "warn  allow rules that run any package (they allow any code): {}",
+            any_package
+                .iter()
+                .map(|rule| format!("`{rule}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
     check(
         "settings",
         Ok(format!(
