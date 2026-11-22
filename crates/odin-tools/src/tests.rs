@@ -291,7 +291,7 @@ async fn bash_streams_output_as_it_arrives() {
 #[tokio::test]
 async fn sandbox_keeps_writes_in_the_workspace_and_blocks_network() {
     if !sandbox_available() {
-        return; // Seatbelt is macOS only.
+        return; // Needs sandbox-exec (macOS) or bwrap (Linux).
     }
     // Outside the temp dir, which the sandbox may write to.
     let home = std::env::var("HOME").unwrap();
@@ -391,7 +391,8 @@ async fn undo_restores_the_last_turn() {
 
 #[tokio::test]
 async fn sandboxed_commands_reach_only_the_egress_proxy() {
-    if !sandbox_available() {
+    // The Linux sandbox has no proxy path yet.
+    if !sandbox_available() || cfg!(target_os = "linux") {
         return;
     }
     let home = std::env::var("HOME").unwrap();
