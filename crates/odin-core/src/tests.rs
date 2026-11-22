@@ -1674,3 +1674,41 @@ async fn session_start_hooks_run_again_after_compaction_with_source_compact() {
     );
     assert!(sent[2].last().unwrap().text().ends_with("\n\nb"));
 }
+
+#[tokio::test]
+async fn a_forked_session_is_told_once() {
+    let s = setup();
+    let data = s.cwd.join("data");
+    let engine = engine(
+        vec![
+            Response::text("1"),
+            Response::text("2"),
+            Response::text("3"),
+        ],
+        &s.cwd,
+        Mode::Ask,
+        &[],
+    );
+    let mut thread = Thread::new(s.cwd.clone(), "test", Some(&data)).unwrap();
+    run(&engine, &mut thread, "a", &mut Recorder::default())
+        .await
+        .unwrap();
+    let path = thread.log_path().unwrap().to_owned();
+    drop(thread);
+    let copy = session::fork(&path, &data).unwrap();
+    let mut fork = Thread::resume(copy, Some(&data)).unwrap();
+    fork.mark_forked();
+    run(&engine, &mut fork, "b", &mut Recorder::default())
+        .await
+        .unwrap();
+    run(&engine, &mut fork, "c", &mut Recorder::default())
+        .await
+        .unwrap();
+    let sent = requests(&engine);
+    let b = sent[1].last().unwrap().text();
+    assert!(
+        b.starts_with("<session>\nThis session is a fork") && b.ends_with("\n\nb"),
+        "{b}"
+    );
+    assert_eq!(sent[2].last().unwrap().text(), "c");
+}

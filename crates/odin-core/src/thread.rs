@@ -26,12 +26,15 @@ pub struct Thread {
     /// turn runs SessionStart hooks with this source, then clears it
     /// (Claude Code hooks reference: SessionStart matchers).
     pub(crate) session_start: Option<&'static str>,
+    /// Resumed from a forked log; the next message says so.
+    pub(crate) forked: bool,
 }
 
 impl Thread {
     /// A thread resumed from a forked log: its SessionStart source is `fork`.
     pub fn mark_forked(&mut self) {
         self.session_start = Some("fork");
+        self.forked = true;
     }
 
     /// Instruction files of the folders a file tool touched below `cwd`,
@@ -101,6 +104,7 @@ impl Thread {
             checked_folders: std::sync::Mutex::default(),
             told_mode: None,
             session_start: Some("startup"),
+            forked: false,
         })
     }
 
@@ -136,6 +140,7 @@ impl Thread {
             checked_folders: std::sync::Mutex::default(),
             told_mode: None,
             session_start: Some("resume"),
+            forked: false,
         };
         for entry in entries {
             match entry {

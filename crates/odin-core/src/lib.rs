@@ -531,6 +531,12 @@ impl Engine {
                 start_context.push_str(&format!("\n<hook_context>\n{context}\n</hook_context>"));
             }
         }
+        if thread.forked {
+            thread.forked = false;
+            // OpenCode tells agents when their session is a fork (notes
+            // `alternative_harnesses.md`).
+            start_context.push_str("\n<session>\nThis session is a fork: the conversation above is copied from another session, which continues separately. Files on disk are shared.\n</session>");
+        }
         start_context.push_str(&self.mode_note(thread));
         let mut text = if fresh {
             format!("{}{start_context}\n\n{input}", preamble(&thread.cwd))
