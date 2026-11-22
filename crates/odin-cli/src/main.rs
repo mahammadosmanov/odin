@@ -908,6 +908,7 @@ fn recent_sessions(limit: usize) -> Vec<(PathBuf, String)> {
             continue;
         };
         let (mut model, mut cwd, mut prompt) = (String::new(), String::new(), String::new());
+        let (mut turns, mut usage, mut stop) = (0u64, odin_protocol::Usage::default(), None);
         for entry in &entries {
             match entry {
                 Entry::Header {
@@ -919,14 +920,35 @@ fn recent_sessions(limit: usize) -> Vec<(PathBuf, String)> {
                 Entry::Message { message } if prompt.is_empty() => {
                     prompt = first_line(odin_core::strip_preamble(&message.text()), 60);
                 }
+                Entry::Turn {
+                    stop: s, usage: u, ..
+                } => {
+                    turns += 1;
+                    usage += *u;
+                    stop = Some(s.clone());
+                }
                 _ => {}
             }
         }
+        let status = match &stop {
+            Some(stop) => format!(
+                "{turns} turn{} · last {}{}",
+                if turns == 1 { "" } else { "s" },
+                stop_label(stop),
+                odin_llm::cost(&model, &usage)
+                    .map(|cost| format!(" · ${cost:.2}"))
+                    .unwrap_or_default()
+            ),
+            None => "no turns".into(),
+        };
         let id = path
             .file_stem()
             .and_then(|stem| stem.to_str())
             .unwrap_or("?");
-        found.push((path.clone(), format!("{id}  {model}  {cwd}\n    {prompt}")));
+        found.push((
+            path.clone(),
+            format!("{id}  {model}  {cwd}\n    {prompt}\n    {status}"),
+        ));
     }
     found
 }

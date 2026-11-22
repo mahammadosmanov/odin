@@ -196,6 +196,19 @@ const KNOWN_MODELS: &[ModelInfo] = &[
 ];
 
 /// Looks up a model by exact id.
+/// Dollars for `usage` on `model`, when its prices are known. Cache writes
+/// cost 1.25 × input (claude-api skill, `shared/models.md`).
+pub fn cost(model: &str, usage: &Usage) -> Option<f64> {
+    let price = model_info(model)?.price?;
+    Some(
+        (usage.input_tokens as f64 * price.input
+            + usage.cache_write_tokens as f64 * price.input * 1.25
+            + usage.cache_read_tokens as f64 * price.cache_read
+            + usage.output_tokens as f64 * price.output)
+            / 1_000_000.0,
+    )
+}
+
 pub fn model_info(id: &str) -> Option<ModelInfo> {
     KNOWN_MODELS.iter().copied().find(|model| model.id == id)
 }

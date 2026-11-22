@@ -182,15 +182,7 @@ async fn trial_run(
     let seconds = start.elapsed().as_secs_f64();
     let (passed, check_output) = check(&task.check, &root).await;
     let usage = thread.usage;
-    let cost = odin_llm::model_info(&model)
-        .and_then(|info| info.price)
-        .map(|price| {
-            (usage.input_tokens as f64 * price.input
-                + usage.cache_write_tokens as f64 * price.input * 1.25
-                + usage.cache_read_tokens as f64 * price.cache_read
-                + usage.output_tokens as f64 * price.output)
-                / 1_000_000.0
-        });
+    let cost = odin_llm::cost(&model, &usage);
     Ok(Trial {
         task: name.to_owned(),
         trial,
