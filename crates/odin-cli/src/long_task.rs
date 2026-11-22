@@ -84,7 +84,7 @@ pub async fn run(
     }
     // One worktree for the whole run, not one per session.
     if common.worktree {
-        common.cd = Some(crate::new_worktree(
+        common.cd = Some(crate::worktree::create(
             &common_dir(&common)?
                 .canonicalize()
                 .map_err(|e| e.to_string())?,
