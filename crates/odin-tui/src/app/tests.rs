@@ -608,3 +608,10 @@ fn a_skill_runs_as_a_slash_command() {
         }]
     );
 }
+
+#[test]
+fn pasted_invisible_characters_are_dropped() {
+    let mut app = app();
+    app.on_paste("fix\u{200b} it\u{e0049}\u{e0067}\u{feff} ls \u{202e}x");
+    assert_eq!(app.editor.text(), "fix it ls <U+202E>x");
+}

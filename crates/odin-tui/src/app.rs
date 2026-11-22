@@ -471,9 +471,19 @@ impl App {
         }
     }
 
+    /// Pasted invisible characters (zero-width spaces, word joiners, BOMs,
+    /// Unicode tag characters) are dropped: they can hide instructions you
+    /// did not mean to send (Claude Code removes them too; notes
+    /// `ui_ux_patterns.md`). Bidi overrides stay visible as `<U+…>`.
     pub fn on_paste(&mut self, text: &str) {
         if self.approval.is_none() {
-            self.editor.insert(&clean(text));
+            let visible: String = text
+                .chars()
+                .filter(|c| {
+                    !matches!(c, '\u{200b}' | '\u{2060}'..='\u{2064}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+                })
+                .collect();
+            self.editor.insert(&clean(&visible));
         }
     }
 
