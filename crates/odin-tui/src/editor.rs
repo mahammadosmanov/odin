@@ -20,6 +20,8 @@ pub struct Editor {
     search: Option<(String, usize)>,
     /// The last text Ctrl+W, Ctrl+U, or Ctrl+K deleted, for Ctrl+Y.
     killed: String,
+    /// Ctrl+S: text and cursor put aside, restored by Ctrl+S on an empty input.
+    stash: Option<(String, usize)>,
 }
 
 impl Editor {
@@ -108,6 +110,19 @@ impl Editor {
             KeyCode::Char('w') if ctrl => self.kill_to(self.word_left()),
             KeyCode::Char('u') if ctrl => self.kill_to(self.line_start()),
             KeyCode::Char('k') if ctrl => self.kill_to(self.line_end()),
+            // Claude Code's Ctrl+S: stash, then restore (notes `ui_ux_patterns.md`).
+            KeyCode::Char('s') if ctrl => {
+                if !self.text.is_empty() {
+                    // With a stash already there, swap (never lose either).
+                    let old = self
+                        .stash
+                        .replace((std::mem::take(&mut self.text), self.cursor));
+                    (self.text, self.cursor) = old.unwrap_or_default();
+                } else if let Some((text, cursor)) = self.stash.take() {
+                    self.text = text;
+                    self.cursor = cursor;
+                }
+            }
             // Claude Code's Ctrl+Y (notes `ui_ux_patterns.md`).
             KeyCode::Char('y') if ctrl => self.insert(&self.killed.clone()),
             KeyCode::Char('d') if ctrl => self.delete_to(self.next()),
@@ -331,6 +346,27 @@ mod tests {
             editor.key(key(KeyCode::Char(c)));
         }
         editor
+    }
+
+    #[test]
+    fn ctrl_s_stashes_then_restores() {
+        let mut editor = typed("long draft");
+        editor.key(ctrl('b'));
+        editor.key(ctrl('s'));
+        assert!(editor.is_empty());
+        editor.key(ctrl('s'));
+        assert_eq!((editor.text(), editor.cursor), ("long draft", 9));
+        editor.key(ctrl('s'));
+        for c in "quick".chars() {
+            editor.key(key(KeyCode::Char(c)));
+        }
+        editor.key(ctrl('s'));
+        assert_eq!(editor.text(), "long draft", "with a stash, Ctrl+S swaps");
+        editor.key(ctrl('e'));
+        editor.key(ctrl('u'));
+        assert!(editor.is_empty());
+        editor.key(ctrl('s'));
+        assert_eq!(editor.text(), "quick");
     }
 
     #[test]

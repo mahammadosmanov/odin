@@ -23,7 +23,7 @@ const HELP: &[&str] = &[
     "enter send (steers a running turn) · tab queue for after the turn",
     "ctrl+j or shift+enter newline · up/down history · ctrl+r search history for the typed text · esc stop the turn",
     "shift+tab cycle mode (ask → accept-edits → read-only) · ctrl+c clear (up brings it back), then quit",
-    "ctrl+g edit the input in $EDITOR · ctrl+y paste back deleted text · ctrl+o (fullscreen) find the input text in the transcript",
+    "ctrl+g edit the input in $EDITOR · ctrl+s stash/restore the input · ctrl+y paste back deleted text · ctrl+o (fullscreen) find the input text in the transcript",
     "when the model asks a question, enter answers it (a number picks a suggestion)",
     "!command runs your own shell command; the agent sees its output with your next message",
     "approvals: y allow once · a allow this exact action for the session · n deny",
