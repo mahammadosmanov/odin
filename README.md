@@ -35,7 +35,7 @@ ANTHROPIC_API_KEY=... target/release/odin
   sessions until every feature passes. Odin keeps only `passes` changes in
   features.json and commits after each session.
 - `odin serve` runs the engine for another program: one JSON op per line
-  on stdin (`{"op": "send", "text": "..."}`, `interrupt`, `aside`, `approve`
+  on stdin (`{"op": "send", "text": "..."}`, `interrupt`, `aside`, `unqueue`, `approve`
   with `call_id` and `answer`, `set_mode`, `new_thread`, `compact`, `undo`),
   one JSON event per line on stdout. Types: `crates/odin-protocol/src/lib.rs`;
   `odin schema` prints their JSON Schema for generating client types.
@@ -145,6 +145,7 @@ and dim stay), per no-color.org.
 | Ctrl+J (also Shift+Enter or Alt+Enter where the terminal sends them) | new line |
 | paste | a paste over 800 characters or 3 lines shows as `[Pasted text #N +L lines]` and is sent whole; invisible characters are dropped |
 | PgUp / PgDn | with `--fullscreen`: scroll the transcript |
+| Up | while a turn runs, with an empty input: take back the newest queued or steering text not yet used |
 | Up / Down | older / newer prompts (kept across runs in the data directory's `history.jsonl`; not with `--no-log`) |
 | Ctrl+R | replace the input with the newest older prompt that contains it; again for older |
 | Shift+Tab | approval mode: ask → accept-edits → read-only |

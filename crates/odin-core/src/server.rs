@@ -240,7 +240,7 @@ pub async fn serve(
                     continue;
                 }
                 // Nothing to stop or answer between turns.
-                Some(Op::Interrupt | Op::Approve { .. }) => continue,
+                Some(Op::Interrupt | Op::Approve { .. } | Op::Unqueue) => continue,
             },
         };
 
@@ -270,6 +270,12 @@ pub async fn serve(
                     op = ops.recv(), if !hung_up => match op {
                         Some(Op::Send { text }) => lock(&shared).steer.push(text),
                         Some(Op::Queue { text }) => queue.push_back(text),
+                        Some(Op::Unqueue) => {
+                            let taken = queue.pop_back().or_else(|| lock(&shared).steer.pop());
+                            if let Some(text) = taken {
+                                say(Event::Unqueued { text });
+                            }
+                        }
                         Some(Op::Interrupt) | None => {
                             hung_up |= op.is_none();
                             if let Some(stop) = stop.take() {

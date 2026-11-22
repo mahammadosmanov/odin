@@ -1364,3 +1364,48 @@ async fn export_writes_the_conversation_and_never_replaces_a_file() {
         "{text}"
     );
 }
+
+#[tokio::test]
+async fn unqueue_takes_back_text_the_turn_has_not_used() {
+    use odin_protocol::Op;
+    let s = setup();
+    let engine = engine(
+        vec![
+            calls(&[("c1", "bash", json!({"command": "sleep 1"}))]),
+            Response::text("done"),
+        ],
+        &s.cwd,
+        Mode::Full,
+        &[],
+    );
+    let thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    serve_with(&engine, thread, |ops, mut events| async move {
+        ops.send(Op::Send { text: "go".into() }).unwrap();
+        until(&mut events, |event| {
+            matches!(
+                event,
+                Event::ItemStarted {
+                    item: Item::ToolCall { .. },
+                    ..
+                }
+            )
+        })
+        .await;
+        ops.send(Op::Queue {
+            text: "later".into(),
+        })
+        .unwrap();
+        ops.send(Op::Unqueue).unwrap();
+        let seen = until(&mut events, |event| matches!(event, Event::Unqueued { .. })).await;
+        assert_eq!(
+            seen.last(),
+            Some(&Event::Unqueued {
+                text: "later".into()
+            })
+        );
+        until(&mut events, turn_end).await;
+    })
+    .await;
+    // Only the first turn ran: the queued text was taken back.
+    assert_eq!(requests(&engine).len(), 2);
+}

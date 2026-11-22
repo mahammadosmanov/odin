@@ -657,3 +657,22 @@ fn a_plan_in_read_only_mode_ends_with_how_to_start() {
     let text: String = app.take_history().iter().map(|line| plain(line)).collect();
     assert!(text.contains("Plan ready."), "{text}");
 }
+
+#[test]
+fn up_takes_back_queued_text() {
+    let mut app = app();
+    app.on_event(Event::TurnStarted {
+        turn_id: "1".into(),
+    });
+    app.on_paste("also check the tests");
+    app.on_key(key(KeyCode::Tab));
+    app.ops.clear();
+    app.on_key(key(KeyCode::Up));
+    assert_eq!(app.ops, [Op::Unqueue]);
+    app.on_event(Event::Unqueued {
+        text: "also check the tests".into(),
+    });
+    assert_eq!(app.editor.text(), "also check the tests");
+    let rows: Vec<String> = app.frame().lines.iter().map(|line| plain(line)).collect();
+    assert!(!rows.iter().any(|row| row.starts_with("↳")), "{rows:?}");
+}

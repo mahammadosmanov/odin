@@ -452,6 +452,17 @@ impl App {
                 self.planned = false;
             }
             Event::Error { message } => self.note(ERROR, &format!("✗ {message}")),
+            Event::Unqueued { text } => {
+                if let Some(index) = self.pending.iter().rposition(|pending| *pending == text) {
+                    self.pending.remove(index);
+                }
+                let text = if self.editor.is_empty() {
+                    text
+                } else {
+                    format!("{text}\n{}", self.editor.text())
+                };
+                self.editor.set(text);
+            }
             Event::ModeChanged { mode } => {
                 self.mode = mode;
                 self.status_due = true;
@@ -619,6 +630,11 @@ impl App {
             }
             KeyCode::Char('d') if ctrl && self.editor.is_empty() => self.quit = !self.running(),
             KeyCode::Esc if self.running() => self.ops.push(Op::Interrupt),
+            // Take back the newest queued or steering text (Codex users
+            // asked for this; notes `ui_ux_patterns.md`).
+            KeyCode::Up if self.running() && self.editor.is_empty() && !self.pending.is_empty() => {
+                self.ops.push(Op::Unqueue);
+            }
             // Codex-style Esc Esc: drop the last turn and edit its prompt.
             KeyCode::Esc if self.editor.is_empty() => {
                 if self

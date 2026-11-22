@@ -234,6 +234,10 @@ pub enum Event {
     SubagentUsage {
         usage: Usage,
     },
+    /// Text taken back by [`Op::Unqueue`]; it will not reach the model.
+    Unqueued {
+        text: String,
+    },
     /// The approval mode now in force: sent after each thread start and
     /// after every mode change, so clients that attach later know it.
     ModeChanged {
@@ -317,6 +321,9 @@ pub enum Op {
     Aside { question: String },
     /// Report what the next request holds, by part (a notice).
     Context,
+    /// Take back the newest text sent or queued during the running turn
+    /// that the engine has not used yet; answered by [`Event::Unqueued`].
+    Unqueue,
     /// Write the conversation as plain text to `path` (relative paths are
     /// in the thread's directory; an existing file is not replaced).
     Export { path: String },
