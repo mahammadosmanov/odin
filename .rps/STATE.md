@@ -37,12 +37,14 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   user `settings.json` (allow, deny, allowDomains, statusLine), `--plain`
   chat, `/export`, `/fullscreen` toggle, Esc Esc, `/` completion, paste
   chips with `<pasted_text>`, invisible-Unicode handling, `NO_COLOR`,
-  Ctrl+G external editor, `question` tool (waits, never auto-answers),
+  Ctrl+G external editor, Ctrl+Y, Ctrl+O fullscreen search, `/transcript`,
+  `question` tool (waits, never auto-answers),
   subfolder instruction files in tool results. `odin worktrees [--prune]`.
   E2E test: request prefix byte-identical across turns (cache rule).
   Mode changes reach the model as a `<mode>` block in the next message.
   `--max-cost USD` on `exec`, `long-task run`, and `eval` (Claude Code
-  `--max-budget-usd`).
+  `--max-budget-usd`); `--max-rounds N`. Hidden characters shown as
+  `<U+XXXX>` in instruction files, skills, MCP definitions (such MCP tools ask).
 - M3: `odin eval` (pass@k, pass^k), 11 starter tasks in `evals/` (a test
   checks each fails untouched),
   `scripts/check-budgets.sh`. `--bash-only` control run, `--replay SESSION` (logged answers, no
