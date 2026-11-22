@@ -22,9 +22,37 @@ pub fn preamble(cwd: &Path) -> String {
         if git_root(cwd).is_some() { "yes" } else { "no" },
     );
     let files = instruction_files(&config_dir(), cwd);
-    if files.is_empty() {
-        return out;
+    if !files.is_empty() {
+        out.push_str(&instructions_block(files));
     }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let skills = odin_tools::list_skills(&odin_tools::skill_roots(cwd, home.as_deref()));
+    if !skills.is_empty() {
+        let mut names = String::new();
+        for skill in &skills {
+            if names.len() + skill.name.len() > SKILL_NAMES_LIMIT {
+                names.push_str(", …");
+                break;
+            }
+            if !names.is_empty() {
+                names.push_str(", ");
+            }
+            names.push_str(&skill.name);
+        }
+        out.push_str(&format!(
+            "\n<skills>\n{} skills are installed. Use the skill tool to search them and to load one before a task it fits. Names: {names}\n</skills>",
+            skills.len()
+        ));
+    }
+    out
+}
+
+/// Skill names in the preamble beyond this many bytes are left out (the
+/// skill tool still finds them).
+const SKILL_NAMES_LIMIT: usize = 8 * 1024;
+
+fn instructions_block(files: Vec<(PathBuf, String)>) -> String {
+    let mut out = String::new();
     out.push_str("\n<project_instructions>\n");
     let mut budget = INSTRUCTIONS_LIMIT;
     for (path, text) in files {
@@ -47,19 +75,25 @@ pub fn preamble(cwd: &Path) -> String {
 
 /// The user's own text of a thread's first message, without the preamble.
 pub fn strip_preamble(text: &str) -> &str {
-    let Some(rest) = text
+    let Some(mut rest) = text
         .strip_prefix("<environment>\n")
         .and_then(|rest| rest.split_once("</environment>"))
         .map(|(_, rest)| rest)
     else {
         return text;
     };
-    if let Some(input) = rest.strip_prefix("\n\n") {
-        return input;
+    for (open, close) in [
+        ("\n<project_instructions>\n", "</project_instructions>"),
+        ("\n<skills>\n", "</skills>"),
+    ] {
+        if let Some(inner) = rest.strip_prefix(open) {
+            match inner.split_once(close) {
+                Some((_, after)) => rest = after,
+                None => return text,
+            }
+        }
     }
-    rest.strip_prefix("\n<project_instructions>\n")
-        .and_then(|rest| rest.split_once("</project_instructions>\n\n"))
-        .map_or(text, |(_, input)| input)
+    rest.strip_prefix("\n\n").unwrap_or(text)
 }
 
 /// The global file first, then each directory from the repository root (or
@@ -102,6 +136,8 @@ mod tests {
         assert_eq!(strip_preamble(&first), "fix </environment> bug");
         let with_files = "<environment>\nx\n</environment>\n<project_instructions>\nrules\n</project_instructions>\n\nhi";
         assert_eq!(strip_preamble(with_files), "hi");
+        let with_skills = "<environment>\nx\n</environment>\n<skills>\n2 skills\n</skills>\n\nyo";
+        assert_eq!(strip_preamble(with_skills), "yo");
         assert_eq!(strip_preamble("plain"), "plain");
     }
 

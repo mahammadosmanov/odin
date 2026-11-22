@@ -535,7 +535,7 @@ impl Thread {
         };
         let spill = spill_dir(data_dir, &id);
         Ok(Self {
-            tools: Arc::new(odin_tools::Context::new(cwd.clone(), spill)),
+            tools: Arc::new(tool_context(cwd.clone(), spill)),
             id,
             cwd,
             messages: Vec::new(),
@@ -565,10 +565,7 @@ impl Thread {
             )));
         }
         let mut thread = Self {
-            tools: Arc::new(odin_tools::Context::new(
-                cwd.clone(),
-                spill_dir(data_dir, &id),
-            )),
+            tools: Arc::new(tool_context(cwd.clone(), spill_dir(data_dir, &id))),
             id,
             cwd,
             messages: Vec::new(),
@@ -719,6 +716,13 @@ impl Thread {
             content: results,
         })
     }
+}
+
+fn tool_context(cwd: PathBuf, spill: PathBuf) -> odin_tools::Context {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let mut ctx = odin_tools::Context::new(cwd.clone(), spill);
+    ctx.skill_roots = odin_tools::skill_roots(&cwd, home.as_deref());
+    ctx
 }
 
 fn spill_dir(data_dir: Option<&Path>, id: &str) -> PathBuf {

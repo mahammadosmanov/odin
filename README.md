@@ -22,6 +22,11 @@ ANTHROPIC_API_KEY=... target/release/odin
 - Providers: `--provider anthropic` (default when `ANTHROPIC_API_KEY` is
   set), `openai` (any OpenAI-compatible API), `ollama` (`--model` needed).
 
+Skills (Agent Skills `SKILL.md` folders) are read from the project's
+`.odin/skills`, `.agents/skills`, `.claude/skills` and the same folders in
+your home (plus `~/.codex/skills`). The model sees their names and loads a
+skill with the `skill` tool when it needs one.
+
 ## Terminal UI keys
 
 | Key | Action |
