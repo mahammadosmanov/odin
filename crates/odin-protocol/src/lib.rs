@@ -294,6 +294,9 @@ pub enum Op {
     /// Restores files that write and edit changed in the latest turn that
     /// changed any (only between turns). Shell commands are not undone.
     Undo,
+    /// Removes the last turn from the conversation and restores the files
+    /// it changed with write and edit (only between turns).
+    Rewind,
 }
 
 #[cfg(test)]

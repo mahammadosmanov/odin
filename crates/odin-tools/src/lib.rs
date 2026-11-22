@@ -215,15 +215,27 @@ impl Context {
     /// that changed any, and returns their paths. Shell commands are not
     /// covered.
     pub fn undo(&self) -> std::io::Result<Vec<PathBuf>> {
+        let last = self
+            .journal
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .last()
+            .map(|change| change.turn);
+        match last {
+            Some(turn) => self.undo_since(turn),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Restores files that write and edit changed in turn `turn` and
+    /// later, newest first.
+    pub fn undo_since(&self, turn: u64) -> std::io::Result<Vec<PathBuf>> {
         let mut journal = self
             .journal
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let Some(turn) = journal.last().map(|change| change.turn) else {
-            return Ok(Vec::new());
-        };
         let mut restored = Vec::new();
-        while journal.last().is_some_and(|change| change.turn == turn) {
+        while journal.last().is_some_and(|change| change.turn >= turn) {
             let change = journal.pop().expect("checked");
             match &change.before {
                 Some(bytes) => std::fs::write(&change.path, bytes)?,

@@ -82,7 +82,7 @@ Hooks see Claude-style tool names (`Bash`, `Edit`) and `file_path`. Not yet:
 | y / a / n | approve once / approve this exact action for the session / deny |
 | Ctrl+C | stop, then clear the input, then quit |
 
-Commands: `/help`, `/mode [name]`, `/new`, `/undo` (restore files that write/edit changed in the last turn that changed any; shell commands are not undone), `/compact` (continue in a new session that starts from a summary; also automatic at 85% of the context window), `/quit`.
+Commands: `/help`, `/mode [name]`, `/new`, `/undo` (restore files that write/edit changed in the last turn that changed any; shell commands are not undone), `/rewind` (remove the last turn from the conversation and restore its write/edit changes; the session log keeps the cut), `/compact` (continue in a new session that starts from a summary; also automatic at 85% of the context window), `/quit`.
 
 ## Safety defaults
 

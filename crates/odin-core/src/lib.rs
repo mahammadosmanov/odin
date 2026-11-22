@@ -267,6 +267,7 @@ impl Engine {
         let mut interrupt = std::pin::pin!(interrupt);
         thread.turns += 1;
         thread.tools.begin_turn(thread.turns);
+        thread.turn_numbers.push(thread.turns);
         let turn_id = thread.turns.to_string();
         client.event(Event::TurnStarted {
             turn_id: turn_id.clone(),
@@ -932,6 +933,9 @@ pub struct Thread {
     pub turns: u64,
     tools: Arc<odin_tools::Context>,
     log: Option<SessionLog>,
+    /// Numbers of the turns run in this process that are not rewound
+    /// (their file changes are in the undo journal).
+    turn_numbers: Vec<u64>,
 }
 
 impl Thread {
@@ -962,6 +966,7 @@ impl Thread {
             usage: Usage::default(),
             turns: 0,
             log,
+            turn_numbers: Vec::new(),
         })
     }
 
@@ -992,6 +997,7 @@ impl Thread {
             usage: Usage::default(),
             turns: 0,
             log: None,
+            turn_numbers: Vec::new(),
         };
         for entry in entries {
             match entry {
@@ -1004,6 +1010,7 @@ impl Thread {
                     return Err(Error::Session("second header in the log".into()));
                 }
                 Entry::Decision { .. } => {}
+                Entry::Rewind { messages } => thread.messages.truncate(messages),
             }
         }
         thread.log = Some(log);
@@ -1032,6 +1039,29 @@ impl Thread {
     /// changed any; returns their paths.
     pub fn undo(&self) -> std::io::Result<Vec<PathBuf>> {
         self.tools.undo()
+    }
+
+    /// Removes the last turn: the conversation goes back to just before its
+    /// prompt, and files that write and edit changed in it are restored
+    /// (only for turns run in this process). `None`: nothing to rewind.
+    pub fn rewind(&mut self) -> Result<Option<Vec<PathBuf>>, Error> {
+        // A turn starts with a user message that holds no tool results.
+        let Some(start) = self.messages.iter().rposition(|message| {
+            message.role == Role::User
+                && !message
+                    .content
+                    .iter()
+                    .any(|part| matches!(part, Part::ToolResult { .. }))
+        }) else {
+            return Ok(None);
+        };
+        let restored = match self.turn_numbers.pop() {
+            Some(turn) => self.tools.undo_since(turn)?,
+            None => Vec::new(),
+        };
+        self.messages.truncate(start);
+        self.record(&Entry::Rewind { messages: start })?;
+        Ok(Some(restored))
     }
 
     /// Runs shell commands in the OS sandbox (see `odin_tools::Context`).

@@ -31,6 +31,10 @@ pub enum Entry {
         stop: StopReason,
         usage: Usage,
     },
+    /// The conversation was cut back to its first `messages` messages.
+    Rewind {
+        messages: usize,
+    },
     /// The audit record of one tool call's permission decision, with the
     /// input that was checked (a hook may have rewritten it).
     Decision {

@@ -974,3 +974,44 @@ async fn ravens_in_one_step_fly_together() {
         ["report one", "report two"]
     );
 }
+
+#[tokio::test]
+async fn rewind_drops_the_last_turn_and_its_file_changes() {
+    let s = setup();
+    let data = s.cwd.join("data");
+    let engine = engine(
+        vec![
+            Response::text("first"),
+            calls(&[("c1", "write", json!({"path": "new.txt", "content": "x"}))]),
+            Response::text("wrote it"),
+        ],
+        &s.cwd,
+        Mode::Full,
+        &[],
+    );
+    let mut thread = Thread::new(s.cwd.clone(), "test", Some(&data)).unwrap();
+    run(&engine, &mut thread, "one", &mut Recorder::default())
+        .await
+        .unwrap();
+    let after_first = thread.messages.clone();
+    run(
+        &engine,
+        &mut thread,
+        "make a file",
+        &mut Recorder::default(),
+    )
+    .await
+    .unwrap();
+    assert!(s.cwd.join("new.txt").exists());
+    let restored = thread.rewind().unwrap().unwrap();
+    assert_eq!(restored, [s.cwd.join("new.txt")]);
+    assert!(!s.cwd.join("new.txt").exists());
+    assert_eq!(thread.messages, after_first);
+    // The log keeps the cut: a resumed thread sees the same history.
+    let resumed = Thread::resume(thread.log_path().unwrap().to_owned(), Some(&data)).unwrap();
+    assert_eq!(resumed.messages, after_first);
+    // Rewinding the first turn leaves an empty conversation.
+    assert!(thread.rewind().unwrap().is_some());
+    assert!(thread.messages.is_empty());
+    assert!(thread.rewind().unwrap().is_none());
+}

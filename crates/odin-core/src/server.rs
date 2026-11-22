@@ -72,6 +72,34 @@ pub async fn serve(
                     set_mode(engine, &mode, &say);
                     continue;
                 }
+                Some(Op::Rewind) => {
+                    let message = match thread.rewind() {
+                        Ok(None) => "Nothing to rewind.".to_owned(),
+                        Ok(Some(paths)) if paths.is_empty() => {
+                            "Rewound the last turn; the model no longer sees it.".to_owned()
+                        }
+                        Ok(Some(paths)) => format!(
+                            "Rewound the last turn; restored {}.",
+                            paths
+                                .iter()
+                                .map(|path| path
+                                    .strip_prefix(&thread.cwd)
+                                    .unwrap_or(path)
+                                    .display()
+                                    .to_string())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                        Err(error) => {
+                            say(Event::Error {
+                                message: format!("rewind failed: {error}"),
+                            });
+                            continue;
+                        }
+                    };
+                    say(Event::Notice { message });
+                    continue;
+                }
                 Some(Op::Undo) => {
                     match thread.undo() {
                         Ok(paths) if paths.is_empty() => say(Event::Notice {
@@ -148,7 +176,7 @@ pub async fn serve(
                             }
                         }
                         Some(Op::SetMode { mode }) => set_mode(engine, &mode, &say),
-                        Some(Op::NewThread | Op::Undo | Op::Compact) => say(Event::Error {
+                        Some(Op::NewThread | Op::Undo | Op::Rewind | Op::Compact) => say(Event::Error {
                             message: "a turn is running; interrupt it first".into(),
                         }),
                     },
