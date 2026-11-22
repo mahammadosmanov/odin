@@ -62,7 +62,7 @@ def scenario(server, key, extra, editor=None):
             # A fake editor: appends to what Odin wrote, after a pause.
             script = os.path.join(data, "fake-editor")
             with open(script, "w") as f:
-                f.write('#!/bin/sh\nsleep 1\nprintf "%s+edited\\n" "$(cat "$1")" > "$1"\n')
+                f.write('#!/bin/sh\ncp "$1" "$0.seen"\nsleep 1\nprintf "%s+edited\\n" "$(cat "$1")" > "$1"\n')
             os.chmod(script, 0o700)
             env["EDITOR"] = script
         pid, fd = pty.fork()
@@ -107,6 +107,12 @@ def scenario(server, key, extra, editor=None):
                 print(text()[-600:], sent[-300:])
             os.write(fd, b"\x03" if not BODIES else b"y")
             pump(2)
+            os.write(fd, b"/transcript\r")
+            pump(2)
+            seen = open(script + ".seen").read() if os.path.exists(script + ".seen") else ""
+            checks["/transcript opens the transcript"] = "draft+editedX" in seen and "\x1b" not in seen
+            if not checks["/transcript opens the transcript"]:
+                print(repr(seen[-400:]), repr(text()[-400:]))
             os.write(fd, b"/quit\r")
             pump(1)
             quit_pid, _ = os.waitpid(pid, os.WNOHANG)

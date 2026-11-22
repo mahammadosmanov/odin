@@ -185,6 +185,8 @@ pub struct App {
     pub toggle_screen: bool,
     /// Ctrl+G asked to edit the input in `$VISUAL` / `$EDITOR`.
     pub external_edit: bool,
+    /// `/transcript` asked to open the transcript in `$VISUAL` / `$EDITOR`.
+    pub open_transcript: bool,
     /// Long pasted texts, shown as `[Pasted text #N]` chips until sent.
     pastes: Vec<String>,
     /// The prompt that started the last turn, for Esc Esc.
@@ -235,6 +237,7 @@ impl App {
             pastes: Vec::new(),
             toggle_screen: false,
             external_edit: false,
+            open_transcript: false,
             planned: false,
             last_prompt: None,
             last_esc: None,

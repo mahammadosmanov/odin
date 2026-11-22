@@ -174,7 +174,8 @@ pub async fn run(
         if app.quit {
             break;
         }
-        if std::mem::take(&mut app.external_edit) {
+        let transcript = std::mem::take(&mut app.open_transcript);
+        if transcript || std::mem::take(&mut app.external_edit) {
             paused.store(true, Ordering::Relaxed);
             let _ = paused_rx.recv_timeout(Duration::from_secs(1));
             if let Renderer::Inline(inline) = &mut screen {
@@ -182,12 +183,19 @@ pub async fn run(
                 stdout.flush()?;
             }
             _terminal.suspend();
-            let edited = edit_externally(app.editor.text()).await;
+            let text = if transcript {
+                render::clean(&all.join("\n"))
+            } else {
+                app.editor.text().to_owned()
+            };
+            let edited = edit_externally(&text).await;
             _terminal.resume()?;
             paused.store(false, Ordering::Relaxed);
             let (width, height) = terminal::size()?;
             screen.resize(width, height);
             match edited {
+                // The transcript is for reading; edits to it are dropped.
+                Ok(_) if transcript => {}
                 Ok(text) => app.editor.set(text),
                 Err(error) => app.warn(&error),
             }
@@ -270,7 +278,7 @@ async fn edit_externally(text: &str) -> Result<String, String> {
                 .ok()
                 .filter(|value| !value.trim().is_empty())
         })
-        .ok_or("Ctrl+G: set $VISUAL or $EDITOR to edit the input in an editor")?;
+        .ok_or("set $VISUAL or $EDITOR to use an editor (Ctrl+G, /transcript)")?;
     let path = std::env::temp_dir().join(format!(
         "odin-prompt-{}-{}.md",
         std::process::id(),
@@ -286,7 +294,7 @@ async fn edit_externally(text: &str) -> Result<String, String> {
         options
             .open(&path)
             .and_then(|mut file| file.write_all(text.as_bytes()))
-            .map_err(|error| format!("Ctrl+G: {error}"))?;
+            .map_err(|error| format!("editor: {error}"))?;
         let status = tokio::process::Command::new("sh")
             .arg("-c")
             .arg(format!("{editor} \"$1\""))
@@ -294,14 +302,12 @@ async fn edit_externally(text: &str) -> Result<String, String> {
             .arg(&path)
             .status()
             .await
-            .map_err(|error| format!("Ctrl+G: {error}"))?;
+            .map_err(|error| format!("editor: {error}"))?;
         if !status.success() {
-            return Err(format!(
-                "Ctrl+G: the editor exited with {status}; input unchanged"
-            ));
+            return Err(format!("the editor exited with {status}; nothing changed"));
         }
         let mut edited =
-            std::fs::read_to_string(&path).map_err(|error| format!("Ctrl+G: {error}"))?;
+            std::fs::read_to_string(&path).map_err(|error| format!("editor: {error}"))?;
         if edited.ends_with('\n') {
             edited.pop();
         }
