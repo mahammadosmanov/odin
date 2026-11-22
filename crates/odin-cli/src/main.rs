@@ -710,6 +710,10 @@ fn ui_config(
             .and_then(|line| line.refresh_interval)
             .map(|seconds| std::time::Duration::from_secs(seconds.max(1))),
         sessions_dir: data.map(|dir| dir.join("sessions")),
+        skills: odin_tools::list_skills(&odin_tools::skill_roots(cwd, home.as_deref()))
+            .into_iter()
+            .map(|skill| skill.name)
+            .collect(),
     }
 }
 

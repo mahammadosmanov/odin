@@ -78,7 +78,9 @@ example a wrapper script that reads it from the macOS keychain with
 Skills (Agent Skills `SKILL.md` folders) are read from the project's
 `.odin/skills`, `.agents/skills`, `.claude/skills` and the same folders in
 your home (plus `~/.codex/skills`). The model sees their names and loads a
-skill with the `skill` tool when it needs one.
+skill with the `skill` tool when it needs one. In the terminal UI,
+`/skill-name [text]` asks the agent to load that skill and follow it (Tab
+completes skill names; built-in commands win on a name clash).
 
 Network for commands: the sandbox blocks it. `--allow-domain crates.io`
 (repeatable) lets sandboxed commands reach that domain and its subdomains

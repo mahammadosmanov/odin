@@ -37,6 +37,8 @@ pub struct Config {
     pub status_refresh: Option<std::time::Duration>,
     /// Where session logs are, for the status line's `transcript_path`.
     pub sessions_dir: Option<std::path::PathBuf>,
+    /// Installed skill names: `/name` runs one.
+    pub skills: Vec<String>,
 }
 
 /// At most this many saved prompts are loaded.
@@ -484,7 +486,23 @@ impl App {
     }
 
     /// Commands that start with the `/name` being typed (no argument yet).
-    fn commands(&self) -> Vec<&'static str> {
+    /// `/name args` for an installed skill (not a built-in command) becomes
+    /// a request to load and follow it (skills absorb slash commands).
+    fn skill_prompt(&self, text: &str) -> Option<String> {
+        let rest = text.strip_prefix('/')?;
+        let (name, argument) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        if COMMANDS.contains(&name) || !self.config.skills.iter().any(|skill| skill == name) {
+            return None;
+        }
+        let mut prompt = format!("Load the skill `{name}` with the skill tool and follow it.");
+        if !argument.trim().is_empty() {
+            prompt.push_str(&format!("\n\n{}", argument.trim()));
+        }
+        Some(prompt)
+    }
+
+    /// Built-in commands first, then skills.
+    fn commands(&self) -> Vec<&str> {
         let Some(typed) = self.editor.text().strip_prefix('/') else {
             return Vec::new();
         };
@@ -494,6 +512,7 @@ impl App {
         COMMANDS
             .iter()
             .copied()
+            .chain(self.config.skills.iter().map(String::as_str))
             .filter(|name| name.starts_with(typed) && *name != typed)
             .collect()
     }
@@ -560,7 +579,7 @@ impl App {
             }
             KeyCode::Enter if key.modifiers.is_empty() => self.submit(false),
             KeyCode::Tab if !self.commands().is_empty() => {
-                let name = self.commands()[0];
+                let name = self.commands()[0].to_owned();
                 self.editor.set(format!("/{name} "));
             }
             KeyCode::Tab if self.editor.mention().is_some() => {
@@ -607,6 +626,7 @@ impl App {
             return;
         }
         let text = self.editor.take();
+        let text = self.skill_prompt(&text).unwrap_or(text);
         if let Some(path) = &self.config.history_file {
             use std::io::Write;
             let line = serde_json::to_string(&text).expect("serializes");

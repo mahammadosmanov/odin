@@ -16,6 +16,7 @@ fn app() -> App {
             status_padding: 1,
             status_refresh: None,
             sessions_dir: Some("/data/sessions".into()),
+            skills: vec!["review".into(), "release-notes".into()],
         },
         60,
         24,
@@ -580,10 +581,30 @@ fn slash_commands_are_suggested_and_tab_completes() {
     let mut app = app();
     app.on_paste("/re");
     let rows: Vec<String> = app.frame().lines.iter().map(|line| plain(line)).collect();
-    assert!(rows.iter().any(|row| row == "tab /rewind"), "{rows:?}");
+    assert!(
+        rows.iter()
+            .any(|row| row == "tab /rewind  /review  /release-notes"),
+        "{rows:?}"
+    );
     app.on_key(key(KeyCode::Tab));
     assert_eq!(app.editor.text(), "/rewind ");
     assert!(app.ops.is_empty(), "completing does not send");
     let rows: Vec<String> = app.frame().lines.iter().map(|line| plain(line)).collect();
     assert!(!rows.iter().any(|row| row.starts_with("tab /")));
+}
+
+#[test]
+fn a_skill_runs_as_a_slash_command() {
+    let mut app = app();
+    app.on_paste("/rev");
+    let rows: Vec<String> = app.frame().lines.iter().map(|line| plain(line)).collect();
+    assert!(rows.iter().any(|row| row == "tab /review"), "{rows:?}");
+    app.editor.set("/review src/lib.rs".into());
+    app.on_key(key(KeyCode::Enter));
+    assert_eq!(
+        app.ops,
+        [Op::Send {
+            text: "Load the skill `review` with the skill tool and follow it.\n\nsrc/lib.rs".into()
+        }]
+    );
 }
