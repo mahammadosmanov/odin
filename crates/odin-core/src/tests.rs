@@ -1057,6 +1057,52 @@ async fn mimir_gives_a_second_opinion_the_agent_then_sees() {
 }
 
 #[tokio::test]
+async fn an_aside_reuses_the_prefix_and_leaves_no_trace() {
+    use odin_protocol::Op;
+    let s = setup();
+    let engine = engine(
+        vec![
+            Response::text("first"),
+            Response::text("It uses serde."),
+            Response::text("second"),
+        ],
+        &s.cwd,
+        Mode::Ask,
+        &[],
+    );
+    let thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    serve_with(&engine, thread, |ops, mut events| async move {
+        ops.send(Op::Send { text: "do X".into() }).unwrap();
+        until(&mut events, turn_end).await;
+        ops.send(Op::Aside {
+            question: "what parses JSON?".into(),
+        })
+        .unwrap();
+        let seen = until(&mut events, |event| matches!(event, Event::Notice { .. })).await;
+        assert!(matches!(seen.last(), Some(Event::Notice { message }) if message == "btw: It uses serde."));
+        ops.send(Op::Send { text: "go on".into() }).unwrap();
+        until(&mut events, turn_end).await;
+    })
+    .await;
+    let sent = requests(&engine);
+    // The aside sends the first turn's messages unchanged, then the question.
+    assert_eq!(sent[1][..sent[0].len() + 1], sent[2][..sent[0].len() + 1]);
+    assert!(
+        sent[1]
+            .last()
+            .unwrap()
+            .text()
+            .ends_with("what parses JSON?")
+    );
+    // The next turn never sees the aside.
+    assert!(
+        sent[2]
+            .iter()
+            .all(|message| !message.text().contains("JSON"))
+    );
+}
+
+#[tokio::test]
 async fn the_users_shell_command_runs_and_the_agent_sees_its_output() {
     use odin_protocol::Op;
     let s = setup();

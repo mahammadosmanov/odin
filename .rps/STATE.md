@@ -59,7 +59,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 ## Verification evidence
 
 - 2026-11-22, after the settings.json commit: `cargo fmt --check` OK; `cargo clippy
-  --all-targets -- -D warnings` OK; `cargo test` 151 passed. macOS arm64.
+  --all-targets -- -D warnings` OK; `cargo test` 152 passed. macOS arm64.
   Budgets (2026-11-22, commit ceeded0): binary 11.8 MB, `--version`
   3.6 ms best of 10, peak memory 7.3 MB. Under load average 8 earlier the
   same binary measured 7-8 ms; the load, not the code, made the difference.

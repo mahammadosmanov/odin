@@ -30,7 +30,7 @@ ANTHROPIC_API_KEY=... target/release/odin
   sessions until every feature passes. Odin keeps only `passes` changes in
   features.json and commits after each session.
 - `odin serve` runs the engine for another program: one JSON op per line
-  on stdin (`{"op": "send", "text": "..."}`, `interrupt`, `approve`
+  on stdin (`{"op": "send", "text": "..."}`, `interrupt`, `aside`, `approve`
   with `call_id` and `answer`, `set_mode`, `new_thread`, `compact`, `undo`),
   one JSON event per line on stdout. Types: `crates/odin-protocol/src/lib.rs`;
   `odin schema` prints their JSON Schema for generating client types.
@@ -123,7 +123,7 @@ get images; other providers are told an image was left out.
 approval and no sandbox: you typed it; secret-named variables are still
 removed). The agent sees its output with your next message.
 
-Commands: `/help`, `/mode [name]`, `/new`, `/undo` (restore files that write/edit changed in the last turn that changed any; shell commands are not undone), `/rewind` (remove the last turn from the conversation and restore its write/edit changes; the session log keeps the cut), `/mimir <question>` (a second opinion from `--oracle-model`, another model of the same provider; it reads a text transcript, and its answer goes to the agent with your next message), `/compact` (continue in a new session that starts from a summary; also automatic at 85% of the context window), `/quit`.
+Commands: `/help`, `/mode [name]`, `/new`, `/undo` (restore files that write/edit changed in the last turn that changed any; shell commands are not undone), `/rewind` (remove the last turn from the conversation and restore its write/edit changes; the session log keeps the cut), `/btw <question>` (a side question: the same model answers from the session so far, on the same cached prompt prefix; the answer is shown, not kept in the conversation), `/mimir <question>` (a second opinion from `--oracle-model`, another model of the same provider; it reads a text transcript, and its answer goes to the agent with your next message), `/compact` (continue in a new session that starts from a summary; also automatic at 85% of the context window), `/quit`.
 
 ## Safety defaults
 

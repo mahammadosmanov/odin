@@ -104,6 +104,20 @@ pub async fn serve(
                     });
                     continue;
                 }
+                Some(Op::Aside { question }) => {
+                    match engine.aside(&thread, &question).await {
+                        Ok((answer, usage)) => {
+                            say(Event::Usage { usage });
+                            say(Event::Notice {
+                                message: format!("btw: {answer}"),
+                            });
+                        }
+                        Err(error) => say(Event::Error {
+                            message: format!("btw: {error}"),
+                        }),
+                    }
+                    continue;
+                }
                 Some(Op::Consult { question }) => {
                     match engine.consult(&thread, &question).await {
                         Ok((answer, usage)) => {
@@ -240,6 +254,7 @@ pub async fn serve(
                             | Op::Rewind
                             | Op::Compact
                             | Op::Consult { .. }
+                            | Op::Aside { .. }
                             | Op::Shell { .. },
                         ) => say(Event::Error {
                             message: "a turn is running; interrupt it first".into(),

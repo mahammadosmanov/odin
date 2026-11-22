@@ -32,6 +32,7 @@ pub const SYSTEM_PROMPT: &str = include_str!("havamal.md");
 /// The request for a handoff summary (compaction ladder step 3,
 /// `docs/PLAN.md` §4.7).
 const SUMMARY_PROMPT: &str = "Stop the task here. Do not call tools. Write a handoff summary of this whole conversation so that a new session can continue the work without it: the user's goals and constraints, decisions made and why, files changed and their current state, commands and results that matter, open problems, and the exact next steps. Quote exact names, paths, commands, and values. Reply with the summary only.";
+const ASIDE_PROMPT: &str = "A side question from the user, outside the task. Do not call tools and do not continue the task. Answer briefly from what you already know in this session; your answer is shown to the user and is not kept in the conversation. The question:";
 
 /// A Stop hook can keep a turn going at most this many times.
 const MAX_STOP_HOOK_ROUNDS: usize = 3;
@@ -222,18 +223,41 @@ impl Engine {
         thread: &Thread,
         instructions: Option<&str>,
     ) -> Result<(String, Usage), Error> {
+        let ask = match instructions {
+            Some(extra) => format!("{SUMMARY_PROMPT}\n\nInstructions for this summary:\n{extra}"),
+            None => SUMMARY_PROMPT.into(),
+        };
+        let (text, usage) = self.side_call(thread, ask).await?;
+        if text.trim().is_empty() {
+            return Err(Error::Session("the model returned no summary".into()));
+        }
+        Ok((text, usage))
+    }
+
+    /// Answers a side question (`/btw`) about `thread` without adding
+    /// anything to it. Like `summarize`, it reads from the prompt cache.
+    pub async fn aside(&self, thread: &Thread, question: &str) -> Result<(String, Usage), Error> {
+        let (text, usage) = self
+            .side_call(thread, format!("{ASIDE_PROMPT}\n\n{question}"))
+            .await?;
+        if text.trim().is_empty() {
+            return Err(Error::Session("the model returned no answer".into()));
+        }
+        Ok((text, usage))
+    }
+
+    /// One model call on the thread's exact prompt prefix plus `ask`, with
+    /// open tool calls closed first; tool calls in the answer are ignored.
+    /// Same system, tools, and model, so the call reads from the cache
+    /// (notes `anthropic_api_constraints.md`: forks copy them byte-for-byte).
+    async fn side_call(&self, thread: &Thread, ask: String) -> Result<(String, Usage), Error> {
         let mut messages = thread.messages.clone();
         if let Some(last) = messages.last()
             && last.role == Role::Assistant
         {
             let open: Vec<Part> = last
                 .tool_calls()
-                .map(|call| {
-                    result_part(
-                        call.id,
-                        Output::error("Not run: the session is being summarized."),
-                    )
-                })
+                .map(|call| result_part(call.id, Output::error("Not run.")))
                 .collect();
             if !open.is_empty() {
                 messages.push(Message {
@@ -242,14 +266,7 @@ impl Engine {
                 });
             }
         }
-        let ask = Part::Text {
-            text: match instructions {
-                Some(extra) => {
-                    format!("{SUMMARY_PROMPT}\n\nInstructions for this summary:\n{extra}")
-                }
-                None => SUMMARY_PROMPT.into(),
-            },
-        };
+        let ask = Part::Text { text: ask };
         match messages.last_mut() {
             Some(last) if last.role == Role::User => last.content.push(ask),
             _ => messages.push(Message {
@@ -263,11 +280,7 @@ impl Engine {
             tools: &self.tool_specs,
         };
         let response = self.provider.stream(&request, &mut |_| {}).await?;
-        let text = response.message.text();
-        if text.trim().is_empty() {
-            return Err(Error::Session("the model returned no summary".into()));
-        }
-        Ok((text, response.usage))
+        Ok((response.message.text(), response.usage))
     }
 
     /// Runs one user turn to the end and returns why it stopped. When

@@ -307,6 +307,9 @@ pub enum Op {
     /// (only between turns). Its answer arrives as a notice and is told to
     /// the agent with the next message.
     Consult { question: String },
+    /// A side question (`/btw`): the model answers from the session so far;
+    /// nothing is added to the conversation (only between turns).
+    Aside { question: String },
     /// Removes the last turn from the conversation and restores the files
     /// it changed with write and edit (only between turns).
     Rewind,
