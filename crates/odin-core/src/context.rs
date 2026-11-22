@@ -141,7 +141,7 @@ pub fn instruction_files(global_dir: &Path, cwd: &Path) -> Vec<(PathBuf, String)
         .collect()
 }
 
-fn git_root(cwd: &Path) -> Option<PathBuf> {
+pub(crate) fn git_root(cwd: &Path) -> Option<PathBuf> {
     cwd.ancestors()
         .find(|dir| dir.join(".git").exists())
         .map(Path::to_path_buf)

@@ -1409,3 +1409,46 @@ async fn unqueue_takes_back_text_the_turn_has_not_used() {
     // Only the first turn ran: the queued text was taken back.
     assert_eq!(requests(&engine).len(), 2);
 }
+
+#[tokio::test]
+async fn a_turn_with_shell_commands_lists_the_files_it_changed() {
+    let s = setup();
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&s.cwd)
+            .output()
+            .unwrap()
+    };
+    git(&["init", "-q"]);
+    std::fs::write(s.cwd.join("a.txt"), "1").unwrap();
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-qm",
+        "x",
+    ]);
+    let engine = engine(
+        vec![
+            calls(&[(
+                "c1",
+                "bash",
+                json!({"command": "echo 2 > a.txt; echo n > b.txt"}),
+            )]),
+            Response::text("done"),
+        ],
+        &s.cwd,
+        Mode::Full,
+        &[],
+    );
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    let mut client = Recorder::default();
+    run(&engine, &mut thread, "go", &mut client).await.unwrap();
+    assert!(client.events.iter().any(|event| matches!(event,
+        Event::Notice { message } if message.starts_with("Changed during this turn") && message.ends_with("a.txt, b.txt"))),
+        "{:?}", client.events);
+}

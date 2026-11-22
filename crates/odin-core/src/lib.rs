@@ -5,6 +5,7 @@
 //! append its message, run the tools it asked for, append all results in one
 //! message, repeat until the model stops asking for tools.
 
+mod changes;
 mod context;
 pub mod guard;
 pub mod hooks;
@@ -354,9 +355,36 @@ impl Engine {
             turn_id: turn_id.clone(),
         });
         let mut usage = Usage::default();
+        let baseline = changes::baseline(&thread.cwd);
+        let start = thread.messages.len();
         let result = self
             .rounds(thread, input, client, &mut interrupt, &turn_id, &mut usage)
             .await;
+        // After shell commands, list what changed, since /undo cannot
+        // restore their changes.
+        let ran_shell = thread.messages[start.min(thread.messages.len())..]
+            .iter()
+            .flat_map(Message::tool_calls)
+            .any(|call| call.name == "bash");
+        if let Some(baseline) = baseline.filter(|_| ran_shell) {
+            let changed = changes::since(&thread.cwd, &baseline);
+            if !changed.is_empty() {
+                let mut list = changed
+                    .iter()
+                    .take(10)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if changed.len() > 10 {
+                    list.push_str(&format!(" and {} more", changed.len() - 10));
+                }
+                client.event(Event::Notice {
+                    message: format!(
+                        "Changed during this turn (shell changes are not undone by /undo; `git diff` to review): {list}"
+                    ),
+                });
+            }
+        }
         let stop = match &result {
             Ok(stop) => stop.clone(),
             Err(error) => {
