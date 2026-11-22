@@ -16,6 +16,8 @@ pub struct Editor {
     browsing: Option<usize>,
     /// The unsent text saved when browsing starts.
     draft: String,
+    /// Ctrl+R search: the query and the history index of the last match.
+    search: Option<(String, usize)>,
 }
 
 impl Editor {
@@ -78,6 +80,12 @@ impl Editor {
     pub fn key(&mut self, key: KeyEvent) -> bool {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
+        if key.code == KeyCode::Char('r') && ctrl {
+            self.search_back();
+            return true;
+        }
+        // Any other key ends a search and keeps the text it found.
+        self.search = None;
         match key.code {
             KeyCode::Char('j') if ctrl => self.insert("\n"),
             KeyCode::Enter => self.insert("\n"),
@@ -211,6 +219,24 @@ impl Editor {
         self.cursor = start;
     }
 
+    /// Ctrl+R: replaces the text with the newest older prompt that
+    /// contains the text typed before the first Ctrl+R. Again: older still.
+    fn search_back(&mut self) {
+        let (query, from) = self
+            .search
+            .take()
+            .unwrap_or_else(|| (self.text.clone(), self.history.len()));
+        let found = self.history[..from]
+            .iter()
+            .rposition(|entry| entry.contains(&query));
+        if let Some(index) = found {
+            self.text = self.history[index].clone();
+            self.cursor = self.text.len();
+            self.browsing = None;
+        }
+        self.search = Some((query, found.unwrap_or(from)));
+    }
+
     /// Up: previous line, or older history on the first line.
     fn up(&mut self) {
         let start = self.line_start();
@@ -342,6 +368,26 @@ mod tests {
             (2, (1, 2)),
             "a full row moves the caret down"
         );
+    }
+
+    #[test]
+    fn ctrl_r_searches_older_prompts() {
+        let mut editor = Editor::default();
+        for prompt in ["run cargo test", "fix the parser", "cargo build --release"] {
+            editor.set(prompt.into());
+            editor.take();
+        }
+        for c in "cargo".chars() {
+            editor.key(key(KeyCode::Char(c)));
+        }
+        editor.key(ctrl('r'));
+        assert_eq!(editor.text(), "cargo build --release");
+        editor.key(ctrl('r'));
+        assert_eq!(editor.text(), "run cargo test");
+        editor.key(ctrl('r'));
+        assert_eq!(editor.text(), "run cargo test", "no older match");
+        editor.key(key(KeyCode::Char('!')));
+        assert_eq!(editor.text(), "run cargo test!", "typing ends the search");
     }
 
     #[test]

@@ -60,7 +60,7 @@ const TAIL_LINES: usize = 3;
 
 const HELP: &[&str] = &[
     "enter send (steers a running turn) · tab queue for after the turn",
-    "ctrl+j or shift+enter newline · up/down history · esc stop the turn",
+    "ctrl+j or shift+enter newline · up/down history · ctrl+r search history for the typed text · esc stop the turn",
     "shift+tab cycle mode (ask → accept-edits → read-only) · ctrl+c clear, then quit",
     "!command runs your own shell command; the agent sees its output with your next message",
     "approvals: y allow once · a allow this exact action for the session · n deny",

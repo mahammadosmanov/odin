@@ -82,6 +82,8 @@ Hooks see Claude-style tool names (`Bash`, `Edit`) and `file_path`. Not yet:
 | Tab | queue the text for after the current turn; after `@name`, complete a file path |
 | Esc | stop the turn (finished tool results are kept) |
 | Ctrl+J (also Shift+Enter or Alt+Enter where the terminal sends them) | new line |
+| Up / Down | older / newer prompts |
+| Ctrl+R | replace the input with the newest older prompt that contains it; again for older |
 | Shift+Tab | approval mode: ask → accept-edits → read-only |
 | y / a / n | approve once / approve this exact action for the session / deny |
 | Ctrl+C | stop, then clear the input, then quit |
