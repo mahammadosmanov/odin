@@ -109,6 +109,12 @@ and `web_fetch` tools. They run on Anthropic's servers, so Odin's approvals
 and sandbox do not cover them, and a fetched page can try to make the model
 send your data out in a URL. Off by default; searches are billed by Anthropic.
 
+Instruction files: `AGENTS.md` (or `CLAUDE.md`) in `~/.config/odin/` and in
+each folder from the repository root down to the working directory go into
+the first message (32 KiB in all). Files in folders below the working
+directory are added to the result of the first read, write, edit, grep, or
+glob there, once per folder, so the cached prompt prefix does not change.
+
 MCP servers: put `{"mcpServers": {"name": {"command": "...", "args": [],
 "env": {}}}}` in `~/.config/odin/mcp.json` (or pass `--mcp FILE`). Their tools
 appear as `mcp__<server>__<tool>`. Tools marked read-only by the server run

@@ -141,6 +141,60 @@ pub fn instruction_files(global_dir: &Path, cwd: &Path) -> Vec<(PathBuf, String)
         .collect()
 }
 
+/// The instruction files of `path`'s folder and its parents below `cwd`
+/// that are not in `checked` yet, as text for a tool result (or empty).
+pub(crate) fn folder_instructions(
+    cwd: &Path,
+    path: &Path,
+    checked: &mut std::collections::HashSet<PathBuf>,
+) -> String {
+    let folder = if path.is_dir() {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    // `..` could leave cwd while still starting with it.
+    let Ok(folder) = folder.canonicalize() else {
+        return String::new();
+    };
+    let Ok(cwd) = cwd.canonicalize() else {
+        return String::new();
+    };
+    let mut folders: Vec<&Path> = folder
+        .ancestors()
+        .take_while(|dir| *dir != cwd && dir.starts_with(&cwd))
+        .collect();
+    folders.reverse();
+    let mut out = String::new();
+    for dir in folders {
+        if !checked.insert(dir.to_owned()) {
+            continue;
+        }
+        let Some((path, text)) = FILE_NAMES.iter().find_map(|name| {
+            let path = dir.join(name);
+            Some((path.clone(), std::fs::read_to_string(&path).ok()?))
+        }) else {
+            continue;
+        };
+        let mut text = text.trim_end().to_owned();
+        if text.len() > INSTRUCTIONS_LIMIT {
+            let mut cut = INSTRUCTIONS_LIMIT;
+            while !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            text.truncate(cut);
+            text.push_str("\n[Cut at 32 KiB.]");
+        }
+        let shown = path.strip_prefix(&cwd).unwrap_or(&path);
+        out.push_str(&format!(
+            "\n\n<folder_instructions file=\"{}\">\nThese project instructions apply to files under {}:\n{text}\n</folder_instructions>",
+            shown.display(),
+            dir.strip_prefix(&cwd).unwrap_or(dir).display(),
+        ));
+    }
+    out
+}
+
 pub(crate) fn git_root(cwd: &Path) -> Option<PathBuf> {
     cwd.ancestors()
         .find(|dir| dir.join(".git").exists())
@@ -161,6 +215,37 @@ mod tests {
         let with_skills = "<environment>\nx\n</environment>\n<skills>\n2 skills\n</skills>\n\nyo";
         assert_eq!(strip_preamble(with_skills), "yo");
         assert_eq!(strip_preamble("plain"), "plain");
+    }
+
+    #[test]
+    fn folder_instructions_once_per_folder_below_cwd() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().join("work");
+        std::fs::create_dir_all(cwd.join("api/v1")).unwrap();
+        std::fs::write(dir.path().join("AGENTS.md"), "outside").unwrap();
+        std::fs::write(cwd.join("AGENTS.md"), "root, already loaded").unwrap();
+        std::fs::write(cwd.join("api/AGENTS.md"), "api rules").unwrap();
+        std::fs::write(cwd.join("api/v1/CLAUDE.md"), "v1 rules").unwrap();
+        std::fs::write(cwd.join("api/v1/x.rs"), "").unwrap();
+        let mut checked = std::collections::HashSet::new();
+        let text = folder_instructions(&cwd, &cwd.join("api/v1/x.rs"), &mut checked);
+        assert!(
+            text.find("api rules").unwrap() < text.find("v1 rules").unwrap(),
+            "{text}"
+        );
+        assert!(text.contains("file=\"api/v1/CLAUDE.md\""), "{text}");
+        assert!(
+            !text.contains("root") && !text.contains("outside"),
+            "{text}"
+        );
+        assert_eq!(
+            folder_instructions(&cwd, &cwd.join("api"), &mut checked),
+            ""
+        );
+        assert_eq!(
+            folder_instructions(&cwd, &cwd.join("api/../../x"), &mut checked),
+            ""
+        );
     }
 
     #[test]

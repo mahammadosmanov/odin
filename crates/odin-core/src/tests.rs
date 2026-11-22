@@ -1509,3 +1509,31 @@ async fn question_waits_for_the_answer_and_picks_nothing_itself() {
     let (_, text, is_error) = &results(&sent[2])[0];
     assert!(*is_error && text.contains("No one can answer"), "{text}");
 }
+
+#[tokio::test]
+async fn folder_instructions_join_the_first_tool_result_there() {
+    let s = setup();
+    std::fs::create_dir(s.cwd.join("api")).unwrap();
+    std::fs::write(s.cwd.join("api/AGENTS.md"), "API-RULES").unwrap();
+    std::fs::write(s.cwd.join("api/a.txt"), "a").unwrap();
+    std::fs::write(s.cwd.join("api/b.txt"), "b").unwrap();
+    let engine = engine(
+        vec![
+            calls(&[("c1", "read", json!({"path": "api/a.txt"}))]),
+            calls(&[("c2", "read", json!({"path": "api/b.txt"}))]),
+            Response::text("done"),
+        ],
+        &s.cwd,
+        Mode::ReadOnly,
+        &[],
+    );
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    run(&engine, &mut thread, "read them", &mut Recorder::default())
+        .await
+        .unwrap();
+    let sent = requests(&engine);
+    assert!(results(&sent[1])[0].1.contains("API-RULES"));
+    assert!(!results(&sent[2])[0].1.contains("API-RULES"));
+    // The system prompt and preamble do not change.
+    assert!(!sent[0][0].text().contains("API-RULES"));
+}

@@ -964,10 +964,15 @@ impl Engine {
                 }
                 let Some(joined) = joined else { break };
                 // A panicking tool must not kill the turn; its slot is filled below.
-                let Ok((index, output)) = joined else {
+                let Ok((index, mut output)) = joined else {
                     continue;
                 };
                 let (id, name, input) = &calls[index];
+                if !output.is_error {
+                    output
+                        .content
+                        .push_str(&thread.folder_instructions(name, input));
+                }
                 report(client, id, name, input, Some(&output));
                 outputs[index] = Some(output);
             }

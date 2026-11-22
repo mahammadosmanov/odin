@@ -17,9 +17,32 @@ pub struct Thread {
     pub(crate) turn_numbers: Vec<u64>,
     /// The working tree before this turn's first shell command.
     pub(crate) shell_baseline: std::sync::Mutex<Option<crate::changes::Baseline>>,
+    /// Folders below `cwd` already checked for instruction files.
+    pub(crate) checked_folders: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
 }
 
 impl Thread {
+    /// Instruction files of the folders a file tool touched below `cwd`,
+    /// each folder once per thread, for the end of the tool result. Hermes
+    /// does this so the system prompt stays the same; Claude Code also loads
+    /// subdirectory files on demand (notes `general_agents_and_security.md`).
+    pub(crate) fn folder_instructions(&self, tool: &str, input: &str) -> String {
+        if !matches!(tool, "read" | "write" | "edit" | "grep" | "glob") {
+            return String::new();
+        }
+        let Some(path) = serde_json::from_str::<serde_json::Value>(input)
+            .ok()
+            .and_then(|value| value["path"].as_str().map(PathBuf::from))
+        else {
+            return String::new();
+        };
+        let mut checked = self
+            .checked_folders
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::context::folder_instructions(&self.cwd, &self.cwd.join(path), &mut checked)
+    }
+
     /// A new thread. With `data_dir`, the thread is logged to
     /// `data_dir/sessions/<id>.jsonl` and long tool output goes to
     /// `data_dir/spill/<id>/`.
@@ -60,6 +83,7 @@ impl Thread {
             log,
             turn_numbers: Vec::new(),
             shell_baseline: std::sync::Mutex::new(None),
+            checked_folders: std::sync::Mutex::default(),
         })
     }
 
@@ -92,6 +116,7 @@ impl Thread {
             log: None,
             turn_numbers: Vec::new(),
             shell_baseline: std::sync::Mutex::new(None),
+            checked_folders: std::sync::Mutex::default(),
         };
         for entry in entries {
             match entry {

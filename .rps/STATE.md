@@ -37,7 +37,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   user `settings.json` (allow, deny, allowDomains, statusLine), `--plain`
   chat, `/export`, `/fullscreen` toggle, Esc Esc, `/` completion, paste
   chips with `<pasted_text>`, invisible-Unicode handling, `NO_COLOR`,
-  Ctrl+G external editor, `question` tool (waits, never auto-answers).
+  Ctrl+G external editor, `question` tool (waits, never auto-answers),
+  subfolder instruction files in tool results.
 - M3: `odin eval` (pass@k, pass^k), 10 starter tasks in `evals/`,
   `scripts/check-budgets.sh`. `--bash-only` control run, `--replay SESSION` (logged answers, no
   model call; eval trials log sessions).
