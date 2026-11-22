@@ -58,6 +58,9 @@ enum Command {
         /// How many to show.
         #[arg(short, long, default_value_t = 20)]
         limit: usize,
+        /// Only sessions whose messages contain this text (any case).
+        #[arg(long)]
+        search: Option<String>,
     },
 }
 
@@ -410,7 +413,7 @@ fn main() -> ExitCode {
             runtime.block_on(long_task::run(*common, sessions))
         }
         Some(Command::Acp(common)) => runtime.block_on(acp::run(*common)),
-        Some(Command::Sessions { limit }) => sessions(limit),
+        Some(Command::Sessions { limit, search }) => sessions(limit, search.as_deref()),
         Some(Command::Schema) => {
             let schema = serde_json::json!({
                 "op": schemars::schema_for!(odin_protocol::Op),
@@ -990,13 +993,15 @@ fn stop_label(stop: &StopReason) -> String {
 }
 
 /// Lists recent sessions, newest first (ids sort by time).
-fn sessions(limit: usize) -> Result<ExitCode, String> {
-    let found = recent_sessions(limit);
-    if found.is_empty() {
-        println!(
+fn sessions(limit: usize, search: Option<&str>) -> Result<ExitCode, String> {
+    let found = recent_sessions(limit, search);
+    match (found.is_empty(), search) {
+        (true, Some(text)) => println!("No session contains `{text}`."),
+        (true, None) => println!(
             "No sessions yet ({}).",
             data_dir().join("sessions").display()
-        );
+        ),
+        _ => {}
     }
     for session in found {
         println!("{}", session.1);
@@ -1010,7 +1015,7 @@ fn pick_session() -> Result<PathBuf, String> {
     if !std::io::stdin().is_terminal() {
         return Err("--resume without an id needs a terminal; pass a session id".into());
     }
-    let found = recent_sessions(20);
+    let found = recent_sessions(20, None);
     if found.is_empty() {
         return Err("no sessions to resume".into());
     }
@@ -1036,7 +1041,8 @@ fn pick_session() -> Result<PathBuf, String> {
 }
 
 /// Up to `limit` sessions, newest first: (log path, two-line summary).
-fn recent_sessions(limit: usize) -> Vec<(PathBuf, String)> {
+fn recent_sessions(limit: usize, search: Option<&str>) -> Vec<(PathBuf, String)> {
+    let search = search.map(str::to_lowercase);
     let dir = data_dir().join("sessions");
     let mut files: Vec<PathBuf> = match std::fs::read_dir(&dir) {
         Ok(entries) => entries
@@ -1048,10 +1054,22 @@ fn recent_sessions(limit: usize) -> Vec<(PathBuf, String)> {
     };
     files.sort();
     let mut found = Vec::new();
-    for path in files.iter().rev().take(limit) {
+    for path in files.iter().rev() {
+        if found.len() >= limit {
+            break;
+        }
         let Ok((_, entries)) = SessionLog::open(path.clone()) else {
             continue;
         };
+        if let Some(search) = &search {
+            let hit = entries.iter().any(|entry| {
+                matches!(entry, Entry::Message { message }
+                    if message.text().to_lowercase().contains(search.as_str()))
+            });
+            if !hit {
+                continue;
+            }
+        }
         let (mut model, mut cwd, mut prompt) = (String::new(), String::new(), String::new());
         let (mut turns, mut usage, mut stop) = (0u64, odin_protocol::Usage::default(), None);
         for entry in &entries {
