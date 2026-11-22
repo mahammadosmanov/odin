@@ -265,6 +265,12 @@ struct Common {
     /// HTTPS through Odin's local proxy. Repeatable. Needs the sandbox.
     #[arg(long = "allow-domain", value_name = "DOMAIN")]
     allow_domain: Vec<String>,
+    /// Anthropic only: load MCP tool definitions through Anthropic's
+    /// server-side tool search instead of sending all of them every time
+    /// (pays past roughly 10K tokens of MCP schemas). Not yet tried against
+    /// the real API.
+    #[arg(long)]
+    tool_search: bool,
     /// Compact with Anthropic's on-demand server compaction (beta), falling
     /// back to the handoff summary when it fails. Not yet tried against the
     /// real API.
@@ -856,7 +862,8 @@ fn provider(args: &Common) -> Result<(Provider, Vec<String>), String> {
                 .unwrap_or_else(|| "claude-opus-5-5".into());
             let mut client = Anthropic::new(key, model)
                 .with_effort(Some(args.effort.clone()))
-                .with_web(args.web);
+                .with_web(args.web)
+                .with_tool_search(args.tool_search);
             if let Some(url) = args.base_url.clone().or_else(|| env("ANTHROPIC_BASE_URL")) {
                 client = client.with_base_url(&url);
             }

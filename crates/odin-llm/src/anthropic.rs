@@ -32,6 +32,7 @@ pub struct Anthropic {
     max_tokens: u32,
     effort: Option<String>,
     web: bool,
+    tool_search: bool,
 }
 
 /// Server-side web tools (claude-api skill, `shared/tool-use-concepts.md`):
@@ -40,6 +41,10 @@ const WEB_TOOLS: [(&str, &str); 2] = [
     ("web_fetch", "web_fetch_20260209"),
     ("web_search", "web_search_20260209"),
 ];
+
+/// Server-side tool search (claude-api skill, Server Tools table): finds
+/// deferred tools by BM25 when the model needs them.
+const TOOL_SEARCH: (&str, &str) = ("tool_search_tool_bm25", "tool_search_tool_bm25_20251119");
 
 /// Beta header for on-demand compaction.
 const COMPACTION_BETA: &str = "compact-2026-09-04";
@@ -63,12 +68,20 @@ impl Anthropic {
             model,
             effort: None,
             web: false,
+            tool_search: false,
         }
     }
 
     /// Offers Anthropic's server-side `web_search` and `web_fetch` tools.
     pub fn with_web(mut self, web: bool) -> Self {
         self.web = web;
+        self
+    }
+
+    /// Defers MCP tool definitions behind Anthropic's server-side tool
+    /// search, so many MCP tools do not fill every request.
+    pub fn with_tool_search(mut self, on: bool) -> Self {
+        self.tool_search = on;
         self
     }
 
@@ -177,8 +190,28 @@ impl Anthropic {
                 description: &tool.description,
                 input_schema: &tool.input_schema,
                 eager_input_streaming: true,
+                // MCP tools load only when the server-side search finds them;
+                // built-in tools stay loaded (the API rejects a request whose
+                // tools are all deferred).
+                defer_loading: self.tool_search && tool.name.starts_with("mcp__"),
             })
             .collect();
+        if self.tool_search
+            && tools.iter().any(|tool| {
+                matches!(
+                    tool,
+                    ToolDef::Client {
+                        defer_loading: true,
+                        ..
+                    }
+                )
+            })
+        {
+            tools.push(ToolDef::Server {
+                kind: TOOL_SEARCH.1,
+                name: TOOL_SEARCH.0,
+            });
+        }
         if self.web {
             tools.extend(
                 WEB_TOOLS
@@ -320,6 +353,8 @@ enum ToolDef<'a> {
         description: &'a str,
         input_schema: &'a Value,
         eager_input_streaming: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        defer_loading: bool,
     },
     Server {
         #[serde(rename = "type")]
@@ -760,6 +795,47 @@ data: {"type":"message_stop"}
                 input_schema: serde_json::json!({"type": "object", "properties": {"path": {"type": "string"}}}),
             })
             .collect()
+    }
+
+    #[test]
+    fn tool_search_defers_only_mcp_tools() {
+        let mut specs = tools();
+        specs.push(ToolSpec {
+            name: "mcp__docs__fetch".into(),
+            description: "fetch docs".into(),
+            input_schema: serde_json::json!({"type": "object"}),
+        });
+        let body = |client: &Anthropic, specs: &[ToolSpec]| -> Value {
+            let messages = [Message::user_text("hi")];
+            let text = client
+                .body(&Request {
+                    system: "s",
+                    messages: &messages,
+                    tools: specs,
+                })
+                .unwrap();
+            serde_json::from_str(&text).unwrap()
+        };
+        let client = Anthropic::new("key", "claude-opus-5-5").with_tool_search(true);
+        let tools = body(&client, &specs)["tools"].clone();
+        let find = |name: &str| {
+            tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(find("mcp__docs__fetch")["defer_loading"], true);
+        assert!(find("read").get("defer_loading").is_none());
+        assert_eq!(
+            find("tool_search_tool_bm25")["type"],
+            "tool_search_tool_bm25_20251119"
+        );
+        // Without MCP tools there is nothing to defer and no search tool.
+        let plain = body(&client, &specs[..2]);
+        assert!(!plain["tools"].to_string().contains("tool_search"));
     }
 
     #[test]

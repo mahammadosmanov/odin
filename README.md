@@ -114,7 +114,10 @@ your environment and are not sandboxed unless their entry has
 `"sandbox": true` (macOS: no network, writes only to the workspace; a
 server that needs the network will fail). A remote server (MCP streamable
 HTTP) uses `"url"` instead of `"command"`, with optional `"headers"` and
-`"bearer_token_env": "VAR"` (the token is read from that variable). Odin records a hash of each
+`"bearer_token_env": "VAR"` (the token is read from that variable). With `--tool-search` (Anthropic), MCP tool definitions load through
+Anthropic's server-side tool search instead of being sent on every request
+(worth it past roughly 10K tokens of MCP schemas; not yet tried against the
+real API). Odin records a hash of each
 server's tool list; if the list changes later, its tools always ask until you
 check them and run with `--mcp-retrust`.
 
