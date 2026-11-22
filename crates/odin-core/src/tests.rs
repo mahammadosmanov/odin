@@ -1522,6 +1522,10 @@ async fn folder_instructions_join_the_first_tool_result_there() {
             calls(&[("c1", "read", json!({"path": "api/a.txt"}))]),
             calls(&[("c2", "read", json!({"path": "api/b.txt"}))]),
             Response::text("done"),
+            calls(&[("c3", "read", json!({"path": "api/b.txt"}))]),
+            Response::text("done"),
+            calls(&[("c4", "read", json!({"path": "api/b.txt"}))]),
+            Response::text("done"),
         ],
         &s.cwd,
         Mode::ReadOnly,
@@ -1536,4 +1540,21 @@ async fn folder_instructions_join_the_first_tool_result_there() {
     assert!(!results(&sent[2])[0].1.contains("API-RULES"));
     // The system prompt and preamble do not change.
     assert!(!sent[0][0].text().contains("API-RULES"));
+    // A second turn still has them in the conversation: not sent again.
+    run(&engine, &mut thread, "again", &mut Recorder::default())
+        .await
+        .unwrap();
+    assert!(!results(&requests(&engine)[4])[0].1.contains("API-RULES"));
+    // Rewinding both turns drops them, so the next read sends them again.
+    thread.rewind().unwrap();
+    thread.rewind().unwrap();
+    run(
+        &engine,
+        &mut thread,
+        "after rewind",
+        &mut Recorder::default(),
+    )
+    .await
+    .unwrap();
+    assert!(results(&requests(&engine)[6])[0].1.contains("API-RULES"));
 }

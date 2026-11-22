@@ -133,7 +133,41 @@ impl Thread {
             }
         }
         thread.log = Some(log);
+        thread.recheck_folders();
         Ok(thread)
+    }
+
+    /// Marks as checked exactly the folders whose instructions are in the
+    /// conversation (after resume or rewind).
+    fn recheck_folders(&mut self) {
+        let marker = "<folder_instructions file=\"";
+        let cwd = self.cwd.canonicalize().unwrap_or_else(|_| self.cwd.clone());
+        let mut checked = std::collections::HashSet::new();
+        for part in self.messages.iter().flat_map(|message| &message.content) {
+            let Part::ToolResult { content, .. } = part else {
+                continue;
+            };
+            for rest in content.split(marker).skip(1) {
+                let Some((file, _)) = rest.split_once('"') else {
+                    continue;
+                };
+                let mut dir = cwd.join(file);
+                dir.pop();
+                if let Ok(dir) = dir.canonicalize() {
+                    // Its parents below cwd were checked first.
+                    for ancestor in dir.ancestors() {
+                        if !ancestor.starts_with(&cwd) || ancestor == cwd {
+                            break;
+                        }
+                        checked.insert(ancestor.to_owned());
+                    }
+                }
+            }
+        }
+        *self
+            .checked_folders
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = checked;
     }
 
     /// A new thread that continues from a summary of an earlier one: its
@@ -186,6 +220,7 @@ impl Thread {
             None => Vec::new(),
         };
         self.messages.truncate(start);
+        self.recheck_folders();
         self.record(&Entry::Rewind { messages: start })?;
         Ok(Some(restored))
     }
