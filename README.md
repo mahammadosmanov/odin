@@ -150,8 +150,8 @@ check them and run with `--mcp-retrust`.
 Hooks: `~/.config/odin/hooks.json` uses Claude Code's hook format (event →
 matcher → `{"type": "command", "command": ...}`), so existing scripts can be
 reused. Supported events: `SessionStart` (source and matcher `startup`,
-`resume`, or `compact`; it runs before the first turn of a new, resumed, or
-compacted session), `SessionEnd`, `UserPromptSubmit`,
+`resume`, `fork`, or `compact`; it runs before the first turn of a new,
+resumed, forked, or compacted session), `SessionEnd`, `UserPromptSubmit`,
 `PreToolUse` (with `updatedInput`), `PostToolUse` (with `updatedToolOutput`),
 `PostToolUseFailure`, `PermissionRequest` (answers a question for you with
 `decision.behavior` allow or deny and `message`; never for a Rule of Two

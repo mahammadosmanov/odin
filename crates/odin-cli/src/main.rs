@@ -416,6 +416,9 @@ impl Common {
             None => Thread::new(cwd, provider.model(), data.as_deref())
                 .map_err(|error| error.to_string())?,
         };
+        if self.fork {
+            thread.mark_forked();
+        }
         thread.scrub_env(secret_vars.clone());
         thread.set_sandbox(sandbox);
         let proxy = self.proxy(sandbox).await?;

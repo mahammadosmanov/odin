@@ -29,6 +29,11 @@ pub struct Thread {
 }
 
 impl Thread {
+    /// A thread resumed from a forked log: its SessionStart source is `fork`.
+    pub fn mark_forked(&mut self) {
+        self.session_start = Some("fork");
+    }
+
     /// Instruction files of the folders a file tool touched below `cwd`,
     /// each folder once per thread, for the end of the tool result. Hermes
     /// does this so the system prompt stays the same; Claude Code also loads
