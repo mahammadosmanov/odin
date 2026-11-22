@@ -1,9 +1,10 @@
 # Odin
 
-A fast, small AI agent harness in Rust: an agent loop with six tools (read,
-write, edit, bash, grep, glob), a permission guard, append-only session
-logs, a headless mode, and an inline terminal UI. Status: early (milestone
-M2 of `docs/PLAN.md`). Local use only; nothing is published.
+A fast, small AI agent harness in Rust: an agent loop with eight tools (read,
+write, edit, bash, grep, glob, skill, and raven, a read-only helper agent), a
+permission guard, an OS sandbox, append-only session logs, MCP, hooks, a
+headless mode, and an inline terminal UI. Status: early (milestones M2-M5 in
+progress, M7 started; see `docs/PLAN.md`). Local use only; nothing is published.
 
 ## Build and run
 
