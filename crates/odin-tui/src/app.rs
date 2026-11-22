@@ -849,6 +849,20 @@ fn tool_lines(
                 input["old_string"].as_str().unwrap_or_default(),
                 input["new_string"].as_str().unwrap_or_default(),
             ),
+            "plan" => input["steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|step| {
+                    let mark = match step["status"].as_str() {
+                        Some("completed") => format!("{OK}✓{RESET}"),
+                        Some("in_progress") => format!("{ACCENT}▶{RESET}"),
+                        _ => format!("{DIM}○{RESET}"),
+                    };
+                    let text = clean(step["step"].as_str().unwrap_or_default());
+                    format!("{mark} {}", fit(first_line(&text), width.saturating_sub(4)))
+                })
+                .collect(),
             "write" => {
                 let content = input["content"].as_str().unwrap_or_default();
                 vec![format!("{DIM}{} lines", content.lines().count())]

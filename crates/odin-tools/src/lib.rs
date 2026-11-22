@@ -154,6 +154,41 @@ pub fn sandbox_args(workspace: &Path, proxy_port: Option<u16>) -> Vec<String> {
     args
 }
 
+/// The plan tool only checks the list; the client shows it.
+fn plan(input: &str) -> Output {
+    let value: serde_json::Value = match serde_json::from_str(input) {
+        Ok(value) => value,
+        Err(error) => return Output::error(format!("Invalid input: {error}")),
+    };
+    let Some(steps) = value["steps"].as_array() else {
+        return Output::error("`steps` must be a list.");
+    };
+    let valid = steps.iter().all(|step| {
+        step["step"].is_string()
+            && matches!(
+                step["status"].as_str(),
+                Some("pending" | "in_progress" | "completed")
+            )
+    });
+    if !valid {
+        return Output::error(
+            "Each step needs `step` text and a `status` of pending, in_progress, or completed.",
+        );
+    }
+    let doing = steps
+        .iter()
+        .filter(|s| s["status"] == "in_progress")
+        .count();
+    if doing > 1 {
+        return Output::error("Only one step may be in_progress.");
+    }
+    let done = steps.iter().filter(|s| s["status"] == "completed").count();
+    Output::ok(format!(
+        "Plan updated: {done} of {} steps completed.",
+        steps.len()
+    ))
+}
+
 /// Whether this machine has the OS sandbox Odin uses.
 pub fn sandbox_available() -> bool {
     cfg!(target_os = "macos") && Path::new(SANDBOX_EXEC).exists()
@@ -323,10 +358,11 @@ pub enum Tool {
     Grep,
     Glob,
     Skill,
+    Plan,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 7] = [
+    pub const ALL: [Tool; 8] = [
         Tool::Read,
         Tool::Write,
         Tool::Edit,
@@ -334,6 +370,7 @@ impl Tool {
         Tool::Grep,
         Tool::Glob,
         Tool::Skill,
+        Tool::Plan,
     ];
 
     pub fn from_name(name: &str) -> Option<Self> {
@@ -349,12 +386,16 @@ impl Tool {
             Tool::Grep => "grep",
             Tool::Glob => "glob",
             Tool::Skill => "skill",
+            Tool::Plan => "plan",
         }
     }
 
     /// Read-only tools can run at the same time as each other.
     pub fn read_only(self) -> bool {
-        matches!(self, Tool::Read | Tool::Grep | Tool::Glob | Tool::Skill)
+        matches!(
+            self,
+            Tool::Read | Tool::Grep | Tool::Glob | Tool::Skill | Tool::Plan
+        )
     }
 
     pub fn spec(self) -> ToolSpec {
@@ -416,6 +457,15 @@ impl Tool {
                     "name": {"type": "string"}
                 }, "required": ["action"]}),
             ),
+            Tool::Plan => (
+                "Keep a short plan for multi-step work. Send the whole list each time, with each step's status; the user sees it. Have at most one step in_progress; mark steps completed as soon as they are done.",
+                json!({"type": "object", "properties": {
+                    "steps": {"type": "array", "items": {"type": "object", "properties": {
+                        "step": {"type": "string"},
+                        "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]}
+                    }, "required": ["step", "status"]}}
+                }, "required": ["steps"]}),
+            ),
         };
         ToolSpec {
             name: self.name().into(),
@@ -443,6 +493,17 @@ impl Tool {
                 "load" => text("name"),
                 _ => text("query").map(|query| format!("search {query}")),
             },
+            Tool::Plan => {
+                let steps = value["steps"].as_array()?;
+                let done = steps.iter().filter(|s| s["status"] == "completed").count();
+                let now = steps
+                    .iter()
+                    .find(|s| s["status"] == "in_progress")
+                    .and_then(|s| s["step"].as_str())
+                    .map(|step| format!(": {step}"))
+                    .unwrap_or_default();
+                Some(format!("{done}/{} done{now}", steps.len()))
+            }
         }
     }
 
@@ -480,6 +541,7 @@ impl Tool {
                 Ok(input) => search::glob(input, ctx).await,
                 Err(error) => error,
             },
+            Tool::Plan => plan(input),
             Tool::Skill => match parse(input) {
                 Ok(input) => {
                     let roots = ctx.skill_roots.clone();

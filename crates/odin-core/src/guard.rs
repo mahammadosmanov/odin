@@ -213,7 +213,7 @@ impl Guard {
         }
         match (tool, &subject) {
             // Reads only the configured skill folders.
-            (Tool::Skill, _) => Decision::Allow,
+            (Tool::Skill | Tool::Plan, _) => Decision::Allow,
             (_, Subject::Invalid) => Decision::Allow, // The tool reports the input error.
             (Tool::Bash, _) if self.sandbox && !outside_sandbox(input) => Decision::Allow,
             (Tool::Bash, _) if self.sandbox => {

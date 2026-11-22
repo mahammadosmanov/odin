@@ -423,3 +423,34 @@ async fn sandboxed_commands_reach_only_the_egress_proxy() {
         "other local ports stay closed: {direct}"
     );
 }
+
+#[tokio::test]
+async fn plan_checks_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::new(dir.path().to_owned(), dir.path().join("spill"));
+    let run = |input: serde_json::Value| {
+        let ctx = &ctx;
+        async move { Tool::Plan.run(&input.to_string(), "c", ctx, None).await }
+    };
+    let ok = run(serde_json::json!({"steps": [
+        {"step": "read", "status": "completed"},
+        {"step": "fix", "status": "in_progress"},
+        {"step": "test", "status": "pending"}
+    ]}))
+    .await;
+    assert_eq!(ok.content, "Plan updated: 1 of 3 steps completed.");
+    let two = run(serde_json::json!({"steps": [
+        {"step": "a", "status": "in_progress"},
+        {"step": "b", "status": "in_progress"}
+    ]}))
+    .await;
+    assert!(two.is_error);
+    let bad = run(serde_json::json!({"steps": [{"step": "a", "status": "done"}]})).await;
+    assert!(bad.is_error);
+    assert_eq!(
+        Tool::Plan.subject(
+            r#"{"steps":[{"step":"a","status":"completed"},{"step":"b","status":"in_progress"}]}"#
+        ),
+        Some("1/2 done: b".into())
+    );
+}

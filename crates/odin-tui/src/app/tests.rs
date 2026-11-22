@@ -496,3 +496,27 @@ fn prompts_are_kept_across_runs() {
     second.on_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
     assert_eq!(second.editor.text(), "line one\nline two");
 }
+
+#[test]
+fn a_plan_shows_as_a_checklist() {
+    let mut app = app();
+    let input = r#"{"steps":[{"step":"read the code","status":"completed"},{"step":"fix the bug","status":"in_progress"},{"step":"run tests","status":"pending"}]}"#;
+    app.on_event(Event::ItemCompleted {
+        item_id: "p1".into(),
+        item: Item::ToolCall {
+            name: "plan".into(),
+            subject: "1/3 done: fix the bug".into(),
+            input: input.into(),
+            output: Some("Plan updated: 1 of 3 steps completed.".into()),
+            is_error: false,
+        },
+    });
+    let history: Vec<String> = app.take_history().iter().map(|line| plain(line)).collect();
+    let text = history.join("\n");
+    assert!(
+        text.contains("✓ read the code")
+            && text.contains("▶ fix the bug")
+            && text.contains("○ run tests"),
+        "{history:?}"
+    );
+}
