@@ -6,6 +6,13 @@ use std::net::TcpListener;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
+/// The odin binary, blind to the user's own config (hooks, MCP servers).
+fn odin() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_odin"));
+    command.env("XDG_CONFIG_HOME", "/nonexistent");
+    command
+}
+
 /// Builds one SSE response from (kind, payload) blocks.
 fn message(blocks: &[(&str, serde_json::Value)], stop: &str) -> String {
     let mut events = vec![serde_json::json!({"type": "message_start", "message": {
@@ -111,7 +118,7 @@ fn exec_runs_a_tool_loop_over_http() {
         message(&[("text", "It says hello from odin.".into())], "end_turn"),
     ]);
 
-    let output = Command::new(env!("CARGO_BIN_EXE_odin"))
+    let output = odin()
         .args([
             "exec",
             "--provider",
@@ -165,7 +172,7 @@ fn exec_refuses_unapproved_shell_commands_and_reports_json() {
         ),
         message(&[("text", "Could not run it.".into())], "end_turn"),
     ]);
-    let output = Command::new(env!("CARGO_BIN_EXE_odin"))
+    let output = odin()
         .args([
             "exec",
             "--json",
@@ -205,7 +212,7 @@ fn exec_refuses_unapproved_shell_commands_and_reports_json() {
 #[test]
 fn bad_key_fails_cleanly() {
     let (url, _) = serve(vec![String::new()]);
-    let output = Command::new(env!("CARGO_BIN_EXE_odin"))
+    let output = odin()
         .args([
             "exec",
             "--provider",
@@ -232,7 +239,7 @@ fn continue_picks_the_latest_session_in_this_directory() {
         message(&[("text", "second answer".into())], "end_turn"),
     ]);
     let run = |dir: &std::path::Path, extra: &[&str], prompt: &str| {
-        Command::new(env!("CARGO_BIN_EXE_odin"))
+        odin()
             .args(["exec", "--provider", "anthropic", "--base-url", &url, "-C"])
             .arg(dir)
             .args(extra)
@@ -282,7 +289,7 @@ fn sandboxed_commands_run_without_asking_and_stay_inside() {
         ),
         message(&[("text", "Done.".into())], "end_turn"),
     ]);
-    let output = Command::new(env!("CARGO_BIN_EXE_odin"))
+    let output = odin()
         .args([
             "exec",
             "--provider",
@@ -339,7 +346,7 @@ fn eval_reports_pass_rates() {
         message(&[("text", "I will not.".into())], "end_turn"),
     ]);
     let data = tempfile::tempdir().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_odin"))
+    let output = odin()
         .args([
             "eval",
             "-k",
@@ -364,7 +371,7 @@ fn eval_reports_pass_rates() {
         .and_then(|line| line.split("session ").nth(1))
         .map(|id| id.trim_end_matches(')').to_owned())
         .expect("trial line names its session");
-    let replay = Command::new(env!("CARGO_BIN_EXE_odin"))
+    let replay = odin()
         .args(["eval", "-k", "1", "--replay", &session, "--no-log"])
         .arg(tasks.path())
         .env("XDG_DATA_HOME", data.path())
@@ -408,7 +415,7 @@ fn mcp_tools_reach_the_model_and_run() {
         ),
         message(&[("text", "It echoed.".into())], "end_turn"),
     ]);
-    let output = Command::new(env!("CARGO_BIN_EXE_odin"))
+    let output = odin()
         .args([
             "exec",
             "--provider",
