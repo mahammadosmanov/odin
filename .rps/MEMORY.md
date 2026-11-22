@@ -35,3 +35,4 @@
   Revisit only with an owner decision to allow one small audited module.
 
 - 2026-11-22: MCP stdio servers no longer inherit the full environment. A server that needed an inherited variable (API key, proxy) must name it in `env` as `"${VAR}"`. Unset variable → server fails to start (chosen over Claude Code's keep-the-text behavior; inference).
+- 2026-11-22: `${VAR}` in MCP `url`/headers could send a key to a remote host. Accepted because Odin reads MCP config only from the user config dir or an explicit `--mcp FILE` (main.rs). If project-level MCP config is ever added, block credential variables there (Claude Code reads some as empty in url/headers, docs "Configuration warnings").
