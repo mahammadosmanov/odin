@@ -211,7 +211,10 @@ On macOS, shell commands run in the OS sandbox (Seatbelt) by default: no
 network, and writes only inside the working directory (not `.git`) and temp
 directories. Sandboxed commands run without asking. A command the sandbox
 blocks can be retried outside it, which always asks. `odin sandbox -- CMD`
-runs a command in that same sandbox, to see what it allows. `--sandbox off`
+runs a command in that same sandbox, to see what it allows. Sandboxed
+commands cannot read credential stores in your home folder (`~/.ssh`,
+`~/.aws`, `~/.gnupg`, `~/.kube`, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`,
+and similar); a command that needs them must run outside the sandbox, which asks. `--sandbox off`
 turns this off. Linux: `--sandbox on` uses bubblewrap (`/usr/bin/bwrap`):
 no network, read-only root, private `/tmp`, writable working directory
 except `.git` and the agent folders. It has not been tested on Linux yet, so

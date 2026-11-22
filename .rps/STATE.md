@@ -45,7 +45,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   bubblewrap written, opt-in, not run on Linux. Egress proxy done (`--allow-domain`, HTTPS CONNECT only;
   `egress.jsonl` audit). Rule of Two: after web/MCP results, actions that
   can send data out ask in every mode. `odin check`, `odin sandbox`,
-  deny-rule reasons.
+  deny-rule reasons. Sandboxed commands cannot read credential stores
+  (`~/.ssh`, `~/.aws`, `~/.netrc`, â€¦; macOS e2e test).
 - M5: Agent Skills (index + `skill` tool), handoff compaction (`/compact`,
   auto at 85%), MCP stdio client (rmcp =3.11.0) with tool-list hash
   pinning (`--mcp-retrust`), command hooks in Claude Code format (13 events,

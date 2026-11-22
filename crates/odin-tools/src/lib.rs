@@ -98,6 +98,39 @@ const SEATBELT_POLICY: &str = r#"(version 1)
   (regex #"^/dev/ttys[0-9]+"))
 "#;
 
+/// Credential stores under the home folder that sandboxed commands may not
+/// read, so a command that runs without asking cannot put keys into the
+/// model's context (OWASP: "Minimize sensitive data in agent context";
+/// Claude Code on the web keeps credentials out of its sandbox; notes
+/// `general_agents_and_security.md`). A command that needs one can be
+/// retried outside the sandbox, which always asks.
+const SECRET_PATHS: &[&str] = &[
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".kube",
+    ".azure",
+    ".docker",
+    ".config/gcloud",
+    ".config/gh",
+    ".netrc",
+    ".git-credentials",
+    ".npmrc",
+    ".pypirc",
+    "Library/Keychains",
+];
+
+/// The credential stores that exist on this machine, resolved.
+fn secret_paths() -> Vec<PathBuf> {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return Vec::new();
+    };
+    SECRET_PATHS
+        .iter()
+        .filter_map(|name| home.join(name).canonicalize().ok())
+        .collect()
+}
+
 /// Environment variable names that usually hold secrets. They are removed
 /// from every tool process, so an approved command cannot send them away.
 pub fn is_secret_name(name: &str) -> bool {
@@ -143,6 +176,13 @@ pub fn sandbox_args(workspace: &Path, proxy_port: Option<u16>) -> Vec<String> {
         })
         .collect();
     let mut policy = SEATBELT_POLICY.replace("PROTECTED_RULES", &rules.join(" "));
+    let secrets = secret_paths();
+    if !secrets.is_empty() {
+        let paths: Vec<String> = (0..secrets.len())
+            .map(|index| format!("(subpath (param \"SECRET_{index}\"))"))
+            .collect();
+        policy.push_str(&format!("(deny file-read* {})\n", paths.join(" ")));
+    }
     if let Some(port) = proxy_port {
         // Checked on macOS (2026-11-22): this admits only that local port.
         policy.push_str(&format!(
@@ -160,6 +200,9 @@ pub fn sandbox_args(workspace: &Path, proxy_port: Option<u16>) -> Vec<String> {
             "-DPROTECT_{index}={}",
             workspace.join(name).display()
         ));
+    }
+    for (index, path) in secrets.iter().enumerate() {
+        args.push(format!("-DSECRET_{index}={}", path.display()));
     }
     args
 }
@@ -200,6 +243,15 @@ fn bwrap_args(workspace: &Path) -> Vec<String> {
     for name in PROTECTED {
         let path = format!("{workspace}/{name}");
         args.extend(["--ro-bind-try".to_owned(), path.clone(), path]);
+    }
+    // Credential stores: an empty folder or an empty file over each one.
+    for path in secret_paths() {
+        let shown = path.display().to_string();
+        if path.is_dir() {
+            args.extend(["--tmpfs".to_owned(), shown]);
+        } else {
+            args.extend(["--ro-bind".to_owned(), "/dev/null".to_owned(), shown]);
+        }
     }
     args.extend(["--chdir".to_owned(), workspace, "--".to_owned()]);
     args

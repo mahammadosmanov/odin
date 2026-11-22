@@ -1581,3 +1581,31 @@ fn openai_compaction_window_goes_back_unchanged() {
         "{user}"
     );
 }
+
+#[test]
+fn sandboxed_commands_cannot_read_credential_stores() {
+    if !cfg!(target_os = "macos") {
+        return; // The Linux backend is not tested yet.
+    }
+    // A fake home under the real one (temp dirs are readable and writable).
+    let home = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    std::fs::create_dir(home.path().join(".ssh")).unwrap();
+    std::fs::write(home.path().join(".ssh/id_test"), "FAKE-PRIVATE-KEY").unwrap();
+    std::fs::write(home.path().join("notes.txt"), "ordinary").unwrap();
+    let work = home.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let run = |script: &str| {
+        odin()
+            .env("HOME", home.path())
+            .args(["sandbox", "-C"])
+            .arg(&work)
+            .args(["sh", "-c", script])
+            .output()
+            .unwrap()
+    };
+    let output = run("cat ~/.ssh/id_test");
+    assert!(!output.status.success());
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("FAKE-PRIVATE-KEY"));
+    let output = run("cat ~/notes.txt");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "ordinary");
+}
