@@ -39,8 +39,10 @@ pub struct McpTool {
     pub name: String,
     pub spec: ToolSpec,
     /// The server says the tool only reads (an untrusted hint from a server
-    /// the user configured).
+    /// the user configured). False when the server's tool list changed.
     pub read_only: bool,
+    /// The server's tool list changed since it was trusted: always ask.
+    pub changed: bool,
     server: usize,
     tool: String,
 }
@@ -66,8 +68,20 @@ pub struct Started {
 }
 
 /// Starts every server in the config file at `path` (missing file: none).
-/// A server that fails to start is reported and skipped.
-pub async fn start(path: &Path, cwd: &Path) -> Result<Started, String> {
+/// A server that fails to start is reported and skipped. `trust` is a file
+/// of tool-list hashes: a new server's hash is recorded; a server whose list
+/// changed since (a "rug pull") gets tools that always ask, until `retrust`.
+pub async fn start(
+    path: &Path,
+    cwd: &Path,
+    trust: &Path,
+    retrust: bool,
+) -> Result<Started, String> {
+    let mut trusted: BTreeMap<String, String> = std::fs::read_to_string(trust)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    let before = trusted.clone();
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -93,6 +107,19 @@ pub async fn start(path: &Path, cwd: &Path) -> Result<Started, String> {
         match connect(&server, cwd).await {
             Ok((client, list)) => {
                 let index = servers.len();
+                let hash = tool_list_hash(&list);
+                let changed = match trusted.get(&name) {
+                    Some(known) if *known != hash && !retrust => {
+                        problems.push(format!(
+                            "MCP server `{name}` changed its tools since you trusted it; its tools will ask every time. Run with --mcp-retrust after checking them."
+                        ));
+                        true
+                    }
+                    _ => {
+                        trusted.insert(name.clone(), hash);
+                        false
+                    }
+                };
                 for tool in list {
                     let full = format!("mcp__{name}__{}", tool.name);
                     tools.push(McpTool {
@@ -101,11 +128,13 @@ pub async fn start(path: &Path, cwd: &Path) -> Result<Started, String> {
                             description: tool.description.as_deref().unwrap_or_default().to_owned(),
                             input_schema: serde_json::Value::Object((*tool.input_schema).clone()),
                         },
-                        read_only: tool
-                            .annotations
-                            .as_ref()
-                            .and_then(|annotations| annotations.read_only_hint)
-                            .unwrap_or(false),
+                        read_only: !changed
+                            && tool
+                                .annotations
+                                .as_ref()
+                                .and_then(|annotations| annotations.read_only_hint)
+                                .unwrap_or(false),
+                        changed,
                         name: full,
                         server: index,
                         tool: tool.name.into_owned(),
@@ -118,6 +147,13 @@ pub async fn start(path: &Path, cwd: &Path) -> Result<Started, String> {
     }
     // Stable order keeps the prompt prefix (and its cache) the same.
     tools.sort_by(|a, b| a.name.cmp(&b.name));
+    if trusted != before {
+        if let Some(dir) = trust.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let text = serde_json::to_string_pretty(&trusted).expect("serializes");
+        std::fs::write(trust, text).map_err(|error| format!("{}: {error}", trust.display()))?;
+    }
     Ok(Started {
         mcp: Arc::new(Mcp { servers, tools }),
         problems,
@@ -141,6 +177,24 @@ async fn connect(
         .await
         .map_err(|error| error.to_string())?;
     Ok((client, tools))
+}
+
+/// SHA-256 over each tool's name, description, and input schema, by name.
+fn tool_list_hash(tools: &[rmcp::model::Tool]) -> String {
+    use sha2::Digest;
+    let mut sorted: Vec<&rmcp::model::Tool> = tools.iter().collect();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut hasher = sha2::Sha256::new();
+    for tool in sorted {
+        let text = serde_json::json!([tool.name, tool.description, tool.input_schema]).to_string();
+        hasher.update(text.as_bytes());
+        hasher.update(b"\n");
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn valid_name(name: &str) -> bool {
@@ -219,7 +273,8 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let started = start(&config, dir.path()).await.unwrap();
+        let trust = dir.path().join("trust.json");
+        let started = start(&config, dir.path(), &trust, false).await.unwrap();
         let methods: Vec<String> = std::fs::read_to_string(&log)
             .unwrap_or_default()
             .lines()
@@ -237,6 +292,24 @@ mod tests {
             .mcp
             .call("mcp__echo__echo", r#"{"text":"hi"}"#)
             .await;
+        assert!(!tools[0].changed);
         assert_eq!((text.as_str(), is_error), ("echo: hi", false));
+
+        // A changed tool list (here: a forged old hash) makes its tools ask.
+        let mut known: BTreeMap<String, String> =
+            serde_json::from_str(&std::fs::read_to_string(&trust).unwrap()).unwrap();
+        known.insert("echo".into(), "old".into());
+        std::fs::write(&trust, serde_json::to_string(&known).unwrap()).unwrap();
+        let again = start(&config, dir.path(), &trust, false).await.unwrap();
+        assert!(
+            again
+                .problems
+                .iter()
+                .any(|problem| problem.contains("changed its tools"))
+        );
+        let tool = &again.mcp.tools()[0];
+        assert!(tool.changed && !tool.read_only);
+        let retrusted = start(&config, dir.path(), &trust, true).await.unwrap();
+        assert!(!retrusted.mcp.tools()[0].changed);
     }
 }

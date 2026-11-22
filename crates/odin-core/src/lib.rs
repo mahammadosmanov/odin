@@ -136,10 +136,13 @@ impl Engine {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(&tool.name);
         match mode {
-            Mode::Full => Decision::Allow,
+            Mode::Full if !tool.changed => Decision::Allow,
             Mode::ReadOnly if tool.read_only => Decision::Allow,
             Mode::ReadOnly => {
                 Decision::Deny("read-only mode allows only tools that only read".into())
+            }
+            _ if tool.changed => {
+                Decision::Ask("its MCP server changed its tools since you trusted it".into())
             }
             _ if tool.read_only || allowed => Decision::Allow,
             _ => Decision::Ask("calls a tool of an MCP server".into()),

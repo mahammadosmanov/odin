@@ -105,6 +105,10 @@ struct Common {
     /// ~/.config/odin/mcp.json when it exists.
     #[arg(long, value_name = "FILE")]
     mcp: Option<PathBuf>,
+    /// Trust the current tool lists of all MCP servers again (after a
+    /// server changed its tools and you checked them).
+    #[arg(long)]
+    mcp_retrust: bool,
     /// Allow rule, for example 'bash(cargo test*)' or 'edit(src/**)'. Repeatable.
     #[arg(long = "allow", value_name = "RULE")]
     allow: Vec<String>,
@@ -201,7 +205,8 @@ impl Common {
             .mcp
             .clone()
             .unwrap_or_else(|| odin_core::session::config_dir().join("mcp.json"));
-        let started = odin_mcp::start(&config, &thread.cwd).await?;
+        let trust = data_dir().join("mcp-trust.json");
+        let started = odin_mcp::start(&config, &thread.cwd, &trust, self.mcp_retrust).await?;
         for problem in &started.problems {
             eprintln!("odin: {problem}");
         }
