@@ -79,14 +79,12 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 
 - No local LLM model installed (Ollama present, no models). Real end-to-end
   runs need the owner (API key or `ollama pull`).
-- Core tests read the real `$HOME` skill folders into the first-message
-  preamble (scripted provider, no network). Results can depend on the machine.
 - Usage limit hit once on 2026-11-22 during parallel research; keep subagent use small.
 
 ## Next safe action
 
 Next candidates (sourced, verifiable on macOS): live view of running agents
-(M7); test isolation from `$HOME` skills. Owner check when awake:
+(M7). Owner check when awake:
 `cargo build --release`, run `target/release/odin` in a test folder with
 `ANTHROPIC_API_KEY` set; `odin eval evals -k 3` gives a first baseline (costs
 money).

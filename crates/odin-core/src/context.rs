@@ -21,11 +21,11 @@ pub fn preamble(cwd: &Path) -> String {
         iso_date(unix_now()),
         if git_root(cwd).is_some() { "yes" } else { "no" },
     );
-    let files = instruction_files(&config_dir(), cwd);
+    let files = instruction_files(&user_config_dir(), cwd);
     if !files.is_empty() {
         out.push_str(&instructions_block(files));
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = home();
     let skills = odin_tools::list_skills(&odin_tools::skill_roots(cwd, home.as_deref()));
     if !skills.is_empty() {
         let mut names = String::new();
@@ -45,6 +45,23 @@ pub fn preamble(cwd: &Path) -> String {
         ));
     }
     out
+}
+
+/// The user's home, for user-level skills. Unit tests see none, so their
+/// prompts do not depend on the machine.
+pub(crate) fn home() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
+/// The user's config folder, for global instructions (none in unit tests).
+fn user_config_dir() -> PathBuf {
+    if cfg!(test) {
+        return PathBuf::from("/nonexistent");
+    }
+    config_dir()
 }
 
 /// Skill names in the preamble beyond this many bytes are left out (the

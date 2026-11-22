@@ -1320,7 +1320,7 @@ impl Thread {
 }
 
 fn tool_context(cwd: PathBuf, spill: PathBuf) -> odin_tools::Context {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = context::home();
     let mut ctx = odin_tools::Context::new(cwd.clone(), spill);
     ctx.skill_roots = odin_tools::skill_roots(&cwd, home.as_deref());
     ctx
