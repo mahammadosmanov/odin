@@ -29,3 +29,7 @@
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child
   holds a copy until exec, so lock attempts retry for up to 1 s.
+- 2026-11-22: Deferred Codex-style pre-main hardening (no core dumps, deny
+  ptrace, drop LD_PRELOAD/DYLD_*; notes `claude_code_and_codex.md` §1). It
+  needs `unsafe` system calls and the workspace forbids `unsafe_code`.
+  Revisit only with an owner decision to allow one small audited module.
