@@ -14,6 +14,7 @@ mod acp;
 mod diagnostics;
 mod eval;
 mod long_task;
+mod recipe;
 mod shared;
 mod text;
 mod ui;
@@ -40,6 +41,9 @@ struct Cli {
 enum Command {
     /// Run one turn without a UI and print the result.
     Exec(Box<ExecArgs>),
+    /// Run a recipe: a JSON task file with parameters and an optional check
+    /// command that must pass (retried with its output).
+    Run(Box<recipe::RunArgs>),
     /// Run eval tasks several times and report pass rates. A task is a
     /// folder with task.json ({"prompt", "check"}) and an optional repo/.
     Eval(Box<EvalArgs>),
@@ -557,6 +561,7 @@ fn main() -> ExitCode {
     match &mut cli.command {
         None => settings.apply(&mut cli.common),
         Some(Command::Exec(args)) => settings.apply(&mut args.common),
+        Some(Command::Run(args)) => settings.apply(&mut args.common),
         Some(Command::Eval(args)) => settings.apply(&mut args.common),
         Some(Command::Serve(args)) => settings.apply(&mut args.common),
         Some(Command::Check(args)) => settings.apply(&mut args.common),
@@ -575,6 +580,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         None => runtime.block_on(ui::tui(cli.common)),
         Some(Command::Exec(args)) => runtime.block_on(exec(*args)),
+        Some(Command::Run(args)) => runtime.block_on(recipe::run(*args)),
         Some(Command::Eval(args)) => runtime.block_on(eval_command(*args)),
         Some(Command::Serve(args)) => match (args.socket, args.websocket) {
             (None, None) => runtime.block_on(serve_stdio(args.common)),

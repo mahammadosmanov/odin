@@ -1312,3 +1312,53 @@ fn request_log_has_bodies_and_events_but_no_key() {
         assert_eq!(mode & 0o777, 0o600);
     }
 }
+
+#[test]
+fn recipes_fill_parameters_and_retry_until_the_check_passes() {
+    let work = tempfile::tempdir().unwrap();
+    let recipe = work.path().join("recipe.json");
+    std::fs::write(
+        &recipe,
+        r#"{"prompt": "Create {{file}}.", "params": {"file": null}, "check": "test -f ok.txt", "retries": 1}"#,
+    )
+    .unwrap();
+    let (url, bodies) = serve(vec![
+        message(&[("text", "Thinking about it.".into())], "end_turn"),
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_1", "name": "write", "input": {"path": "ok.txt", "content": "ok"}}),
+            )],
+            "tool_use",
+        ),
+        message(&[("text", "Created.".into())], "end_turn"),
+    ]);
+    let output = odin()
+        .args(["run"])
+        .arg(&recipe)
+        .args([
+            "--param",
+            "file=ok.txt",
+            "--mode",
+            "accept-edits",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "-C",
+        ])
+        .arg(work.path())
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(work.path().join("ok.txt").exists());
+    let bodies = bodies.lock().unwrap();
+    assert!(bodies[0].contains("Create ok.txt."));
+    assert!(bodies[1].contains("The check `test -f ok.txt` failed"));
+}

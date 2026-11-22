@@ -203,7 +203,7 @@ async fn trial_run(
 }
 
 /// Runs the task's check command; returns (passed, end of its output).
-async fn check(command: &str, dir: &Path) -> (bool, String) {
+pub(crate) async fn check(command: &str, dir: &Path) -> (bool, String) {
     let output = tokio::time::timeout(
         Duration::from_secs(600),
         tokio::process::Command::new("bash")
