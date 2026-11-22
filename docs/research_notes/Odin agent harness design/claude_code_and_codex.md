@@ -498,3 +498,15 @@ Claude Code (anthropics/claude-code):
 
 ### Gaps
 - No official survey or usage ranking of the "most valued" features was found for either tool. No source, cannot verify.
+
+### V4A apply_patch details (fetched 2026-11-22)
+
+Source: https://developers.openai.com/cookbook/examples/gpt4-1_prompting_guide
+(redirect target of cookbook.openai.com; marked "archived"). The tool takes
+one string parameter `input`. Files: `*** Add File:`, `*** Update File:`,
+`*** Delete File:` between `*** Begin Patch` and `*** End Patch`; context
+lines start with a space, removed lines with `-`, added with `+`; guidance is
+3 lines of context before and after, and `@@ class/function` lines when the
+context is not unique. The inline reference parser also accepts
+`*** Move to:` and `*** End of File`, and matches context exactly, then
+without trailing whitespace, then trimmed.
