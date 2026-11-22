@@ -81,7 +81,14 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(provider: Provider, guard: Guard) -> Self {
-        let mut tool_specs: Vec<ToolSpec> = Tool::ALL.iter().map(|tool| tool.spec()).collect();
+        // apply_patch is for models trained on its format (OpenAI's); others
+        // edit with edit and write (notes `harness_engineering_principles.md` §3.4).
+        let openai = provider.family().starts_with("openai");
+        let mut tool_specs: Vec<ToolSpec> = Tool::ALL
+            .iter()
+            .filter(|tool| **tool != Tool::ApplyPatch || openai)
+            .map(|tool| tool.spec())
+            .collect();
         tool_specs.push(raven::spec());
         tool_specs.sort_by(|a, b| a.name.cmp(&b.name));
         Self {

@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
+mod patch;
 pub mod proxy;
 mod search;
 mod skills;
@@ -152,6 +153,11 @@ pub fn sandbox_args(workspace: &Path, proxy_port: Option<u16>) -> Vec<String> {
         ));
     }
     args
+}
+
+/// Each path a V4A patch touches, and whether it creates the file.
+pub fn patch_paths(input: &str) -> Result<Vec<(String, bool)>, String> {
+    patch::paths(input)
 }
 
 /// The plan tool only checks the list; the client shows it.
@@ -359,10 +365,11 @@ pub enum Tool {
     Glob,
     Skill,
     Plan,
+    ApplyPatch,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 8] = [
+    pub const ALL: [Tool; 9] = [
         Tool::Read,
         Tool::Write,
         Tool::Edit,
@@ -371,6 +378,7 @@ impl Tool {
         Tool::Glob,
         Tool::Skill,
         Tool::Plan,
+        Tool::ApplyPatch,
     ];
 
     pub fn from_name(name: &str) -> Option<Self> {
@@ -387,6 +395,7 @@ impl Tool {
             Tool::Glob => "glob",
             Tool::Skill => "skill",
             Tool::Plan => "plan",
+            Tool::ApplyPatch => "apply_patch",
         }
     }
 
@@ -457,6 +466,12 @@ impl Tool {
                     "name": {"type": "string"}
                 }, "required": ["action"]}),
             ),
+            Tool::ApplyPatch => (
+                "Add, delete, move, or edit files with a V4A patch. The input starts with `*** Begin Patch` and ends with `*** End Patch`. Each file starts with `*** Add File: path`, `*** Delete File: path`, or `*** Update File: path` (optionally followed by `*** Move to: new/path`). In an update, show about 3 lines of context before and after each change; context lines start with a space, removed lines with `-`, added lines with `+`. If the context is not unique, add `@@ class or function line` above it. New-file lines all start with `+`. No line numbers. Paths are relative to the working directory.",
+                json!({"type": "object", "properties": {
+                    "input": {"type": "string", "description": "The whole patch, from *** Begin Patch to *** End Patch."}
+                }, "required": ["input"]}),
+            ),
             Tool::Plan => (
                 "Keep a short plan for multi-step work. Send the whole list each time, with each step's status; the user sees it. Have at most one step in_progress; mark steps completed as soon as they are done.",
                 json!({"type": "object", "properties": {
@@ -493,6 +508,13 @@ impl Tool {
                 "load" => text("name"),
                 _ => text("query").map(|query| format!("search {query}")),
             },
+            Tool::ApplyPatch => patch::paths(input).ok().map(|paths| {
+                paths
+                    .into_iter()
+                    .map(|(path, _)| path)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }),
             Tool::Plan => {
                 let steps = value["steps"].as_array()?;
                 let done = steps.iter().filter(|s| s["status"] == "completed").count();
@@ -542,6 +564,7 @@ impl Tool {
                 Err(error) => error,
             },
             Tool::Plan => plan(input),
+            Tool::ApplyPatch => patch::run(input, ctx).await,
             Tool::Skill => match parse(input) {
                 Ok(input) => {
                     let roots = ctx.skill_roots.clone();

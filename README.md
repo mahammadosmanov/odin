@@ -50,7 +50,8 @@ ANTHROPIC_API_KEY=... target/release/odin
 - Providers: `--provider anthropic` (default when `ANTHROPIC_API_KEY` is
   set), `openai` (Chat Completions; any OpenAI-compatible API),
   `openai-responses` (OpenAI's Responses API: reasoning carries over between
-  calls; `--model` needed), `ollama` (`--model` needed).
+  calls; `--model` needed), `ollama` (`--model` needed). OpenAI-family
+  providers also get `apply_patch` (the V4A patch format OpenAI models know).
 
 Skills (Agent Skills `SKILL.md` folders) are read from the project's
 `.odin/skills`, `.agents/skills`, `.claude/skills` and the same folders in

@@ -45,7 +45,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   pinning (`--mcp-retrust`), command hooks in Claude Code format (10 events,
   `updatedInput` re-checked by the guard, `updatedToolOutput`). `--web` server tools
   (pause_turn resumed), opt-in sandbox per MCP server. OpenAI Responses
-  provider. Open: `apply_patch`. MCP streamable HTTP client done.
+  provider, `apply_patch` for OpenAI models. MCP streamable HTTP client
+  done.
 - M6: `odin serve` (stdio JSON lines; `--socket` and `--websocket` with a
   token, several clients, late clients get the session so far), `odin acp` (ACP v1 agent, several
   sessions, editor MCP servers; not yet tried with a real editor),

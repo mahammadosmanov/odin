@@ -198,6 +198,27 @@ impl Guard {
     }
 
     pub fn check(&self, tool: Tool, input: &str) -> Decision {
+        // A patch is judged file by file, as edit (or write for new files);
+        // the strictest answer wins.
+        if tool == Tool::ApplyPatch {
+            let Ok(paths) = odin_tools::patch_paths(input) else {
+                return Decision::Allow; // The tool reports the patch error.
+            };
+            let mut asks = Vec::new();
+            for (path, creates) in paths {
+                let as_tool = if creates { Tool::Write } else { Tool::Edit };
+                match self.check(as_tool, &serde_json::json!({ "path": path }).to_string()) {
+                    Decision::Deny(reason) => return Decision::Deny(format!("{path}: {reason}")),
+                    Decision::Ask(reason) => asks.push(format!("{path}: {reason}")),
+                    Decision::Allow => {}
+                }
+            }
+            return if asks.is_empty() {
+                Decision::Allow
+            } else {
+                Decision::Ask(asks.join("; "))
+            };
+        }
         let subject = self.subject(tool, input);
         if let Some(rule) = self.deny.iter().find(|rule| rule.denies(tool, &subject)) {
             return Decision::Deny(format!("blocked by deny rule `{}`", rule.text));
@@ -472,5 +493,33 @@ mod tests {
         assert!(Rule::parse("fly(away)").is_err());
         assert!(Rule::parse("bash(unclosed").is_err());
         assert!(Rule::parse("read").is_ok());
+    }
+
+    #[test]
+    fn patches_are_judged_file_by_file() {
+        let patch = |files: &str| {
+            serde_json::json!({ "input": format!("*** Begin Patch\n{files}*** End Patch") })
+                .to_string()
+        };
+        let update = patch("*** Update File: src/a.rs\n@@\n-x\n+y\n");
+        assert!(matches!(
+            guard(Mode::Ask, &[], &[]).check(Tool::ApplyPatch, &update),
+            Decision::Ask(_)
+        ));
+        assert_eq!(
+            guard(Mode::AcceptEdits, &[], &[]).check(Tool::ApplyPatch, &update),
+            Decision::Allow
+        );
+        let two =
+            patch("*** Update File: src/a.rs\n@@\n-x\n+y\n*** Add File: secret/key.txt\n+k\n");
+        assert!(matches!(
+            guard(Mode::Full, &[], &["write(secret/**)"]).check(Tool::ApplyPatch, &two),
+            Decision::Deny(reason) if reason.starts_with("secret/key.txt")
+        ));
+        let git = patch("*** Update File: .git/config\n@@\n-x\n+y\n");
+        assert!(matches!(
+            guard(Mode::AcceptEdits, &[], &[]).check(Tool::ApplyPatch, &git),
+            Decision::Ask(_)
+        ));
     }
 }
