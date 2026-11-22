@@ -325,3 +325,19 @@ async fn sandbox_keeps_writes_in_the_workspace_and_blocks_network() {
         "made\n"
     );
 }
+
+#[test]
+fn secret_names() {
+    for name in [
+        "ANTHROPIC_API_KEY",
+        "GITHUB_TOKEN",
+        "aws_secret_access_key",
+        "DB_PASSWORD",
+        "NPM_AUTH",
+    ] {
+        assert!(is_secret_name(name), "{name}");
+    }
+    for name in ["PATH", "HOME", "SSH_AUTH_SOCK", "LANG", "TERM"] {
+        assert!(!is_secret_name(name), "{name}");
+    }
+}

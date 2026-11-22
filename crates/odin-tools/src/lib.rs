@@ -73,6 +73,24 @@ const SEATBELT_POLICY: &str = r#"(version 1)
   (regex #"^/dev/ttys[0-9]+"))
 "#;
 
+/// Environment variable names that usually hold secrets. They are removed
+/// from every tool process, so an approved command cannot send them away.
+pub fn is_secret_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    [
+        "KEY",
+        "TOKEN",
+        "SECRET",
+        "PASSWORD",
+        "PASSWD",
+        "CREDENTIAL",
+        "AUTH",
+    ]
+    .iter()
+    .any(|word| upper.contains(word))
+        && !matches!(upper.as_str(), "SSH_AUTH_SOCK" | "GPG_AGENT_INFO")
+}
+
 /// Whether this machine has the OS sandbox Odin uses.
 pub fn sandbox_available() -> bool {
     cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").exists()
@@ -620,6 +638,13 @@ async fn bash(
         .kill_on_drop(true);
     for name in &ctx.scrub_env {
         command.env_remove(name);
+    }
+    for (name, _) in std::env::vars_os() {
+        if let Some(name) = name.to_str()
+            && is_secret_name(name)
+        {
+            command.env_remove(name);
+        }
     }
     let mut child = match command.spawn() {
         Ok(child) => child,

@@ -268,7 +268,10 @@ fn sandboxed_commands_run_without_asking_and_stay_inside() {
     let work = tempfile::tempdir_in(&home).unwrap();
     let outside = tempfile::tempdir_in(&home).unwrap();
     let escape = outside.path().join("escape.txt");
-    let command = format!("touch made && echo x > {}", escape.display());
+    let command = format!(
+        "touch made && echo token=$ODIN_TEST_TOKEN && echo x > {}",
+        escape.display()
+    );
     let (url, bodies) = serve(vec![
         message(
             &[(
@@ -292,6 +295,7 @@ fn sandboxed_commands_run_without_asking_and_stay_inside() {
         .arg(work.path())
         .arg("make files")
         .env("ANTHROPIC_API_KEY", "fake-key")
+        .env("ODIN_TEST_TOKEN", "planted-secret")
         .output()
         .unwrap();
     assert!(output.status.success());
@@ -305,4 +309,9 @@ fn sandboxed_commands_run_without_asking_and_stay_inside() {
         result.contains("Operation not permitted") && result.contains("outside_sandbox"),
         "{result}"
     );
+    assert!(
+        result.contains("token=\n"),
+        "secret-named variables are removed: {result}"
+    );
+    assert!(!body.to_string().contains("planted-secret"));
 }
