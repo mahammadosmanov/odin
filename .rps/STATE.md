@@ -46,7 +46,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   `updatedInput` re-checked by the guard, `updatedToolOutput`). `--web` server tools
   (pause_turn resumed), opt-in sandbox per MCP server. Open: Responses
   API, `apply_patch`. MCP streamable HTTP client done.
-- M6: `odin serve` (stdio JSON lines; `--socket` for several clients), `odin acp` (ACP v1 agent, several
+- M6: `odin serve` (stdio JSON lines; `--socket` and `--websocket` with a
+  token, several clients, late clients get the session so far), `odin acp` (ACP v1 agent, several
   sessions, editor MCP servers; not yet tried with a real editor),
   `odin schema`.
 - M7: `raven` read-only subagent tool (parallel in one step), `/mimir`
@@ -56,8 +57,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 
 ## Verification evidence
 
-- 2026-11-22, after commit ceeded0: `cargo fmt --check` OK; `cargo clippy
-  --all-targets -- -D warnings` OK; `cargo test` 136 passed. macOS arm64.
+- 2026-11-22, after commit f413f01: `cargo fmt --check` OK; `cargo clippy
+  --all-targets -- -D warnings` OK; `cargo test` 138 passed. macOS arm64.
   Budgets (2026-11-22, commit ceeded0): binary 11.8 MB, `--version`
   3.6 ms best of 10, peak memory 7.3 MB. Under load average 8 earlier the
   same binary measured 7-8 ms; the load, not the code, made the difference.
