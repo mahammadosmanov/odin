@@ -2,7 +2,7 @@
 
 Updated: 2026-11-22
 RPS protocol: `.rps/PROTOCOL.md` (starter 0.1.0)
-Stage: implementation (M0, M1 done; M2 inline UI usable; M4 safety started)
+Stage: implementation (M0, M1 done; M2 inline UI usable; M3, M4, M5 started)
 Profile: P1 (provisional: personal tool, one owner, no external users)
 
 ## Product and current objective
@@ -31,22 +31,24 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 
 ## Active work
 
-- M2 done so far: in-process protocol server, inline TUI (renderer, editor,
-  Markdown, approvals with diffs, steer/queue/interrupt), live tool output,
-  cost/context/cache footer, `@` file mentions, unfocused notifications,
-  `--resume`/`--continue` with history.
-- M2 open: fullscreen mode, session picker.
-- M4 done so far: macOS Seatbelt sandbox for bash (sandboxed commands skip
-  approval; `outside_sandbox` asks), secret-named env vars removed from tool
-  processes, `/undo` for write/edit changes.
-- M4 open: Linux bubblewrap, egress proxy with domain allowlist, audit log.
-- Workspace: `main`, local only (no remote). Crates: odin-protocol, odin-llm,
-  odin-tools, odin-core, odin-tui, odin-cli.
+- M2 done so far: in-process protocol server, inline TUI, live tool output,
+  cost/context/cache footer, `@` mentions, notifications, resume/continue.
+  Open: fullscreen mode, session picker.
+- M3: `odin eval` (pass@k, pass^k), 3 starter tasks in `evals/`,
+  `scripts/check-budgets.sh`. Open: record/replay, bash-only control.
+- M4: macOS Seatbelt for bash, secret-env scrubbing, `/undo`. Open: Linux
+  bubblewrap, egress proxy, audit log.
+- M5: Agent Skills (index + `skill` tool), handoff compaction (`/compact`,
+  auto at 85%), MCP stdio client (rmcp =3.11.0). Open: hooks, MCP tool-list
+  pinning, Responses API, `apply_patch`.
+- Workspace: `main`, local only. Crates: odin-protocol, odin-llm,
+  odin-tools, odin-core, odin-mcp, odin-tui, odin-cli.
 
 ## Verification evidence
 
-- 2026-11-22, after commit c9c628c: `cargo fmt --check` OK; `cargo clippy
-  --all-targets -- -D warnings` OK; `cargo test` 97 passed. macOS arm64.
+- 2026-11-22, after commit a6e5f36: `cargo fmt --check` OK; `cargo clippy
+  --all-targets -- -D warnings` OK; `cargo test` 103 passed. macOS arm64.
+  Budgets: binary 9.5 MB, `--version` 3.4 ms / 7.1 MB.
 - Sandbox: tool and e2e tests show writes outside the workspace, `.git`
   writes, and network fail inside it; a planted `*_TOKEN` variable never
   reaches the command or the model request.
@@ -63,7 +65,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 
 ## Next safe action
 
-Next: M3 eval runner on scripted tasks (task format, repeated trials,
-pass@k / pass^k) so the owner can run a real baseline; or M5 skills index.
-Owner check when awake: `cargo build --release`, then run
-`target/release/odin` in a test folder with `ANTHROPIC_API_KEY` set.
+Next: command hooks in Claude Code's JSON format (PreToolUse, PostToolUse,
+UserPromptSubmit, Stop, SessionStart) from `~/.config/odin/hooks.json`.
+Owner check when awake: `cargo build --release`, run `target/release/odin`
+in a test folder with `ANTHROPIC_API_KEY` set; `odin eval evals -k 3` gives a
+first baseline (costs money).
