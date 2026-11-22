@@ -48,6 +48,10 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   `<U+XXXX>` in instruction files, skills, MCP definitions (such MCP tools ask).
   Recursive `rm` of root/home/top-level/working folder always asks.
   `--hashline` edit format (opt-in; eval it against `edit`).
+  Hooks: `if` field, SessionStart sources (startup/resume/fork/compact),
+  project `.odin/hooks.json` (off until `--hooks-retrust`). Not built:
+  `defer`, `PermissionDenied` (no classifier in Odin). Tolerant `edit`,
+  closest-lines errors, `--raven-effort`, Ctrl+Z input undo.
 - M3: `odin eval` (pass@k, pass^k), 11 starter tasks in `evals/` (a test
   checks each fails untouched),
   `scripts/check-budgets.sh`. `--bash-only` control run, `--replay SESSION` (logged answers, no
