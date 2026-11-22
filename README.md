@@ -48,7 +48,9 @@ ANTHROPIC_API_KEY=... target/release/odin
 - `odin eval evals -k 3` runs the eval tasks in `evals/` three times each
   and prints pass@1, pass@k, and pass^k (calls the model; costs money).
 - Providers: `--provider anthropic` (default when `ANTHROPIC_API_KEY` is
-  set), `openai` (any OpenAI-compatible API), `ollama` (`--model` needed).
+  set), `openai` (Chat Completions; any OpenAI-compatible API),
+  `openai-responses` (OpenAI's Responses API: reasoning carries over between
+  calls; `--model` needed), `ollama` (`--model` needed).
 
 Skills (Agent Skills `SKILL.md` folders) are read from the project's
 `.odin/skills`, `.agents/skills`, `.claude/skills` and the same folders in

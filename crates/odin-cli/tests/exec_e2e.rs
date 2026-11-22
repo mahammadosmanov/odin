@@ -90,7 +90,8 @@ fn serve(responses: Vec<String>) -> (String, Arc<Mutex<Vec<String>>>) {
                 if let Some(value) = lower.strip_prefix("content-length:") {
                     length = value.trim().parse().unwrap();
                 }
-                key_ok |= lower.trim() == "x-api-key: fake-key";
+                key_ok |= lower.trim() == "x-api-key: fake-key"
+                    || lower.trim() == "authorization: bearer fake-key";
                 if line == "\r\n" {
                     break;
                 }
@@ -1003,4 +1004,74 @@ fn websocket_clients_need_the_token() {
         .status()
         .unwrap();
     assert!(child.wait().unwrap().success());
+}
+
+/// One Responses API stream from (type, payload) events.
+fn responses_stream(events: &[serde_json::Value]) -> String {
+    events
+        .iter()
+        .map(|event| {
+            format!(
+                "event: {}\ndata: {event}\n\n",
+                event["type"].as_str().unwrap()
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn openai_responses_provider_runs_a_tool_loop() {
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("hello.txt"), "hi from responses\n").unwrap();
+    let call = serde_json::json!({"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "read", "arguments": "{\"path\":\"hello.txt\"}"});
+    let done = |n: u64| serde_json::json!({"type": "response.completed", "sequence_number": n, "response": {"status": "completed", "usage": {"input_tokens": 10, "output_tokens": 5, "input_tokens_details": {"cached_tokens": 0}}}});
+    let (url, bodies) = serve(vec![
+        responses_stream(&[
+            serde_json::json!({"type": "response.output_item.added", "output_index": 0, "item": call, "sequence_number": 1}),
+            serde_json::json!({"type": "response.output_item.done", "output_index": 0, "item": call, "sequence_number": 2}),
+            done(3),
+        ]),
+        responses_stream(&[
+            serde_json::json!({"type": "response.output_text.delta", "item_id": "m1", "output_index": 0, "content_index": 0, "delta": "It says hi.", "sequence_number": 1}),
+            serde_json::json!({"type": "response.output_item.done", "output_index": 0, "item": {"id": "m1", "type": "message", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": "It says hi."}]}, "sequence_number": 2}),
+            done(3),
+        ]),
+    ]);
+    let output = odin()
+        .args([
+            "exec",
+            "--provider",
+            "openai-responses",
+            "--model",
+            "gpt-test",
+            "--base-url",
+            &url,
+            "--no-log",
+            "-C",
+        ])
+        .arg(work.path())
+        .arg("What does hello.txt say?")
+        .env("OPENAI_API_KEY", "fake-key")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(stdout.contains("It says hi."));
+    let second: serde_json::Value = serde_json::from_str(&bodies.lock().unwrap()[1]).unwrap();
+    let input = second["input"].as_array().unwrap();
+    let result = input
+        .iter()
+        .find(|item| item["type"] == "function_call_output")
+        .unwrap();
+    assert_eq!(result["call_id"], "call_1");
+    assert!(
+        result["output"]
+            .as_str()
+            .unwrap()
+            .contains("hi from responses")
+    );
 }

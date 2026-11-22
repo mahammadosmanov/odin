@@ -75,3 +75,36 @@ Sources:
   This matches Ollama's non-stateful Responses support and avoids server state.
 - Normalize every provider stream into one internal event enum
   (text delta, reasoning delta, tool-call start/args-delta/end, usage, stop).
+
+## Responses API wire facts (fetched 2026-11-22)
+
+Sources: [R6] https://developers.openai.com/api/reference/resources/responses/methods/create
+(platform.openai.com redirects there); [R7] openai-python `src/openai/types/responses/`
+on GitHub main (`response_text_delta_event.py`, `response_output_item_done_event.py`,
+`response_reasoning_summary_text_delta_event.py`, `response_completed_event.py`,
+`response_incomplete_event.py`, `response_failed_event.py`, `response_error_event.py`,
+`response_usage.py`, `response_function_tool_call.py`, `response_reasoning_item.py`,
+`response_output_message.py`, `response.py`).
+
+- Request [R6]: `model`, `input` (array of items), `instructions`, flat function
+  tools `{type: "function", name, description, parameters, strict}`, `reasoning`
+  `{effort, summary: auto|concise|detailed}`, `include: ["reasoning.encrypted_content"]`,
+  `store` (default true), `max_output_tokens` (min 16), `stream`.
+- Input items [R6]: user `{role: "user", content}`; function call
+  `{type: "function_call", call_id, name, arguments}`; output
+  `{type: "function_call_output", call_id, output}`; reasoning replay
+  `{id, type: "reasoning", summary: [{type: "summary_text", text}], encrypted_content}`;
+  output items may be passed back as returned.
+- Events [R7]: `response.output_text.delta` {item_id, output_index, content_index,
+  delta}; `response.reasoning_summary_text.delta` {item_id, summary_index, delta};
+  `response.function_call_arguments.delta` {item_id, delta};
+  `response.output_item.added`/`.done` {item, output_index}; `response.completed`,
+  `response.incomplete`, `response.failed` {response}; `error` {code, message, param}.
+- Reasoning: use the item from `response.output_item.done` for replay; the
+  added event's `encrypted_content` may be incomplete [R7].
+- Usage [R7]: `input_tokens`, `output_tokens`, `input_tokens_details.cached_tokens`,
+  `input_tokens_details.cache_write_tokens`, `output_tokens_details.reasoning_tokens`.
+- `incomplete_details.reason` [R6, R7]: max_output_tokens, max_messages,
+  content_filter, steered. Response status values (docstring): completed, failed,
+  in_progress, cancelled, queued, incomplete.
+- Not verified: whether `input_tokens` includes cached tokens.

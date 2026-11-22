@@ -131,7 +131,8 @@ struct ExecArgs {
 /// Options for every surface that runs turns.
 #[derive(clap::Args, Clone)]
 struct Common {
-    /// anthropic, openai (any OpenAI-compatible API), or ollama.
+    /// anthropic, openai (Chat Completions; any OpenAI-compatible API),
+    /// openai-responses (OpenAI Responses API, with reasoning replay), or ollama.
     /// Default: anthropic if ANTHROPIC_API_KEY is set, else openai if
     /// OPENAI_API_KEY is set.
     #[arg(long, env = "ODIN_PROVIDER")]
@@ -734,6 +735,19 @@ fn provider(args: &Common) -> Result<(Provider, Vec<String>), String> {
             let client = OpenAiChat::new(&url, env("OPENAI_API_KEY"), need_model()?);
             Ok((Provider::OpenAiChat(client), vec!["OPENAI_API_KEY".into()]))
         }
+        "openai-responses" => {
+            let url = args
+                .base_url
+                .clone()
+                .or_else(|| env("OPENAI_BASE_URL"))
+                .unwrap_or_else(|| "https://api.openai.com/v1".into());
+            let client = odin_llm::OpenAiResponses::new(&url, env("OPENAI_API_KEY"), need_model()?)
+                .with_effort(Some(args.effort.clone()));
+            Ok((
+                Provider::OpenAiResponses(client),
+                vec!["OPENAI_API_KEY".into()],
+            ))
+        }
         "ollama" => {
             let url = args
                 .base_url
@@ -743,7 +757,7 @@ fn provider(args: &Common) -> Result<(Provider, Vec<String>), String> {
             Ok((Provider::OpenAiChat(client), Vec::new()))
         }
         other => Err(format!(
-            "unknown provider `{other}` (use anthropic, openai, or ollama)"
+            "unknown provider `{other}` (use anthropic, openai, openai-responses, or ollama)"
         )),
     }
 }

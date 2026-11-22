@@ -7,6 +7,7 @@
 mod anthropic;
 mod http;
 mod openai_chat;
+mod openai_responses;
 mod scripted;
 pub mod sse;
 
@@ -16,6 +17,7 @@ use odin_protocol::{Message, StopReason, ToolSpec, Usage};
 
 pub use anthropic::Anthropic;
 pub use openai_chat::OpenAiChat;
+pub use openai_responses::OpenAiResponses;
 pub use scripted::Scripted;
 
 /// One model call: everything the provider needs, borrowed from the thread.
@@ -90,6 +92,7 @@ impl Error {
 pub enum Provider {
     Anthropic(Anthropic),
     OpenAiChat(OpenAiChat),
+    OpenAiResponses(OpenAiResponses),
     Scripted(Scripted),
 }
 
@@ -104,6 +107,7 @@ impl Provider {
         match self {
             Self::Anthropic(provider) => provider.stream(request, on_event).await,
             Self::OpenAiChat(provider) => provider.stream(request, on_event).await,
+            Self::OpenAiResponses(provider) => provider.stream(request, on_event).await,
             Self::Scripted(provider) => provider.stream(request, on_event),
         }
     }
@@ -113,6 +117,7 @@ impl Provider {
         match self {
             Self::Anthropic(_) => anthropic::FAMILY,
             Self::OpenAiChat(_) => openai_chat::FAMILY,
+            Self::OpenAiResponses(_) => openai_responses::FAMILY,
             Self::Scripted(_) => "scripted",
         }
     }
@@ -121,6 +126,7 @@ impl Provider {
         match self {
             Self::Anthropic(provider) => provider.model(),
             Self::OpenAiChat(provider) => provider.model(),
+            Self::OpenAiResponses(provider) => provider.model(),
             Self::Scripted(_) => "scripted",
         }
     }
