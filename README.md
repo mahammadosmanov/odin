@@ -141,6 +141,7 @@ and dim stay), per no-color.org.
 | Esc | stop the turn (finished tool results are kept) |
 | Esc Esc | on an empty input between turns: `/rewind`, and the last prompt comes back for editing |
 | Ctrl+J (also Shift+Enter or Alt+Enter where the terminal sends them) | new line |
+| paste | a paste over 800 characters or 3 lines shows as `[Pasted text #N +L lines]` and is sent whole; invisible characters are dropped |
 | PgUp / PgDn | with `--fullscreen`: scroll the transcript |
 | Up / Down | older / newer prompts (kept across runs in the data directory's `history.jsonl`; not with `--no-log`) |
 | Ctrl+R | replace the input with the newest older prompt that contains it; again for older |

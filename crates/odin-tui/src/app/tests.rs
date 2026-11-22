@@ -615,3 +615,19 @@ fn pasted_invisible_characters_are_dropped() {
     app.on_paste("fix\u{200b} it\u{e0049}\u{e0067}\u{feff} ls \u{202e}x");
     assert_eq!(app.editor.text(), "fix it ls <U+202E>x");
 }
+
+#[test]
+fn long_pastes_show_as_a_chip_and_are_sent_whole() {
+    let mut app = app();
+    let long = "line\n".repeat(5);
+    app.on_paste("look: ");
+    app.on_paste(&long);
+    assert_eq!(app.editor.text(), "look: [Pasted text #1 +5 lines]");
+    app.on_key(key(KeyCode::Enter));
+    assert_eq!(
+        app.ops,
+        [Op::Send {
+            text: format!("look: {long}")
+        }]
+    );
+}

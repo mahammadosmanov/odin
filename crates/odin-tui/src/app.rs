@@ -64,6 +64,9 @@ const PREVIEW_LINES: usize = 12;
 const COMMANDS: &[&str] = &[
     "help", "mode", "new", "undo", "rewind", "context", "export", "btw", "mimir", "compact", "quit",
 ];
+/// Pastes longer than this (characters or lines) collapse to a chip.
+const PASTE_CHARS: usize = 800;
+const PASTE_LINES: usize = 3;
 /// Two Esc presses this close together rewind the last turn.
 const DOUBLE_ESC: std::time::Duration = std::time::Duration::from_millis(800);
 /// File suggestions shown for an `@mention`, and files listed at most.
@@ -187,6 +190,8 @@ pub struct App {
     pub status: Vec<String>,
     /// Something the status line shows changed.
     pub status_due: bool,
+    /// Long pasted texts, shown as `[Pasted text #N]` chips until sent.
+    pastes: Vec<String>,
     /// The prompt that started the last turn, for Esc Esc.
     last_prompt: Option<String>,
     /// When Esc was pressed on an empty input; a second press rewinds.
@@ -231,6 +236,7 @@ impl App {
             suggestions: Vec::new(),
             status: Vec::new(),
             status_due: true,
+            pastes: Vec::new(),
             last_prompt: None,
             last_esc: None,
         }
@@ -483,8 +489,29 @@ impl App {
                     !matches!(c, '\u{200b}' | '\u{2060}'..='\u{2064}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
                 })
                 .collect();
-            self.editor.insert(&clean(&visible));
+            let text = clean(&visible);
+            // Long pastes collapse to a chip, expanded when sent (Claude
+            // Code: over 800 characters or three lines).
+            let lines = text.lines().count();
+            if text.chars().count() > PASTE_CHARS || lines > PASTE_LINES {
+                self.pastes.push(text);
+                let chip = format!("[Pasted text #{} +{lines} lines]", self.pastes.len());
+                self.editor.insert(&chip);
+            } else {
+                self.editor.insert(&text);
+            }
         }
+    }
+
+    /// Replaces paste chips with their text.
+    fn expand_pastes(&self, text: &str) -> String {
+        let mut text = text.to_owned();
+        for (index, paste) in self.pastes.iter().enumerate() {
+            let lines = paste.lines().count();
+            let chip = format!("[Pasted text #{} +{lines} lines]", index + 1);
+            text = text.replace(&chip, paste);
+        }
+        text
     }
 
     pub fn on_key(&mut self, key: KeyEvent) {
@@ -636,6 +663,7 @@ impl App {
             return;
         }
         let text = self.editor.take();
+        let text = self.expand_pastes(&text);
         let text = self.skill_prompt(&text).unwrap_or(text);
         if let Some(path) = &self.config.history_file {
             use std::io::Write;
