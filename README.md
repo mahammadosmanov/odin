@@ -176,7 +176,7 @@ and dim stay), per no-color.org.
 | Ctrl+W / U / K / D / H | delete word back / to line start / to line end / char forward / char back |
 | Ctrl+Y | paste back the text Ctrl+W, Ctrl+U, or Ctrl+K deleted last |
 | Ctrl+R | replace the input with the newest older prompt that contains it; again for older |
-| Shift+Tab | approval mode: ask → accept-edits → read-only |
+| Shift+Tab | approval mode: ask → accept-edits → read-only (your next message tells the model the new mode) |
 | Enter (after `? question`) | answer the model's question; a number picks a suggested answer. The turn waits for you with no time limit |
 | y / a / n | approve once / approve this exact action for the session / deny |
 | Ctrl+C | stop, then clear the input (Up brings it back), then quit |

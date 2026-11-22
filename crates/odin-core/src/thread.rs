@@ -19,6 +19,9 @@ pub struct Thread {
     pub(crate) shell_baseline: std::sync::Mutex<Option<crate::changes::Baseline>>,
     /// Folders below `cwd` already checked for instruction files.
     pub(crate) checked_folders: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
+    /// The approval mode the model was last told about (`None`: the
+    /// default, `ask`, which needs no note).
+    pub(crate) told_mode: Option<crate::guard::Mode>,
 }
 
 impl Thread {
@@ -84,6 +87,7 @@ impl Thread {
             turn_numbers: Vec::new(),
             shell_baseline: std::sync::Mutex::new(None),
             checked_folders: std::sync::Mutex::default(),
+            told_mode: None,
         })
     }
 
@@ -117,6 +121,7 @@ impl Thread {
             turn_numbers: Vec::new(),
             shell_baseline: std::sync::Mutex::new(None),
             checked_folders: std::sync::Mutex::default(),
+            told_mode: None,
         };
         for entry in entries {
             match entry {

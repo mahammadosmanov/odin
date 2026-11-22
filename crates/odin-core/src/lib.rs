@@ -296,6 +296,31 @@ impl Engine {
         self.guard().mode = mode;
     }
 
+    /// A `<mode>` block when the mode differs from what the model was last
+    /// told (or empty). It joins the user message, not the system prompt,
+    /// so the cached prefix stays (Claude Code appends plan-mode
+    /// instructions as messages for this reason; report, cache section).
+    fn mode_note(&self, thread: &mut Thread) -> String {
+        let mode = self.mode();
+        if thread.told_mode.unwrap_or_default() == mode {
+            return String::new();
+        }
+        thread.told_mode = Some(mode);
+        let text = match mode {
+            Mode::ReadOnly => {
+                "read-only (plan): only tools that read run. Investigate, then propose a plan with the plan tool; do not try to change files or run commands."
+            }
+            Mode::Ask => "ask: edits and commands that are not sandboxed need the user's approval.",
+            Mode::AcceptEdits => {
+                "accept-edits: file edits in the workspace run without asking; other actions may ask."
+            }
+            Mode::Full => {
+                "full: actions run without asking, except those deny rules or safety checks stop."
+            }
+        };
+        format!("\n<mode>\nThe user set the approval mode to {text}\n</mode>")
+    }
+
     fn guard(&self) -> std::sync::MutexGuard<'_, Guard> {
         // The guard holds no invariant a panic could break.
         self.guard
@@ -486,9 +511,13 @@ impl Engine {
             for context in start.context {
                 first.push_str(&format!("\n<hook_context>\n{context}\n</hook_context>"));
             }
+            first.push_str(&self.mode_note(thread));
             format!("{first}\n\n{input}")
         } else {
-            input.to_owned()
+            match self.mode_note(thread) {
+                note if note.is_empty() => input.to_owned(),
+                note => format!("{}\n\n{input}", note.trim_start()),
+            }
         };
         let submit = self
             .hook(

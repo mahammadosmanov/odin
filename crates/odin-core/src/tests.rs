@@ -1558,3 +1558,34 @@ async fn folder_instructions_join_the_first_tool_result_there() {
     .unwrap();
     assert!(results(&requests(&engine)[6])[0].1.contains("API-RULES"));
 }
+
+#[tokio::test]
+async fn the_model_is_told_when_the_mode_changes() {
+    let s = setup();
+    let engine = engine(
+        vec![
+            Response::text("1"),
+            Response::text("2"),
+            Response::text("3"),
+        ],
+        &s.cwd,
+        Mode::ReadOnly,
+        &[],
+    );
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    for (input, mode) in [("a", None), ("b", None), ("c", Some(Mode::Ask))] {
+        if let Some(mode) = mode {
+            engine.set_mode(mode);
+        }
+        run(&engine, &mut thread, input, &mut Recorder::default())
+            .await
+            .unwrap();
+    }
+    let sent = requests(&engine);
+    let last_user = |index: usize| sent[index].last().unwrap().text();
+    assert!(last_user(0).contains("approval mode to read-only"));
+    assert_eq!(crate::context::strip_preamble(&last_user(0)), "a");
+    assert_eq!(last_user(1), "b");
+    assert!(last_user(2).starts_with("<mode>\nThe user set the approval mode to ask"));
+    assert!(last_user(2).ends_with("\n\nc"));
+}
