@@ -508,3 +508,21 @@ fn loose_replace_handles_indent_and_trailing_spaces_only() {
     // A fragment of a line is never matched loosely.
     assert_eq!(loose_replace("    let x = 1;\n", "x =  1", "x = 2"), None);
 }
+
+#[test]
+fn closest_lines_point_at_the_likely_place() {
+    let text = "a\nb\nfn total(items: &[Item]) -> u32 {\n    items.len()\n}\nz\n";
+    let hint = closest_lines(
+        text,
+        "fn total(items: Vec<Item>) -> u32 {\n    items.len()\n}",
+    );
+    assert!(
+        hint.contains("     3\tfn total(items: &[Item]) -> u32 {"),
+        "{hint}"
+    );
+    assert!(
+        hint.contains("     1\ta") && hint.contains("     6\tz"),
+        "{hint}"
+    );
+    assert_eq!(closest_lines(text, "nothing alike"), "");
+}

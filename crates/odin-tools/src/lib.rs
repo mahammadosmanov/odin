@@ -938,8 +938,9 @@ async fn edit(input: EditInput, ctx: &Context) -> Output {
         }
         0 => {
             return Output::error(format!(
-                "old_string was not found in {}. Check whitespace and indentation, or read the file again.",
-                input.path
+                "old_string was not found in {}. Check whitespace and indentation, or read the file again.{}",
+                input.path,
+                closest_lines(&text, &input.old_string)
             ));
         }
         1 => text.replacen(&input.old_string, &input.new_string, 1),
@@ -1014,6 +1015,43 @@ fn loose_replace(text: &str, old: &str, new: &str) -> Option<String> {
             .map(|line| (*line).to_owned()),
     );
     Some(out.join("\n"))
+}
+
+/// The file lines that look most like the start of `old` (most shared
+/// words with its first non-blank line), numbered, to help the model retry
+/// (OpenCode shows "the file's closest lines"; notes `alternative_harnesses.md`).
+fn closest_lines(text: &str, old: &str) -> String {
+    let words = |line: &str| -> std::collections::HashSet<String> {
+        line.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let Some(first) = old.lines().find(|line| !line.trim().is_empty()) else {
+        return String::new();
+    };
+    let want = words(first);
+    let lines: Vec<&str> = text.lines().collect();
+    let best = lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| (words(line).intersection(&want).count(), index))
+        .filter(|(score, _)| *score > 0)
+        .max_by_key(|(score, index)| (*score, std::cmp::Reverse(*index)));
+    let Some((_, index)) = best else {
+        return String::new();
+    };
+    let start = index.saturating_sub(2);
+    let end = (index + old.lines().count() + 2).min(lines.len());
+    let mut out = String::from("\nClosest lines in the file:\n");
+    for (number, line) in lines.iter().enumerate().take(end).skip(start) {
+        out.push_str(&format!(
+            "{:>6}\t{}\n",
+            number + 1,
+            truncate_chars(line, LINE_CHARS)
+        ));
+    }
+    out
 }
 
 /// The indent that `have` adds to every non-blank line of `want`, if their

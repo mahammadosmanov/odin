@@ -200,7 +200,8 @@ and dim stay), per no-color.org.
 `edit` needs an exact match; when there is none, it accepts the one place
 where the lines match apart from trailing spaces and one shared extra
 indent, and indents the new text the same way (Aider's tolerant matching,
-narrowed; the tool result says so).
+narrowed; the tool result says so). If nothing matches, the error shows the
+file's closest lines, numbered (as OpenCode does).
 
 Ravens (read-only helper agents) use `--effort` unless `--raven-effort
 LEVEL` sets their own (lower effort suits subagents, per Claude's effort
