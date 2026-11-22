@@ -940,4 +940,8 @@ async fn a_raven_researches_read_only_and_reports_back() {
         thread.usage.output_tokens, 7,
         "the turn's usage counts the raven"
     );
+    assert!(client.events.iter().any(|event| matches!(
+        event,
+        Event::ItemStarted { item: Item::ToolCall { subject, .. }, .. } if subject == "Find the answer."
+    )));
 }

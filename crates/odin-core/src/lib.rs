@@ -829,6 +829,13 @@ fn report(client: &mut impl Client, id: &str, name: &str, input: &str, output: O
 }
 
 fn subject(name: &str, input: &str) -> String {
+    if name == raven::NAME {
+        let task = serde_json::from_str::<serde_json::Value>(input)
+            .ok()
+            .and_then(|value| value["task"].as_str().map(str::to_owned))
+            .unwrap_or_default();
+        return task.lines().next().unwrap_or_default().to_owned();
+    }
     Tool::from_name(name)
         .and_then(|tool| tool.subject(input))
         .unwrap_or_default()
