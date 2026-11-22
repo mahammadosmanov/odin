@@ -63,6 +63,9 @@ pub struct Rule {
     text: String,
     tool: Tool,
     pattern: Pattern,
+    /// Text after the rule (`bash(npm *): use pnpm instead`), shown to the
+    /// model when a deny rule blocks it (Codex rule justifications).
+    reason: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -81,6 +84,15 @@ impl Rule {
     /// such as `Bash(npm run test:*)` are accepted too.
     pub fn parse(text: &str) -> Result<Self, String> {
         let text = text.trim();
+        // A reason follows the rule after `:` (after the closing `)`, if any).
+        let end = text.rfind(')').map_or(0, |at| at + 1);
+        let (text, reason) = match text[end..].split_once(':') {
+            Some((_, reason)) => (
+                text[..end + text[end..].find(':').unwrap_or(0)].trim(),
+                Some(reason.trim().to_owned()).filter(|reason| !reason.is_empty()),
+            ),
+            None => (text, None),
+        };
         let (name, pattern) = match text.split_once('(') {
             Some((name, rest)) => {
                 let pattern = rest
@@ -110,6 +122,7 @@ impl Rule {
             text: text.to_owned(),
             tool,
             pattern,
+            reason,
         })
     }
 
@@ -194,6 +207,7 @@ impl Guard {
             text: format!("{}({exact})", tool.name()),
             tool,
             pattern: Pattern::Exact(exact),
+            reason: None,
         });
     }
 
@@ -221,7 +235,10 @@ impl Guard {
         }
         let subject = self.subject(tool, input);
         if let Some(rule) = self.deny.iter().find(|rule| rule.denies(tool, &subject)) {
-            return Decision::Deny(format!("blocked by deny rule `{}`", rule.text));
+            return Decision::Deny(match &rule.reason {
+                Some(reason) => format!("blocked by deny rule `{}`: {reason}", rule.text),
+                None => format!("blocked by deny rule `{}`", rule.text),
+            });
         }
         if self.mode == Mode::ReadOnly && !tool.read_only() {
             return Decision::Deny("read-only mode allows only read, grep, and glob".into());
@@ -464,6 +481,28 @@ mod tests {
             g.check(Tool::Bash, &input("command", "ls x.rs")),
             Decision::Ask(_)
         ));
+    }
+
+    #[test]
+    fn deny_rules_can_say_what_to_use_instead() {
+        let rule = Rule::parse("bash(npm *): use pnpm instead").unwrap();
+        let g = Guard::new("/w".into(), Mode::Full, Vec::new(), vec![rule]);
+        let input = serde_json::json!({"command": "npm install"}).to_string();
+        assert_eq!(
+            g.check(Tool::Bash, &input),
+            Decision::Deny("blocked by deny rule `bash(npm *)`: use pnpm instead".into())
+        );
+        // A rule without a reason, and a colon inside the pattern, still parse.
+        assert!(Rule::parse("edit(src/**)").unwrap().reason.is_none());
+        let colon = Rule::parse("bash(git push origin:main)").unwrap();
+        assert!(colon.reason.is_none() && colon.text == "bash(git push origin:main)");
+        assert_eq!(
+            Rule::parse("write: no new files")
+                .unwrap()
+                .reason
+                .as_deref(),
+            Some("no new files")
+        );
     }
 
     #[test]
