@@ -7,6 +7,7 @@ fn app() -> App {
             mode: "ask".into(),
             cwd: "/work".into(),
             context_window: Some(1_000_000),
+            price: Some([4.0, 20.0, 0.2]),
         },
         60,
         24,
@@ -340,7 +341,7 @@ fn footer_shows_mode_model_context_and_cache() {
     let wide = plain(app.frame().lines.last().unwrap());
     assert!(wide.starts_with("ask · shift+tab mode · /help"), "{wide}");
     assert!(
-        footer.ends_with("claude-opus-5-5 · 4.1% context · cache 75%"),
+        footer.ends_with("claude-opus-5-5 · 4.1% context · cache 75% · $0.07"),
         "{footer}"
     );
 }

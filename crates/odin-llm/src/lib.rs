@@ -127,7 +127,7 @@ impl Provider {
 }
 
 /// What Odin knows about a model. Unknown models get conservative defaults.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ModelInfo {
     pub id: &'static str,
     pub context_window: u64,
@@ -135,34 +135,63 @@ pub struct ModelInfo {
     pub max_output: Option<u32>,
     /// Accepts `thinking: {type: "adaptive"}` and `output_config.effort`.
     pub adaptive_thinking: bool,
+    /// US dollars per million tokens, when known.
+    pub price: Option<Price>,
+}
+
+/// Dollars per million tokens. Cache writes (5-minute TTL) cost 1.25 times
+/// `input` (claude-api skill, `shared/prompt-caching.md`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Price {
+    pub input: f64,
+    pub output: f64,
+    pub cache_read: f64,
 }
 
 /// Source: the `claude-api` skill model table (cached 2026-09-25); see
 /// `docs/research_notes/Odin agent harness design/anthropic_api_constraints.md`.
+/// Prices: the same skill, `shared/models.md` (read 2026-11-22). Haiku 4.5:
+/// 64K output from that table; its price is not stated there.
 const KNOWN_MODELS: &[ModelInfo] = &[
     ModelInfo {
         id: "claude-opus-5-5",
         context_window: 1_000_000,
         max_output: Some(128_000),
         adaptive_thinking: true,
+        price: Some(Price {
+            input: 4.0,
+            output: 20.0,
+            cache_read: 0.20,
+        }),
     },
     ModelInfo {
         id: "claude-sonnet-5-5",
         context_window: 1_000_000,
         max_output: Some(128_000),
         adaptive_thinking: true,
+        price: Some(Price {
+            input: 2.0,
+            output: 10.0,
+            cache_read: 0.20,
+        }),
     },
     ModelInfo {
         id: "claude-fable-5-1",
         context_window: 1_000_000,
         max_output: Some(128_000),
         adaptive_thinking: true,
+        price: Some(Price {
+            input: 10.0,
+            output: 50.0,
+            cache_read: 0.25,
+        }),
     },
     ModelInfo {
         id: "claude-haiku-4-5",
         context_window: 200_000,
-        max_output: None,
+        max_output: Some(64_000),
         adaptive_thinking: false,
+        price: None,
     },
 ];
 

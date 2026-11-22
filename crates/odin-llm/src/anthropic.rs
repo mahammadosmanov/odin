@@ -711,6 +711,6 @@ data: {"type":"message_stop"}
             !body.contains("thinking") && !body.contains("effort"),
             "{body}"
         );
-        assert!(body.contains(r#""max_tokens":16000"#));
+        assert!(body.contains(r#""max_tokens":64000"#));
     }
 }

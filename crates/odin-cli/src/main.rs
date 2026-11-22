@@ -220,6 +220,9 @@ async fn tui(common: Common) -> Result<ExitCode, String> {
     };
     let config = odin_tui::Config {
         context_window: odin_llm::model_info(&model).map(|info| info.context_window),
+        price: odin_llm::model_info(&model)
+            .and_then(|info| info.price)
+            .map(|price| [price.input, price.output, price.cache_read]),
         model: model.clone(),
         mode: engine.mode().name().to_owned(),
         cwd: shown_cwd,

@@ -19,6 +19,9 @@ pub struct Config {
     pub cwd: String,
     /// Context window of the model in tokens, when known.
     pub context_window: Option<u64>,
+    /// Dollars per million tokens: input, output, cache read. Cache writes
+    /// cost 1.25 × input.
+    pub price: Option<[f64; 3]>,
 }
 
 const MODES: &[&str] = &["ask", "accept-edits", "read-only"];
@@ -568,6 +571,15 @@ impl App {
             self.total.input_tokens + self.total.cache_read_tokens + self.total.cache_write_tokens;
         if let Some(hit) = (self.total.cache_read_tokens * 100).checked_div(input) {
             right.push_str(&format!(" · cache {hit}%"));
+        }
+        if let Some([input, output, cache_read]) = self.config.price {
+            let usage = &self.total;
+            let cost = (usage.input_tokens as f64 * input
+                + usage.cache_write_tokens as f64 * input * 1.25
+                + usage.cache_read_tokens as f64 * cache_read
+                + usage.output_tokens as f64 * output)
+                / 1_000_000.0;
+            right.push_str(&format!(" · ${cost:.2}"));
         }
         let full = format!("{left}{DIM}{hint}{RESET}");
         for (left, right) in [
