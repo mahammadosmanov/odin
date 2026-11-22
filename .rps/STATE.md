@@ -34,7 +34,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 - M2 done so far: in-process protocol server, inline TUI, live tool output,
   cost/context/cache footer, `@` mentions, notifications, resume/continue.
   `odin --resume` picker. Open: fullscreen mode.
-- M3: `odin eval` (pass@k, pass^k), 3 starter tasks in `evals/`,
+- M3: `odin eval` (pass@k, pass^k), 6 starter tasks in `evals/`,
   `scripts/check-budgets.sh`. `--bash-only` control run, `--replay SESSION` (logged answers, no
   model call; eval trials log sessions).
 - M4: macOS Seatbelt for bash, secret-env scrubbing, `/undo`, audit
@@ -56,8 +56,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 
 ## Verification evidence
 
-- 2026-11-22, after commit 159b6e4: `cargo fmt --check` OK; `cargo clippy
-  --all-targets -- -D warnings` OK; `cargo test` 121 passed. macOS arm64.
+- 2026-11-22, after commit a658ac3: `cargo fmt --check` OK; `cargo clippy
+  --all-targets -- -D warnings` OK; `cargo test` 127 passed. macOS arm64.
   Budgets: binary 11.0 MB (after MCP HTTP), `--version` 3.4 ms / 7.1 MB
   (7.3-8.6 ms on 2026-11-22 under load average 8; the commit before MCP
   HTTP measured the same, so the change did not slow startup).
