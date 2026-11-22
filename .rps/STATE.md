@@ -87,7 +87,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 
 ## Next safe action
 
-Next candidates (sourced, verifiable on macOS): Draupnir schedules (M7). Owner check when awake:
+Next candidates (sourced, verifiable on macOS): none large; M2-M7 open items
+need the owner (real runs, daily use) or Linux. Owner check when awake:
 `cargo build --release`, run `target/release/odin` in a test folder with
 `ANTHROPIC_API_KEY` set; `odin eval evals -k 3` gives a first baseline (costs
 money).

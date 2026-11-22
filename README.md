@@ -62,6 +62,19 @@ ANTHROPIC_API_KEY=... target/release/odin
   calls; `--model` needed), `ollama` (`--model` needed). OpenAI-family
   providers also get `apply_patch` (the V4A patch format OpenAI models know).
 
+Scheduled runs: Odin has no daemon; use the OS scheduler with `odin exec`.
+For example, a crontab line for every weekday at 09:00:
+
+```
+0 9 * * 1-5  cd ~/code/app && odin exec --worktree --allow 'bash(cargo test*)' "Run the tests and fix what fails" >> ~/odin-cron.log 2>&1
+```
+
+`exec` cannot ask, so anything not allowed by the mode or a rule is refused;
+`--worktree` keeps the run off your checkout. cron starts with a minimal
+environment, so the API key must come from somewhere cron can read (for
+example a wrapper script that reads it from the macOS keychain with
+`security find-generic-password -w`), not from your shell profile.
+
 Skills (Agent Skills `SKILL.md` folders) are read from the project's
 `.odin/skills`, `.agents/skills`, `.claude/skills` and the same folders in
 your home (plus `~/.codex/skills`). The model sees their names and loads a
