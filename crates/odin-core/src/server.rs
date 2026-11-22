@@ -10,12 +10,17 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::{Client, Engine, Error, Mode, Thread};
 
+/// Threads compact by themselves when a model call used this share of the
+/// context window.
+const AUTO_COMPACT_PERCENT: u64 = 85;
+
 /// Runs turns for the `ops` a client sends until it hangs up. Events go to
-/// `events`. `new_thread` makes the thread for [`Op::NewThread`].
+/// `events`. `new_thread` makes the thread for [`Op::NewThread`] (`None`) and
+/// for compaction (`Some((old thread id, summary))`).
 pub async fn serve(
     engine: &Engine,
     mut thread: Thread,
-    mut new_thread: impl FnMut() -> Result<Thread, Error>,
+    mut new_thread: impl FnMut(Option<(&str, &str)>) -> Result<Thread, Error>,
     mut ops: mpsc::UnboundedReceiver<Op>,
     events: mpsc::UnboundedSender<Event>,
 ) {
@@ -36,8 +41,14 @@ pub async fn serve(
             None => match ops.recv().await {
                 None => return,
                 Some(Op::Send { text } | Op::Queue { text }) => text,
+                Some(Op::Compact) => {
+                    if let Some(next) = compact(engine, &thread, &mut new_thread, &say).await {
+                        thread = next;
+                    }
+                    continue;
+                }
                 Some(Op::NewThread) => {
-                    match new_thread() {
+                    match new_thread(None) {
                         Ok(next) => {
                             thread = next;
                             say(Event::ThreadStarted {
@@ -109,35 +120,51 @@ pub async fn serve(
             events: events.clone(),
             shared: Arc::clone(&shared),
         };
-        let turn = engine.run_turn(&mut thread, &text, &mut client, interrupt);
-        tokio::pin!(turn);
         let mut hung_up = false;
-        let result = loop {
-            tokio::select! {
-                result = &mut turn => break result,
-                op = ops.recv(), if !hung_up => match op {
-                    Some(Op::Send { text }) => lock(&shared).steer.push(text),
-                    Some(Op::Queue { text }) => queue.push_back(text),
-                    Some(Op::Interrupt) | None => {
-                        hung_up |= op.is_none();
-                        if let Some(stop) = stop.take() {
-                            let _ = stop.send(());
+        let result = {
+            let turn = engine.run_turn(&mut thread, &text, &mut client, interrupt);
+            tokio::pin!(turn);
+            loop {
+                tokio::select! {
+                    result = &mut turn => break result,
+                    op = ops.recv(), if !hung_up => match op {
+                        Some(Op::Send { text }) => lock(&shared).steer.push(text),
+                        Some(Op::Queue { text }) => queue.push_back(text),
+                        Some(Op::Interrupt) | None => {
+                            hung_up |= op.is_none();
+                            if let Some(stop) = stop.take() {
+                                let _ = stop.send(());
+                            }
                         }
-                    }
-                    Some(Op::Approve { call_id, answer }) => {
-                        if let Some(reply) = lock(&shared).approvals.remove(&call_id) {
-                            let _ = reply.send(answer);
+                        Some(Op::Approve { call_id, answer }) => {
+                            if let Some(reply) = lock(&shared).approvals.remove(&call_id) {
+                                let _ = reply.send(answer);
+                            }
                         }
-                    }
-                    Some(Op::SetMode { mode }) => set_mode(engine, &mode, &say),
-                    Some(Op::NewThread | Op::Undo) => say(Event::Error {
-                        message: "a turn is running; interrupt it first".into(),
-                    }),
-                },
+                        Some(Op::SetMode { mode }) => set_mode(engine, &mode, &say),
+                        Some(Op::NewThread | Op::Undo | Op::Compact) => say(Event::Error {
+                            message: "a turn is running; interrupt it first".into(),
+                        }),
+                    },
+                }
             }
         };
         if hung_up {
             return;
+        }
+        let window =
+            odin_llm::model_info(engine.provider().model()).map(|info| info.context_window);
+        let used = std::mem::take(&mut lock(&shared).context);
+        if result.is_ok()
+            && let Some(window) = window
+            && used * 100 >= window * AUTO_COMPACT_PERCENT
+        {
+            say(Event::Notice {
+                message: format!("Context is {}% full; compacting.", used * 100 / window),
+            });
+            if let Some(next) = compact(engine, &thread, &mut new_thread, &say).await {
+                thread = next;
+            }
         }
         let mut shared = lock(&shared);
         shared.approvals.clear();
@@ -155,6 +182,47 @@ pub async fn serve(
     }
 }
 
+/// Summarizes `thread` and returns the new thread that starts with the
+/// summary; reports errors and returns `None` (the old thread stays).
+async fn compact(
+    engine: &Engine,
+    thread: &Thread,
+    new_thread: &mut impl FnMut(Option<(&str, &str)>) -> Result<Thread, Error>,
+    say: &impl Fn(Event),
+) -> Option<Thread> {
+    if thread.messages.is_empty() {
+        say(Event::Notice {
+            message: "Nothing to compact.".into(),
+        });
+        return None;
+    }
+    let result = match engine.summarize(thread).await {
+        Ok((summary, usage)) => {
+            say(Event::Usage { usage });
+            new_thread(Some((&thread.id, &summary))).map(|next| (next, summary))
+        }
+        Err(error) => Err(error),
+    };
+    match result {
+        Ok((next, summary)) => {
+            say(Event::Notice {
+                message: format!("Compacted into a new session. Summary:\n{summary}"),
+            });
+            say(Event::ThreadStarted {
+                thread_id: next.id.clone(),
+                items: Vec::new(),
+            });
+            Some(next)
+        }
+        Err(error) => {
+            say(Event::Error {
+                message: format!("compaction failed: {error}"),
+            });
+            None
+        }
+    }
+}
+
 fn set_mode(engine: &Engine, name: &str, say: &impl Fn(Event)) {
     match Mode::parse(name) {
         Some(mode) => engine.set_mode(mode),
@@ -167,6 +235,8 @@ fn set_mode(engine: &Engine, name: &str, say: &impl Fn(Event)) {
 #[derive(Default)]
 struct Shared {
     steer: Vec<String>,
+    /// Tokens in the latest model call (about the context size).
+    context: u64,
     approvals: HashMap<String, oneshot::Sender<Answer>>,
 }
 
@@ -182,6 +252,12 @@ struct Channel {
 
 impl Client for Channel {
     fn event(&mut self, event: Event) {
+        if let Event::Usage { usage } = &event {
+            lock(&self.shared).context = usage.input_tokens
+                + usage.cache_read_tokens
+                + usage.cache_write_tokens
+                + usage.output_tokens;
+        }
         let _ = self.events.send(event);
     }
 

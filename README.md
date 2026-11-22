@@ -41,7 +41,7 @@ skill with the `skill` tool when it needs one.
 | y / a / n | approve once / approve this exact action for the session / deny |
 | Ctrl+C | stop, then clear the input, then quit |
 
-Commands: `/help`, `/mode [name]`, `/new`, `/undo` (restore files that write/edit changed in the last turn that changed any; shell commands are not undone), `/quit`.
+Commands: `/help`, `/mode [name]`, `/new`, `/undo` (restore files that write/edit changed in the last turn that changed any; shell commands are not undone), `/compact` (continue in a new session that starts from a summary; also automatic at 85% of the context window), `/quit`.
 
 ## Safety defaults
 

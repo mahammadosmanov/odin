@@ -275,8 +275,13 @@ async fn tui(common: Common) -> Result<ExitCode, String> {
         root: cwd.clone(),
         sandbox,
     };
-    let new_thread = || {
-        let mut thread = Thread::new(cwd.clone(), &model, data.as_deref())?;
+    let new_thread = |handoff: Option<(&str, &str)>| {
+        let mut thread = match handoff {
+            Some((from, summary)) => {
+                Thread::handoff(cwd.clone(), &model, data.as_deref(), from, summary)?
+            }
+            None => Thread::new(cwd.clone(), &model, data.as_deref())?,
+        };
         thread.scrub_env(secret_vars.clone());
         thread.set_sandbox(sandbox);
         Ok(thread)

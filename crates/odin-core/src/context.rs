@@ -85,6 +85,7 @@ pub fn strip_preamble(text: &str) -> &str {
     for (open, close) in [
         ("\n<project_instructions>\n", "</project_instructions>"),
         ("\n<skills>\n", "</skills>"),
+        ("\n\n<handoff", "</handoff>"),
     ] {
         if let Some(inner) = rest.strip_prefix(open) {
             match inner.split_once(close) {
@@ -92,6 +93,9 @@ pub fn strip_preamble(text: &str) -> &str {
                 None => return text,
             }
         }
+    }
+    if rest.is_empty() {
+        return rest;
     }
     rest.strip_prefix("\n\n").unwrap_or(text)
 }

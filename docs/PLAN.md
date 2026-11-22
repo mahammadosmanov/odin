@@ -272,6 +272,13 @@ skill loading. Each tool declares:
 Compaction never edits the log; it appends a `compaction` item that tells the
 request assembler which range to replace.
 
+Built so far (2026-11-22): step 3 only. `/compact`, and automatically when a
+model call used 85% of the context window: the model writes a handoff
+summary (the request extends the old thread, so it reads from the cache),
+and a new thread starts with the preamble plus the summary. No log is
+edited. Steps 1–2 wait for the provider rules on edited history
+(preserved thinking) to be tested with a real key.
+
 ### 4.8 Heimdall — permissions and sandbox
 
 Two separate axes [Notes: claude_code_and_codex §5]:

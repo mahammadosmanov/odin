@@ -63,7 +63,7 @@ const HELP: &[&str] = &[
     "ctrl+j or shift+enter newline · up/down history · esc stop the turn",
     "shift+tab cycle mode (ask → accept-edits → read-only) · ctrl+c clear, then quit",
     "approvals: y allow once · a allow this exact action for the session · n deny",
-    "/mode [name] · /new (new session) · /undo (restore files from the last change) · /help · /quit",
+    "/mode [name] · /new (new session) · /undo (restore files from the last change) · /compact (continue from a summary) · /help · /quit",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -556,6 +556,13 @@ impl App {
                 self.total = Usage::default();
                 self.context = 0;
                 self.note(DIM, "── new session ──");
+            }
+            "compact" if self.running() => {
+                self.note(WARN, "A turn is running. Press esc first.");
+            }
+            "compact" => {
+                self.note(DIM, "Summarizing the session…");
+                self.ops.push(Op::Compact);
             }
             "undo" if self.running() => self.note(WARN, "A turn is running. Press esc first."),
             "undo" => self.ops.push(Op::Undo),

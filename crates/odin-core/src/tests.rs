@@ -359,7 +359,12 @@ where
     let server = serve(
         engine,
         thread,
-        || Err(Error::Session("no new threads in tests".into())),
+        |handoff: Option<(&str, &str)>| match handoff {
+            Some((from, summary)) => {
+                Thread::handoff(std::env::temp_dir(), "test", None, from, summary)
+            }
+            None => Err(Error::Session("no new threads in tests".into())),
+        },
         ops_rx,
         events_tx,
     );
@@ -626,4 +631,43 @@ async fn undo_restores_files_and_tells_the_model() {
         text.starts_with("[The user undid your last file changes") && text.ends_with("\n\nnext"),
         "{text}"
     );
+}
+
+#[tokio::test]
+async fn compact_continues_from_a_summary() {
+    use odin_protocol::Op;
+    let s = setup();
+    let engine = engine(
+        vec![
+            Response::text("first answer"),
+            Response::text("SUMMARY: user wants X"),
+            Response::text("continuing"),
+        ],
+        &s.cwd,
+        Mode::Ask,
+        &[],
+    );
+    let thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    let first_id = thread.id.clone();
+    serve_with(&engine, thread, |ops, mut events| async move {
+        ops.send(Op::Send { text: "do X".into() }).unwrap();
+        until(&mut events, turn_end).await;
+        ops.send(Op::Compact).unwrap();
+        let seen = until(&mut events, |event| matches!(event, Event::ThreadStarted { .. })).await;
+        assert!(matches!(seen.last(), Some(Event::ThreadStarted { thread_id, .. }) if *thread_id != first_id));
+        ops.send(Op::Send { text: "go on".into() }).unwrap();
+        until(&mut events, turn_end).await;
+    })
+    .await;
+    let sent = requests(&engine);
+    // The summary request extends the old thread (cache-friendly).
+    assert_eq!(sent[1].len(), 3);
+    assert!(sent[1][2].text().starts_with("Stop the task here."));
+    // The new thread starts with the summary, then the user's text.
+    assert_eq!(sent[2].len(), 1);
+    let first = &sent[2][0];
+    assert!(
+        first.text().contains("<handoff from=") && first.text().contains("SUMMARY: user wants X")
+    );
+    assert!(first.text().ends_with("go on"));
 }

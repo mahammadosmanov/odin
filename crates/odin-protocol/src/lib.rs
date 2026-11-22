@@ -276,6 +276,9 @@ pub enum Op {
     SetMode { mode: String },
     /// Starts a new thread (only between turns).
     NewThread,
+    /// Summarizes the thread and continues in a new thread that starts with
+    /// the summary (only between turns).
+    Compact,
     /// Restores files that write and edit changed in the latest turn that
     /// changed any (only between turns). Shell commands are not undone.
     Undo,

@@ -26,6 +26,10 @@ use session::{Entry, SessionLog};
 /// Odin's built-in system prompt ("Words of the High One").
 pub const SYSTEM_PROMPT: &str = include_str!("havamal.md");
 
+/// The request for a handoff summary (compaction ladder step 3,
+/// `docs/PLAN.md` §4.7).
+const SUMMARY_PROMPT: &str = "Stop the task here. Do not call tools. Write a handoff summary of this whole conversation so that a new session can continue the work without it: the user's goals and constraints, decisions made and why, files changed and their current state, commands and results that matter, open problems, and the exact next steps. Quote exact names, paths, commands, and values. Reply with the summary only.";
+
 /// Default limit of model calls in one turn.
 pub const DEFAULT_MAX_ROUNDS: usize = 100;
 
@@ -94,6 +98,52 @@ impl Engine {
         self.guard
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Asks the model for a handoff summary of `thread` (no tools run). The
+    /// request reuses the thread's prompt prefix, so it reads from the cache.
+    pub async fn summarize(&self, thread: &Thread) -> Result<(String, Usage), Error> {
+        let mut messages = thread.messages.clone();
+        if let Some(last) = messages.last()
+            && last.role == Role::Assistant
+        {
+            let open: Vec<Part> = last
+                .tool_calls()
+                .map(|call| {
+                    result_part(
+                        call.id,
+                        Output::error("Not run: the session is being summarized."),
+                    )
+                })
+                .collect();
+            if !open.is_empty() {
+                messages.push(Message {
+                    role: Role::User,
+                    content: open,
+                });
+            }
+        }
+        let ask = Part::Text {
+            text: SUMMARY_PROMPT.into(),
+        };
+        match messages.last_mut() {
+            Some(last) if last.role == Role::User => last.content.push(ask),
+            _ => messages.push(Message {
+                role: Role::User,
+                content: vec![ask],
+            }),
+        }
+        let request = Request {
+            system: &self.system,
+            messages: &messages,
+            tools: &self.tool_specs,
+        };
+        let response = self.provider.stream(&request, &mut |_| {}).await?;
+        let text = response.message.text();
+        if text.trim().is_empty() {
+            return Err(Error::Session("the model returned no summary".into()));
+        }
+        Ok((text, response.usage))
     }
 
     /// Runs one user turn to the end and returns why it stopped. When
@@ -589,6 +639,24 @@ impl Thread {
         Ok(thread)
     }
 
+    /// A new thread that continues from a summary of an earlier one: its
+    /// first message is the preamble plus the summary.
+    pub fn handoff(
+        cwd: PathBuf,
+        model: &str,
+        data_dir: Option<&Path>,
+        from: &str,
+        summary: &str,
+    ) -> Result<Self, Error> {
+        let mut thread = Self::new(cwd, model, data_dir)?;
+        let text = format!(
+            "{}\n\n<handoff from=\"{from}\">\nThis session continues an earlier one. Summary of it:\n\n{summary}\n</handoff>",
+            preamble(&thread.cwd)
+        );
+        thread.push(Message::user_text(text))?;
+        Ok(thread)
+    }
+
     /// Restores files changed by write and edit in the latest turn that
     /// changed any; returns their paths.
     pub fn undo(&self) -> std::io::Result<Vec<PathBuf>> {
@@ -633,9 +701,15 @@ impl Thread {
         for (index, message) in self.messages.iter().enumerate() {
             for part in &message.content {
                 items.push(match (message.role, part) {
-                    (Role::User, Part::Text { text }) if index == 0 => Item::UserMessage {
-                        text: strip_preamble(text).to_owned(),
-                    },
+                    (Role::User, Part::Text { text }) if index == 0 => {
+                        let own = strip_preamble(text);
+                        if own.is_empty() {
+                            continue;
+                        }
+                        Item::UserMessage {
+                            text: own.to_owned(),
+                        }
+                    }
                     (Role::User, Part::Text { text }) => Item::UserMessage { text: text.clone() },
                     (Role::Assistant, Part::Text { text }) => {
                         Item::AgentMessage { text: text.clone() }
