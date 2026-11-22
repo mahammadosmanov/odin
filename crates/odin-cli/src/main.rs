@@ -115,8 +115,9 @@ struct Common {
     /// Deny rule; deny always wins. Repeatable.
     #[arg(long = "deny", value_name = "RULE")]
     deny: Vec<String>,
-    /// Continue a session: its id or the path of its log file.
-    #[arg(long, conflicts_with = "continue_last")]
+    /// Continue a session: its id or the path of its log file. Without a
+    /// value: pick from a numbered list of recent sessions.
+    #[arg(long, conflicts_with = "continue_last", num_args = 0..=1, default_missing_value = "")]
     resume: Option<String>,
     /// Continue the most recent session in this directory.
     #[arg(long = "continue")]
@@ -169,6 +170,7 @@ impl Common {
         let sandbox = self.sandbox()?;
         let data = (!self.no_log).then(data_dir);
         let resume = match (&self.resume, self.continue_last) {
+            (Some(target), _) if target.is_empty() => Some(pick_session()?),
             (Some(target), _) if target.ends_with(".jsonl") => Some(PathBuf::from(target)),
             (Some(id), _) => Some(data_dir().join("sessions").join(format!("{id}.jsonl"))),
             (None, true) => Some(
@@ -596,6 +598,52 @@ fn stop_label(stop: &StopReason) -> String {
 
 /// Lists recent sessions, newest first (ids sort by time).
 fn sessions(limit: usize) -> Result<ExitCode, String> {
+    let found = recent_sessions(limit);
+    if found.is_empty() {
+        println!(
+            "No sessions yet ({}).",
+            data_dir().join("sessions").display()
+        );
+    }
+    for session in found {
+        println!("{}", session.1);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Asks which recent session to continue; returns its log path.
+fn pick_session() -> Result<PathBuf, String> {
+    use std::io::{BufRead, IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        return Err("--resume without an id needs a terminal; pass a session id".into());
+    }
+    let found = recent_sessions(20);
+    if found.is_empty() {
+        return Err("no sessions to resume".into());
+    }
+    for (number, (_, line)) in found.iter().enumerate() {
+        eprintln!("{:>2}. {line}", number + 1);
+    }
+    eprint!("Resume which session? [1-{}] ", found.len());
+    let _ = std::io::stderr().flush();
+    let mut answer = String::new();
+    std::io::stdin()
+        .lock()
+        .read_line(&mut answer)
+        .map_err(|error| error.to_string())?;
+    let number: usize = answer
+        .trim()
+        .parse()
+        .map_err(|_| format!("not a number: `{}`", answer.trim()))?;
+    found
+        .into_iter()
+        .nth(number.wrapping_sub(1))
+        .map(|(path, _)| path)
+        .ok_or_else(|| format!("no session number {number}"))
+}
+
+/// Up to `limit` sessions, newest first: (log path, two-line summary).
+fn recent_sessions(limit: usize) -> Vec<(PathBuf, String)> {
     let dir = data_dir().join("sessions");
     let mut files: Vec<PathBuf> = match std::fs::read_dir(&dir) {
         Ok(entries) => entries
@@ -605,11 +653,8 @@ fn sessions(limit: usize) -> Result<ExitCode, String> {
             .collect(),
         Err(_) => Vec::new(),
     };
-    if files.is_empty() {
-        println!("No sessions yet ({}).", dir.display());
-        return Ok(ExitCode::SUCCESS);
-    }
     files.sort();
+    let mut found = Vec::new();
     for path in files.iter().rev().take(limit) {
         let Ok((_, entries)) = SessionLog::open(path.clone()) else {
             continue;
@@ -633,7 +678,7 @@ fn sessions(limit: usize) -> Result<ExitCode, String> {
             .file_stem()
             .and_then(|stem| stem.to_str())
             .unwrap_or("?");
-        println!("{id}  {model}  {cwd}\n    {prompt}");
+        found.push((path.clone(), format!("{id}  {model}  {cwd}\n    {prompt}")));
     }
-    Ok(ExitCode::SUCCESS)
+    found
 }

@@ -18,7 +18,8 @@ ANTHROPIC_API_KEY=... target/release/odin
 - `odin` starts the terminal UI in the current directory.
 - `odin exec "prompt"` runs one turn without a UI (`--json` for events).
 - `odin --continue` resumes the newest session in this directory;
-  `odin --resume <id>` resumes a given one; `odin sessions` lists them.
+  `odin --resume <id>` resumes a given one; `odin --resume` alone shows a
+  numbered list to pick from; `odin sessions` lists them.
 - `odin eval evals -k 3` runs the eval tasks in `evals/` three times each
   and prints pass@1, pass@k, and pass^k (calls the model; costs money).
 - Providers: `--provider anthropic` (default when `ANTHROPIC_API_KEY` is
