@@ -2,7 +2,7 @@
 
 Updated: 2026-11-22
 RPS protocol: `.rps/PROTOCOL.md` (starter 0.1.0)
-Stage: implementation (M0 + M1 done; M2 terminal UI in progress, inline UI working)
+Stage: implementation (M0, M1 done; M2 inline UI usable; M4 safety started)
 Profile: P1 (provisional: personal tool, one owner, no external users)
 
 ## Product and current objective
@@ -31,31 +31,29 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` ย
 
 ## Active work
 
-- Change: M2 terminal UI. Done: engine interrupt/steer/queue, session
-  approvals, live mode changes, in-process protocol server (`serve`),
-  `odin-tui` inline renderer + editor + app, `odin` starts the TUI,
-  `--resume`/`--continue` with history replay.
-- Open in M2: fullscreen mode, cost in footer (needs a price table with a
-  source), session picker, `@` file mentions, notifications, owner check.
-- Workspace/branch/commit: `main`, local only (no remote).
-- Crates: odin-protocol, odin-llm, odin-tools, odin-core, odin-tui, odin-cli.
-- Uncommitted or parallel work: see `git status`.
+- M2 done so far: in-process protocol server, inline TUI (renderer, editor,
+  Markdown, approvals with diffs, steer/queue/interrupt), live tool output,
+  cost/context/cache footer, `@` file mentions, unfocused notifications,
+  `--resume`/`--continue` with history.
+- M2 open: fullscreen mode, session picker.
+- M4 done so far: macOS Seatbelt sandbox for bash (sandboxed commands skip
+  approval; `outside_sandbox` asks), secret-named env vars removed from tool
+  processes, `/undo` for write/edit changes.
+- M4 open: Linux bubblewrap, egress proxy with domain allowlist, audit log.
+- Workspace: `main`, local only (no remote). Crates: odin-protocol, odin-llm,
+  odin-tools, odin-core, odin-tui, odin-cli.
 
 ## Verification evidence
 
-- 2026-11-22, after commit a73d129: `cargo fmt --check` OK; `cargo clippy
-  --all-targets -- -D warnings` OK; `cargo test` 87 passed (protocol 4,
-  llm 22, tools 10, core 23, tui 24, cli e2e 4). macOS arm64, rustc 1.98.1.
-- TUI smoke test in the app's terminal panel (real terminal emulator) through
-  a PTY driver and a local fake Anthropic server (scratch files in
-  `/tmp/odin-bench/tui/`, not in the repo): streaming, steer delivered after
-  tool results, bash approval, edit diff + deny (file unchanged), Esc
-  interrupt (turn logged as `interrupted`), `/quit` with resume hint. Request N
-  stayed a byte prefix of request N+1.
-- Quality targets measured (release, 120ร—40 PTY): Q2 p95 4.9 ms; Q3 11.5 MB;
-  Q4 7.5 MB; Q5 0 full clears; Q9 round-trip test. Details: `docs/PLAN.md` ยง7.
-- Not run: any real provider call (no keys used by design); Linux build;
-  iTerm2/Ghostty/tmux/Zellij; resize in a real terminal (unit-tested only).
+- 2026-11-22, after commit c9c628c: `cargo fmt --check` OK; `cargo clippy
+  --all-targets -- -D warnings` OK; `cargo test` 97 passed. macOS arm64.
+- Sandbox: tool and e2e tests show writes outside the workspace, `.git`
+  writes, and network fail inside it; a planted `*_TOKEN` variable never
+  reaches the command or the model request.
+- TUI smoke test in a real terminal emulator (earlier, commit 18923e9) and
+  measured Q2 p95 4.9 ms, Q3 11.5 MB, Q4 7.5 MB, Q5 0 full clears.
+- Not run: real provider calls (no keys by design); Linux; iTerm2/Ghostty/
+  tmux/Zellij; real-terminal resize.
 
 ## Blockers / unknowns / risks
 
@@ -65,8 +63,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` ย
 
 ## Next safe action
 
-M2 next step: fullscreen mode behind the same app state (alternate screen,
-own scrolling, in-app search), or first `@` file mentions and the session
-picker. Owner check when awake: build (`cargo build --release`), then run
-`target/release/odin` in a test folder with `ANTHROPIC_API_KEY` set, and
-report anything that feels wrong (keys, colors, scrollback, approvals).
+Next: M3 eval runner on scripted tasks (task format, repeated trials,
+pass@k / pass^k) so the owner can run a real baseline; or M5 skills index.
+Owner check when awake: `cargo build --release`, then run
+`target/release/odin` in a test folder with `ANTHROPIC_API_KEY` set.
