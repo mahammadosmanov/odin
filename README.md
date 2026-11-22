@@ -1,7 +1,8 @@
 # Odin
 
-A fast, small AI agent harness in Rust: an agent loop with nine tools (read,
-write, edit, bash, grep, glob, skill, plan, and raven, a read-only helper agent), a
+A fast, small AI agent harness in Rust: an agent loop with ten tools (read,
+write, edit, bash, grep, glob, skill, plan, question, and raven, a read-only
+helper agent), a
 permission guard, an OS sandbox, append-only session logs, MCP, hooks, a
 headless mode, and an inline terminal UI. Status: early (milestones M2-M5 in
 progress, M7 started; see `docs/PLAN.md`). Local use only; nothing is published.
@@ -42,7 +43,9 @@ ANTHROPIC_API_KEY=... target/release/odin
   features.json and commits after each session.
 - `odin serve` runs the engine for another program: one JSON op per line
   on stdin (`{"op": "send", "text": "..."}`, `interrupt`, `aside`, `unqueue`, `approve`
-  with `call_id` and `answer`, `set_mode`, `new_thread`, `compact`, `undo`),
+  with `call_id` and `answer`, `answer` with `call_id` and `text` (the reply
+  to a `question` event; `null` if no one can answer), `set_mode`,
+  `new_thread`, `compact`, `undo`),
   one JSON event per line on stdout. Types: `crates/odin-protocol/src/lib.rs`;
   `odin schema` prints their JSON Schema for generating client types.
   `odin serve --socket PATH` serves on a Unix socket (mode 0600) instead:
@@ -167,6 +170,7 @@ and dim stay), per no-color.org.
 | Ctrl+Y | paste back the text Ctrl+W, Ctrl+U, or Ctrl+K deleted last |
 | Ctrl+R | replace the input with the newest older prompt that contains it; again for older |
 | Shift+Tab | approval mode: ask → accept-edits → read-only |
+| Enter (after `? question`) | answer the model's question; a number picks a suggested answer. The turn waits for you with no time limit |
 | y / a / n | approve once / approve this exact action for the session / deny |
 | Ctrl+C | stop, then clear the input (Up brings it back), then quit |
 

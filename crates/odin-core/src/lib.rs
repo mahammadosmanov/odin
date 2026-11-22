@@ -10,6 +10,7 @@ mod context;
 pub mod guard;
 pub mod hooks;
 mod mimir;
+mod question;
 mod raven;
 mod server;
 pub mod session;
@@ -64,6 +65,16 @@ pub trait Client: Send {
     fn steer(&mut self) -> Vec<String> {
         Vec::new()
     }
+    /// Asks the user a question from the model; the turn waits, with no
+    /// time limit. `None`: no one can answer here.
+    fn ask(
+        &mut self,
+        _call_id: &str,
+        _question: &str,
+        _options: &[String],
+    ) -> impl Future<Output = Option<String>> + Send {
+        std::future::ready(None)
+    }
 }
 
 /// The engine: one provider, the tool set, and the guard. It holds no
@@ -96,6 +107,7 @@ impl Engine {
             .map(|tool| tool.spec())
             .collect();
         tool_specs.push(raven::spec());
+        tool_specs.push(question::spec());
         tool_specs.sort_by(|a, b| a.name.cmp(&b.name));
         Self {
             provider,
@@ -690,6 +702,28 @@ impl Engine {
             let mcp_tool = self.mcp.as_ref().and_then(|mcp| mcp.tool(name));
             // A tool the model was not given (bash-only runs) is unknown.
             let offered = self.tool_specs.iter().any(|spec| spec.name == *name);
+            if offered && name == question::NAME {
+                decided(index, "allow".into());
+                let output = match question::parse(input) {
+                    Err(message) => Output::error(message),
+                    Ok((question, options)) => {
+                        let answer = tokio::select! {
+                            answer = client.ask(id, &question, &options) => Some(answer),
+                            () = &mut *interrupt => None,
+                        };
+                        match answer {
+                            None => {
+                                interrupted = true;
+                                break;
+                            }
+                            Some(Some(text)) => Output::ok(format!("The user answered: {text}")),
+                            Some(None) => Output::error(question::NO_USER),
+                        }
+                    }
+                };
+                settle(client, index, output);
+                continue;
+            }
             let tool = match (Tool::from_name(name), mcp_tool) {
                 (Some(tool), _) if offered => Runner::Tool(tool),
                 (None, _) if offered && name == raven::NAME => Runner::Raven,

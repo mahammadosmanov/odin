@@ -240,7 +240,9 @@ pub async fn serve(
                     continue;
                 }
                 // Nothing to stop or answer between turns.
-                Some(Op::Interrupt | Op::Approve { .. } | Op::Unqueue) => continue,
+                Some(Op::Interrupt | Op::Approve { .. } | Op::Answer { .. } | Op::Unqueue) => {
+                    continue;
+                }
             },
         };
 
@@ -287,6 +289,11 @@ pub async fn serve(
                                 let _ = reply.send(answer);
                             }
                         }
+                        Some(Op::Answer { call_id, text }) => {
+                            if let Some(reply) = lock(&shared).questions.remove(&call_id) {
+                                let _ = reply.send(text);
+                            }
+                        }
                         Some(Op::SetMode { mode }) => set_mode(engine, &mode, &say),
                         Some(
                             Op::NewThread
@@ -325,6 +332,7 @@ pub async fn serve(
         }
         let mut shared = lock(&shared);
         shared.approvals.clear();
+        shared.questions.clear();
         if matches!(result, Ok(StopReason::Interrupted)) {
             // The user stopped the work; do not start what they sent meanwhile.
             shared.steer.clear();
@@ -444,6 +452,7 @@ struct Shared {
     /// Tokens in the latest model call (about the context size).
     context: u64,
     approvals: HashMap<String, oneshot::Sender<Answer>>,
+    questions: HashMap<String, oneshot::Sender<Option<String>>>,
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -480,5 +489,23 @@ impl Client for Channel {
 
     fn steer(&mut self) -> Vec<String> {
         std::mem::take(&mut lock(&self.shared).steer)
+    }
+
+    fn ask(
+        &mut self,
+        call_id: &str,
+        question: &str,
+        options: &[String],
+    ) -> impl Future<Output = Option<String>> + Send {
+        let (reply, answer) = oneshot::channel();
+        lock(&self.shared)
+            .questions
+            .insert(call_id.to_owned(), reply);
+        let _ = self.events.send(Event::Question {
+            call_id: call_id.to_owned(),
+            question: question.to_owned(),
+            options: options.to_vec(),
+        });
+        async move { answer.await.ok().flatten() }
     }
 }

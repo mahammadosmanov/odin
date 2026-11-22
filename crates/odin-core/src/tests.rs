@@ -1452,3 +1452,60 @@ async fn a_turn_with_shell_commands_lists_the_files_it_changed() {
         Event::Notice { message } if message.starts_with("Changed during this turn") && message.ends_with("a.txt, b.txt"))),
         "{:?}", client.events);
 }
+
+#[tokio::test]
+async fn question_waits_for_the_answer_and_picks_nothing_itself() {
+    use odin_protocol::Op;
+    let s = setup();
+    let engine = engine(
+        vec![
+            calls(&[(
+                "q1",
+                "question",
+                json!({"question": "Which color?", "options": ["red", "blue"]}),
+            )]),
+            calls(&[("q2", "question", json!({"question": "Size?"}))]),
+            Response::text("ok"),
+        ],
+        &s.cwd,
+        Mode::ReadOnly,
+        &[],
+    );
+    let thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    serve_with(&engine, thread, |ops, mut events| async move {
+        ops.send(Op::Send { text: "go".into() }).unwrap();
+        let asked = |event: &Event| matches!(event, Event::Question { .. });
+        let seen = until(&mut events, asked).await;
+        assert_eq!(
+            seen.last(),
+            Some(&Event::Question {
+                call_id: "q1".into(),
+                question: "Which color?".into(),
+                options: vec!["red".into(), "blue".into()],
+            })
+        );
+        // No answer arrives on its own: the turn still waits.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(events.try_recv().is_err());
+        ops.send(Op::Answer {
+            call_id: "q1".into(),
+            text: Some("blue".into()),
+        })
+        .unwrap();
+        until(&mut events, asked).await;
+        ops.send(Op::Answer {
+            call_id: "q2".into(),
+            text: None,
+        })
+        .unwrap();
+        until(&mut events, turn_end).await;
+    })
+    .await;
+    let sent = requests(&engine);
+    assert_eq!(
+        results(&sent[1]),
+        vec![("q1".into(), "The user answered: blue".into(), false)]
+    );
+    let (_, text, is_error) = &results(&sent[2])[0];
+    assert!(*is_error && text.contains("No one can answer"), "{text}");
+}

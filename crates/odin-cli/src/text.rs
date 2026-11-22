@@ -146,6 +146,34 @@ impl Client for ExecClient {
         }
         std::future::ready(Answer::Deny)
     }
+
+    fn ask(
+        &mut self,
+        _call_id: &str,
+        question: &str,
+        options: &[String],
+    ) -> impl Future<Output = Option<String>> + Send {
+        if !self.ask {
+            return std::future::ready(None);
+        }
+        self.end_line();
+        println!("Odin asks: {question}");
+        for (number, option) in options.iter().enumerate() {
+            println!("  {}. {option}", number + 1);
+        }
+        print!("Answer: \x07");
+        let _ = std::io::stdout().flush();
+        let mut answer = String::new();
+        if std::io::stdin().read_line(&mut answer).unwrap_or(0) == 0 {
+            return std::future::ready(None);
+        }
+        let answer = answer.trim();
+        let picked = answer
+            .parse::<usize>()
+            .ok()
+            .and_then(|number| options.get(number.wrapping_sub(1)).cloned());
+        std::future::ready(Some(picked.unwrap_or_else(|| answer.to_owned())))
+    }
 }
 
 /// The plain chat: read a line, run a turn, print it as text; `/quit` or

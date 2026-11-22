@@ -153,6 +153,8 @@ pub struct App {
     last: Block,
     running: Option<Instant>,
     approval: Option<ApprovalRequest>,
+    /// The model's open question: call id and options. Enter answers it.
+    question: Option<(String, Vec<String>)>,
     /// Text sent while a turn runs, until the engine takes it.
     pending: VecDeque<String>,
     stream: Option<Stream>,
@@ -214,6 +216,7 @@ impl App {
             last: Block::Start,
             running: None,
             approval: None,
+            question: None,
             pending: VecDeque::new(),
             stream: None,
             tools: Vec::new(),
@@ -390,6 +393,20 @@ impl App {
                     + usage.output_tokens;
             }
             Event::SubagentUsage { usage } => self.total += usage,
+            Event::Question {
+                call_id,
+                question,
+                options,
+            } => {
+                if !self.focused {
+                    self.notify = Some("Odin has a question".into());
+                }
+                self.note(BOLD, &format!("? {question}"));
+                for (number, option) in options.iter().enumerate() {
+                    self.note(DIM, &format!("  {}. {option}", number + 1));
+                }
+                self.question = Some((call_id, options));
+            }
             Event::ApprovalRequested { request } => {
                 if !self.focused {
                     self.notify = Some(format!("Odin asks: allow {}?", request.tool));
@@ -397,6 +414,7 @@ impl App {
                 self.approval = Some(request);
             }
             Event::TurnCompleted { stop, .. } => {
+                self.question = None;
                 if !self.focused {
                     self.notify = Some("Odin finished the turn".into());
                 }
@@ -663,6 +681,21 @@ impl App {
         }
         let text = self.editor.take();
         let text = self.expand_pastes(&text);
+        if let Some((call_id, options)) = self.question.take() {
+            // A number picks a suggested answer.
+            let text = text
+                .trim()
+                .parse::<usize>()
+                .ok()
+                .and_then(|number| options.get(number.wrapping_sub(1)).cloned())
+                .unwrap_or(text);
+            self.note(DIM, &format!("→ {}", first_line(&clean(&text))));
+            self.ops.push(Op::Answer {
+                call_id,
+                text: Some(text),
+            });
+            return;
+        }
         let text = self.skill_prompt(&text).unwrap_or(text);
         if let Some(path) = &self.config.history_file {
             use std::io::Write;
@@ -762,7 +795,9 @@ impl App {
                 lines.push(format!("{DIM}tab{RESET} {}", fit(&list, width - 5)));
             }
             lines.push(format!("{DIM}{}{RESET}", "─".repeat(width - 1)));
-            let placeholder = if self.running() {
+            let placeholder = if self.question.is_some() {
+                "answer the question (a number picks a suggestion)"
+            } else if self.running() {
                 "steer: type to add to the running turn"
             } else {
                 "Ask Odin"

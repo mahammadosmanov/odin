@@ -251,6 +251,14 @@ pub enum Event {
     ApprovalRequested {
         request: ApprovalRequest,
     },
+    /// The model asks the user a question (the `question` tool). The turn
+    /// waits for an [`Op::Answer`] with this call id, with no time limit.
+    Question {
+        call_id: String,
+        question: String,
+        /// Suggested answers; the user may also answer in their own words.
+        options: Vec<String>,
+    },
     Error {
         message: String,
     },
@@ -298,6 +306,11 @@ pub enum Op {
     Interrupt,
     /// Answers an [`Event::ApprovalRequested`].
     Approve { call_id: String, answer: Answer },
+    /// Answers an [`Event::Question`]; `None` means no one can answer.
+    Answer {
+        call_id: String,
+        text: Option<String>,
+    },
     /// Changes the approval mode: read-only, ask, accept-edits, or full.
     SetMode { mode: String },
     /// Starts a new thread (only between turns).
@@ -388,6 +401,11 @@ mod tests {
             Event::Error {
                 message: "boom".into(),
             },
+            Event::Question {
+                call_id: "q1".into(),
+                question: "Which?".into(),
+                options: vec!["a".into()],
+            },
             Event::ApprovalRequested {
                 request: ApprovalRequest {
                     call_id: "t1".into(),
@@ -413,6 +431,10 @@ mod tests {
         let ops = [
             Op::Send { text: "hi".into() },
             Op::Interrupt,
+            Op::Answer {
+                call_id: "q1".into(),
+                text: None,
+            },
             Op::Approve {
                 call_id: "t1".into(),
                 answer: Answer::AllowSession,

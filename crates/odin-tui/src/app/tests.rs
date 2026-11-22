@@ -679,3 +679,48 @@ fn up_takes_back_queued_text() {
     let rows: Vec<String> = app.frame().lines.iter().map(|line| plain(line)).collect();
     assert!(!rows.iter().any(|row| row.starts_with("↳")), "{rows:?}");
 }
+
+#[test]
+fn enter_answers_the_models_question() {
+    let mut app = app();
+    app.on_event(Event::TurnStarted {
+        turn_id: "1".into(),
+    });
+    app.on_event(Event::Question {
+        call_id: "q1".into(),
+        question: "Which color?".into(),
+        options: vec!["red".into(), "blue".into()],
+    });
+    let text = app.take_history().join("\n");
+    assert!(
+        text.contains("Which color?") && text.contains("2. blue"),
+        "{text}"
+    );
+    typed(&mut app, "2");
+    app.on_key(key(KeyCode::Enter));
+    app.on_event(Event::Question {
+        call_id: "q2".into(),
+        question: "Why?".into(),
+        options: vec![],
+    });
+    typed(&mut app, "because");
+    app.on_key(key(KeyCode::Enter));
+    typed(&mut app, "steer");
+    app.on_key(key(KeyCode::Enter));
+    assert_eq!(
+        app.ops,
+        vec![
+            Op::Answer {
+                call_id: "q1".into(),
+                text: Some("blue".into())
+            },
+            Op::Answer {
+                call_id: "q2".into(),
+                text: Some("because".into())
+            },
+            Op::Send {
+                text: "steer".into()
+            },
+        ]
+    );
+}

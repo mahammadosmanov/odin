@@ -187,6 +187,8 @@ async fn bridge(common: Common, out: Out) {
                                     {"optionId": "reject-once", "name": "Deny", "kind": "reject_once"}
                                 ]}}));
                     }
+                    // ACP v1 has no way to ask the user a free question here.
+                    Event::Question { call_id, .. } => session.send(Op::Answer { call_id, text: None }),
                     Event::TurnCompleted { stop, .. } => {
                         if let Some(id) = session.prompt.take() {
                             reply(&out, id, json!({"stopReason": stop_reason(&stop, session.cancelled)}));
