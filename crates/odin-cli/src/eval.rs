@@ -69,6 +69,8 @@ pub struct Settings {
     pub bash_only: bool,
     /// Where session logs go (none: no logs).
     pub data: Option<PathBuf>,
+    /// No new trial starts once the estimated spend reaches this (USD).
+    pub max_cost: Option<f64>,
 }
 
 /// Runs every task under `paths` (a task folder, or a folder of them).
@@ -81,6 +83,10 @@ pub async fn run(
     if tasks.is_empty() {
         return Err("no tasks found (a task is a folder with task.json)".into());
     }
+    if let Some(cap) = settings.max_cost {
+        crate::text::Budget::new(make_provider()?.model(), cap)?;
+    }
+    let mut spent = 0.0;
     let mut all_passed = true;
     let mut summary = Vec::new();
     for dir in &tasks {
@@ -95,7 +101,13 @@ pub async fn run(
         .map_err(|error| format!("{}/task.json: {error}", dir.display()))?;
         let mut passes = 0;
         for trial in 1..=settings.trials {
+            if let Some(cap) = settings.max_cost.filter(|cap| spent >= *cap) {
+                return Err(format!(
+                    "stopped: estimated spend ${spent:.4} reached --max-cost ${cap}; results are incomplete"
+                ));
+            }
             let result = trial_run(dir, &name, trial, &task, &make_provider, &settings).await?;
+            spent += result.cost.unwrap_or(0.0);
             passes += usize::from(result.passed);
             if settings.json {
                 println!("{}", serde_json::to_string(&result).expect("serializes"));

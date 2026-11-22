@@ -108,6 +108,10 @@ struct EvalArgs {
     /// other tools add.
     #[arg(long)]
     bash_only: bool,
+    /// Start no new trial once the estimated spend reaches this many US
+    /// dollars (a running trial can pass it).
+    #[arg(long, value_name = "USD")]
+    max_cost: Option<f64>,
     /// Options as for `exec`. Mode `ask` becomes `accept-edits` here, since
     /// nobody can answer questions during an eval.
     #[command(flatten)]
@@ -742,6 +746,7 @@ async fn eval_command(args: EvalArgs) -> Result<ExitCode, String> {
         json: args.json,
         bash_only: args.bash_only,
         data: (!common.no_log).then(data_dir),
+        max_cost: args.max_cost,
     };
     let passed = eval::run(&args.paths, || provider(common).map(|(p, _)| p), settings).await?;
     Ok(if passed {

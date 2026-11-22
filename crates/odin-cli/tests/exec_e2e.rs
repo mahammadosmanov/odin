@@ -1824,3 +1824,38 @@ fn long_task_max_cost_stops_the_loop() {
     assert!(stderr.contains("reached --max-cost"), "{stderr}");
     assert_eq!(bodies.lock().unwrap().len(), 1, "no second session");
 }
+
+#[test]
+fn eval_max_cost_starts_no_trial_past_the_cap() {
+    let tasks = tempfile::tempdir().unwrap();
+    let task = tasks.path().join("t");
+    std::fs::create_dir_all(task.join("repo")).unwrap();
+    std::fs::write(task.join("repo/x"), "").unwrap();
+    std::fs::write(
+        task.join("task.json"),
+        r#"{"prompt": "hi", "check": "false"}"#,
+    )
+    .unwrap();
+    let (url, bodies) = serve(vec![
+        message(&[("text", "One.".into())], "end_turn"),
+        message(&[("text", "Two.".into())], "end_turn"),
+    ]);
+    let output = odin()
+        .args(["eval", "-k", "3", "--max-cost", "0.000001", "--no-log"])
+        .args([
+            "--provider",
+            "anthropic",
+            "--model",
+            "claude-opus-5-5",
+            "--base-url",
+            &url,
+        ])
+        .arg(tasks.path())
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(stderr.contains("reached --max-cost"), "{stderr}");
+    assert_eq!(bodies.lock().unwrap().len(), 1, "only the first trial ran");
+}

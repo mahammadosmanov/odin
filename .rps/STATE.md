@@ -41,6 +41,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   subfolder instruction files in tool results. `odin worktrees [--prune]`.
   E2E test: request prefix byte-identical across turns (cache rule).
   Mode changes reach the model as a `<mode>` block in the next message.
+  `--max-cost USD` on `exec`, `long-task run`, and `eval` (Claude Code
+  `--max-budget-usd`).
 - M3: `odin eval` (pass@k, pass^k), 11 starter tasks in `evals/` (a test
   checks each fails untouched),
   `scripts/check-budgets.sh`. `--bash-only` control run, `--replay SESSION` (logged answers, no
@@ -122,5 +124,5 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 Next: no large sourced item left that can be verified on macOS without the
 owner. Owner: decide on pushing (CI
 workflow in `.github/workflows/ci.yml` runs the Linux sandbox tests);
-`cargo build --release`, `odin doctor`, a real run, `odin eval evals -k 3`
-(costs money).
+`cargo build --release`, `odin doctor`, a real run, `odin eval evals -k 3
+--max-cost 5` (costs money; the cap bounds it).

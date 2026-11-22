@@ -8,6 +8,9 @@ folder, runs one Odin turn there, then runs `check`; exit code 0 passes.
 target/release/odin eval evals -k 3
 ```
 
+`--max-cost 5` starts no new trial once the estimated spend reaches $5 (a
+running trial can pass it; the run then stops with incomplete results).
+
 Add `--bash-only` for the control run: the model gets only the bash tool.
 Compare its pass rates with a normal run to see what the other tools add.
 
