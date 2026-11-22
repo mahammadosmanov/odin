@@ -37,7 +37,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   user `settings.json` (allow, deny, allowDomains, statusLine), `--plain`
   chat, `/export`, `/fullscreen` toggle, Esc Esc, `/` completion, paste
   chips with `<pasted_text>`, invisible-Unicode handling, `NO_COLOR`,
-  Ctrl+G external editor, Ctrl+Y, Ctrl+O fullscreen search, `/transcript`,
+  Ctrl+G external editor, Ctrl+S stash, Ctrl+Y, Ctrl+O fullscreen search,
+  `/transcript`, one-time approval of env API keys (fingerprint only),
   `question` tool (waits, never auto-answers),
   subfolder instruction files in tool results. `odin worktrees [--prune]`.
   E2E test: request prefix byte-identical across turns (cache rule).
@@ -124,7 +125,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 ## Next safe action
 
 Next: no large sourced item left that can be verified on macOS without the
-owner. Owner: decide on pushing (CI
+owner. Owner: on the first `odin` run, answer the one-time env-key question. Decide on pushing (CI
 workflow in `.github/workflows/ci.yml` runs the Linux sandbox tests);
 `cargo build --release`, `odin doctor`, a real run, `odin eval evals -k 3
 --max-cost 5` (costs money; the cap bounds it).
