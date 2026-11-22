@@ -51,6 +51,10 @@ enum Command {
     /// writes the template, `run` loops sessions until every feature passes.
     #[command(subcommand)]
     LongTask(LongTask),
+    /// Run a command in the sandbox Odin gives shell commands (no network,
+    /// writes only in the directory), to see what it allows. Secret-named
+    /// variables are removed, as for the agent.
+    Sandbox(SandboxArgs),
     /// Open the terminal UI on a session served with `odin serve --socket
     /// PATH`. Several UIs and clients can share it; quitting detaches.
     Attach(AttachArgs),
@@ -103,6 +107,16 @@ struct ServeArgs {
     websocket: Option<u16>,
     #[command(flatten)]
     common: Common,
+}
+
+#[derive(clap::Args)]
+struct SandboxArgs {
+    /// Working directory (default: the current directory).
+    #[arg(long, short = 'C')]
+    cd: Option<PathBuf>,
+    /// The program and its arguments.
+    #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+    command: Vec<String>,
 }
 
 #[derive(clap::Args)]
@@ -551,6 +565,7 @@ fn main() -> ExitCode {
         Some(Command::Acp(common)) => runtime.block_on(acp::run(*common)),
         Some(Command::Doctor(common)) => runtime.block_on(doctor(*common)),
         Some(Command::Attach(args)) => runtime.block_on(attach(args, status)),
+        Some(Command::Sandbox(args)) => sandbox_run(args),
         Some(Command::Sessions { limit, search }) => sessions(limit, search.as_deref()),
         Some(Command::Schema) => {
             let schema = serde_json::json!({
@@ -686,6 +701,36 @@ async fn tui(common: Common) -> Result<ExitCode, String> {
         println!("Resume this session: odin --resume {}", exit.thread_id);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn sandbox_run(args: SandboxArgs) -> Result<ExitCode, String> {
+    if !odin_tools::sandbox_available() {
+        return Err(
+            "no OS sandbox on this machine (macOS sandbox-exec, or Linux /usr/bin/bwrap)".into(),
+        );
+    }
+    let cwd = match args.cd {
+        Some(dir) => dir,
+        None => std::env::current_dir().map_err(|error| error.to_string())?,
+    }
+    .canonicalize()
+    .map_err(|error| format!("bad working directory: {error}"))?;
+    let mut command = std::process::Command::new(odin_tools::SANDBOX_EXEC);
+    command
+        .args(odin_tools::sandbox_args(&cwd, None))
+        .args(&args.command)
+        .current_dir(&cwd);
+    for (name, _) in std::env::vars_os() {
+        if name.to_str().is_some_and(odin_tools::is_secret_name) {
+            command.env_remove(name);
+        }
+    }
+    let status = command.status().map_err(|error| error.to_string())?;
+    Ok(match status.code() {
+        Some(0) => ExitCode::SUCCESS,
+        Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        None => ExitCode::FAILURE,
+    })
 }
 
 /// Terminal UI settings shared by `odin` and `odin attach`.

@@ -1164,3 +1164,30 @@ fn doctor_reports_each_check_and_fails_without_a_provider() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stdout).contains("FAIL  provider"));
 }
+
+#[test]
+fn sandbox_command_runs_inside_the_sandbox() {
+    if !cfg!(target_os = "macos") {
+        return; // The Linux backend is not tested yet.
+    }
+    // Under $HOME: temp dirs are writable inside the sandbox.
+    let home = std::env::var("HOME").unwrap();
+    let work = tempfile::tempdir_in(&home).unwrap();
+    let outside = tempfile::tempdir_in(&home).unwrap();
+    let run = |script: String| {
+        odin()
+            .args(["sandbox", "-C"])
+            .arg(work.path())
+            .args(["sh", "-c", &script])
+            .env("PLANTED_TOKEN", "fake-secret")
+            .output()
+            .unwrap()
+    };
+    let output = run("echo in > in.txt; echo \"[$PLANTED_TOKEN]\"".into());
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "[]\n");
+    assert!(work.path().join("in.txt").exists());
+    let output = run(format!("touch {}/out.txt", outside.path().display()));
+    assert!(!output.status.success());
+    assert!(!outside.path().join("out.txt").exists());
+}
