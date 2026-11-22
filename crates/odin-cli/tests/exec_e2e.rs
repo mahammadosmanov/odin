@@ -1635,3 +1635,95 @@ fn sandboxed_commands_cannot_read_credential_stores() {
     let output = run("cat ~/notes.txt");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "ordinary");
 }
+
+/// Prompt caching needs an exact prefix: tools, system, and every earlier
+/// message must be byte-identical in later requests (cache markers move).
+#[test]
+fn request_prefix_stays_identical_across_turns() {
+    let (url, bodies) = serve(vec![
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_1", "name": "read", "input": {"path": "a.txt"}}),
+            )],
+            "tool_use",
+        ),
+        message(&[("text", "Read it.".into())], "end_turn"),
+        message(&[("text", "Second.".into())], "end_turn"),
+    ]);
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("a.txt"), "alpha").unwrap();
+    let mut child = odin()
+        .args([
+            "serve",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "-C",
+        ])
+        .arg(work.path())
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut turn_end = || loop {
+        let line = lines.next().expect("an event").unwrap();
+        if line.contains("\"turn_completed\"") {
+            return;
+        }
+    };
+    writeln!(stdin, r#"{{"op": "send", "text": "read a.txt"}}"#).unwrap();
+    turn_end();
+    writeln!(stdin, r#"{{"op": "send", "text": "again"}}"#).unwrap();
+    turn_end();
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+
+    fn strip(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                map.remove("cache_control");
+                map.values_mut().for_each(strip);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let bodies: Vec<serde_json::Value> = bodies
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|body| {
+            let json = body
+                .lines()
+                .filter(|line| !line.starts_with("BETA:"))
+                .collect::<String>();
+            let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            strip(&mut value);
+            value
+        })
+        .collect();
+    assert_eq!(bodies.len(), 3);
+    for pair in bodies.windows(2) {
+        let (before, after) = (&pair[0], &pair[1]);
+        assert_eq!(before["tools"].to_string(), after["tools"].to_string());
+        assert_eq!(before["system"].to_string(), after["system"].to_string());
+        let (old, new) = (
+            before["messages"].as_array().unwrap(),
+            after["messages"].as_array().unwrap(),
+        );
+        assert!(new.len() > old.len());
+        for (index, message) in old.iter().enumerate() {
+            assert_eq!(
+                message.to_string(),
+                new[index].to_string(),
+                "message {index}"
+            );
+        }
+    }
+}

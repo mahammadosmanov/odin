@@ -38,7 +38,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   chat, `/export`, `/fullscreen` toggle, Esc Esc, `/` completion, paste
   chips with `<pasted_text>`, invisible-Unicode handling, `NO_COLOR`,
   Ctrl+G external editor, `question` tool (waits, never auto-answers),
-  subfolder instruction files in tool results.
+  subfolder instruction files in tool results. `odin worktrees [--prune]`.
+  E2E test: request prefix byte-identical across turns (cache rule).
 - M3: `odin eval` (pass@k, pass^k), 10 starter tasks in `evals/`,
   `scripts/check-budgets.sh`. `--bash-only` control run, `--replay SESSION` (logged answers, no
   model call; eval trials log sessions).
