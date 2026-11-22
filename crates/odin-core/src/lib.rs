@@ -481,9 +481,19 @@ impl Engine {
         let stop = match &result {
             Ok(stop) => stop.clone(),
             Err(error) => {
-                client.event(Event::Error {
-                    message: error.to_string(),
-                });
+                let mut message = error.to_string();
+                // 413 `request_too_large`: "Too many tokens in input"; the fix
+                // is less history (claude-api skill, error codes). Summarizing
+                // would send the same history, so point at what works.
+                if matches!(
+                    error,
+                    Error::Provider(odin_llm::Error::Http { status: 413, .. })
+                ) {
+                    message.push_str(
+                        "\nThe conversation is too large for the provider. Use /rewind to drop the last turn, or /new to start over.",
+                    );
+                }
+                client.event(Event::Error { message });
                 StopReason::Error
             }
         };
