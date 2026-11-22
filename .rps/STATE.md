@@ -39,15 +39,17 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 - M4: macOS Seatbelt for bash, secret-env scrubbing, `/undo`. Open: Linux
   bubblewrap, egress proxy, audit log.
 - M5: Agent Skills (index + `skill` tool), handoff compaction (`/compact`,
-  auto at 85%), MCP stdio client (rmcp =3.11.0). Open: hooks, MCP tool-list
-  pinning, Responses API, `apply_patch`.
+  auto at 85%), MCP stdio client (rmcp =3.11.0) with tool-list hash
+  pinning (`--mcp-retrust`), command hooks in Claude Code format (5 events,
+  `updatedInput` re-checked by the guard, `updatedToolOutput`). Open: more
+  hook events, Responses API, `apply_patch`, sandboxed MCP servers.
 - Workspace: `main`, local only. Crates: odin-protocol, odin-llm,
   odin-tools, odin-core, odin-mcp, odin-tui, odin-cli.
 
 ## Verification evidence
 
-- 2026-11-22, after commit a6e5f36: `cargo fmt --check` OK; `cargo clippy
-  --all-targets -- -D warnings` OK; `cargo test` 103 passed. macOS arm64.
+- 2026-11-22, after commit 57bcb0e: `cargo fmt --check` OK; `cargo clippy
+  --all-targets -- -D warnings` OK; `cargo test` 108 passed. macOS arm64.
   Budgets: binary 9.5 MB, `--version` 3.4 ms / 7.1 MB.
 - Sandbox: tool and e2e tests show writes outside the workspace, `.git`
   writes, and network fail inside it; a planted `*_TOKEN` variable never
