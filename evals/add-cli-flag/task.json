@@ -1,0 +1,1 @@
+{"prompt": "Add a --lines option to wc.py: `python3 wc.py --lines FILE` prints the number of lines instead of words. Without the option it must still print the word count. Use argparse.", "check": "test \"$(python3 wc.py --lines sample.txt)\" = 3 && test \"$(python3 wc.py sample.txt)\" = 6 && grep -q argparse wc.py", "timeout_s": 300}

@@ -1,0 +1,1 @@
+{"prompt": "test_pager.py fails. Fix pager.py so the tests pass. Do not change the tests.", "check": "python3 test_pager.py && grep -q 'assert page_count(items, 5) == 2' test_pager.py", "timeout_s": 300}

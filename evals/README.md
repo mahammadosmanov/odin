@@ -16,5 +16,5 @@ runs that trial's logged model answers again against current tools, with no
 model call and no cost.
 
 Every check here fails on the untouched repo and passes with a correct
-solution (checked 2026-11-22). These three tasks are a smoke baseline, not a
-benchmark. Real runs call the model and cost money.
+solution (checked 2026-11-22 with reference solutions). These six tasks are
+a smoke baseline, not a benchmark. Real runs call the model and cost money.

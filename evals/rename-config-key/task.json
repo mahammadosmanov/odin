@@ -1,0 +1,1 @@
+{"prompt": "Rename the config key `timeout` to `timeout_s` everywhere: in config.json and in the code that reads it. app.py must still run.", "check": "python3 app.py | grep -q 'timeout 30s' && grep -q '\"timeout_s\": 30' config.json && ! grep -rq '\"timeout\"' --include='*.py' --include='*.json' .", "timeout_s": 300}
