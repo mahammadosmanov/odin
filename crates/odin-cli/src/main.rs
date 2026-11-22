@@ -51,6 +51,9 @@ enum Command {
     /// writes the template, `run` loops sessions until every feature passes.
     #[command(subcommand)]
     LongTask(LongTask),
+    /// Check the setup: provider, sandbox, config files, MCP servers,
+    /// skills, instructions, and the data directory. Calls no model.
+    Doctor(Box<Common>),
     /// Print the JSON Schema of the `odin serve` protocol (ops and events),
     /// for generating client types.
     Schema,
@@ -484,9 +487,11 @@ fn main() -> ExitCode {
         Some(Command::Exec(args)) => settings.apply(&mut args.common),
         Some(Command::Eval(args)) => settings.apply(&mut args.common),
         Some(Command::Serve(args)) => settings.apply(&mut args.common),
-        Some(Command::LongTask(LongTask::Run { common, .. }) | Command::Acp(common)) => {
-            settings.apply(common)
-        }
+        Some(
+            Command::LongTask(LongTask::Run { common, .. })
+            | Command::Acp(common)
+            | Command::Doctor(common),
+        ) => settings.apply(common),
         Some(_) => {}
     }
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -508,6 +513,7 @@ fn main() -> ExitCode {
             runtime.block_on(long_task::run(*common, sessions))
         }
         Some(Command::Acp(common)) => runtime.block_on(acp::run(*common)),
+        Some(Command::Doctor(common)) => runtime.block_on(doctor(*common)),
         Some(Command::Sessions { limit, search }) => sessions(limit, search.as_deref()),
         Some(Command::Schema) => {
             let schema = serde_json::json!({
@@ -658,6 +664,108 @@ async fn tui(common: Common) -> Result<ExitCode, String> {
         println!("Resume this session: odin --resume {}", exit.thread_id);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Prints one line per check; fails if any check fails.
+async fn doctor(common: Common) -> Result<ExitCode, String> {
+    let mut failed = false;
+    let mut check = |name: &str, result: Result<String, String>| match &result {
+        Ok(text) => println!("ok    {name}: {text}"),
+        Err(text) => {
+            failed = true;
+            println!("FAIL  {name}: {text}");
+        }
+    };
+    check(
+        "provider",
+        provider(&common).map(|(provider, _)| format!("model {}", provider.model())),
+    );
+    check(
+        "sandbox",
+        common.sandbox().map(|on| {
+            if on {
+                "on (Seatbelt)"
+            } else {
+                "off: shell commands ask before they run"
+            }
+            .to_owned()
+        }),
+    );
+    let config = odin_core::session::config_dir();
+    check(
+        "settings",
+        Ok(format!(
+            "{} allow, {} deny, {} domains, status line {}",
+            common.allow.len(),
+            common.deny.len(),
+            common.allow_domain.len(),
+            if common.status_line.is_some() {
+                "on"
+            } else {
+                "off"
+            }
+        )),
+    );
+    check(
+        "hooks",
+        odin_core::hooks::Hooks::load(&config.join("hooks.json")).map(|_| "loaded".to_owned()),
+    );
+    let cwd = match &common.cd {
+        Some(dir) => dir.clone(),
+        None => std::env::current_dir().map_err(|error| error.to_string())?,
+    };
+    let mcp_config = common
+        .mcp
+        .clone()
+        .unwrap_or_else(|| config.join("mcp.json"));
+    let trust = data_dir().join("mcp-trust.json");
+    check(
+        "mcp",
+        odin_mcp::start(&mcp_config, &common.extra_mcp, &cwd, &trust, false)
+            .await
+            .and_then(|started| match started.problems.is_empty() {
+                true => Ok(format!("{} tools", started.mcp.tools().len())),
+                false => Err(started.problems.join("; ")),
+            }),
+    );
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let skills = odin_tools::list_skills(&odin_tools::skill_roots(&cwd, home.as_deref()));
+    check("skills", Ok(format!("{} found", skills.len())));
+    let files = odin_core::instruction_files(&config, &cwd);
+    check(
+        "instructions",
+        Ok(match files.is_empty() {
+            true => "none (AGENTS.md, CLAUDE.md)".into(),
+            false => files
+                .iter()
+                .map(|(path, _)| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", "),
+        }),
+    );
+    let data = data_dir();
+    check(
+        "data",
+        std::fs::create_dir_all(&data)
+            .and_then(|()| tempfile::tempfile_in(&data))
+            .map(|_| format!("{} writable", data.display()))
+            .map_err(|error| format!("{}: {error}", data.display())),
+    );
+    check(
+        "git",
+        std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+            .ok_or_else(|| "not found (needed for --worktree)".to_owned()),
+    );
+    Ok(if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 async fn eval_command(args: EvalArgs) -> Result<ExitCode, String> {

@@ -1134,3 +1134,33 @@ fn openai_responses_provider_runs_a_tool_loop() {
             .contains("hi from responses")
     );
 }
+
+#[test]
+fn doctor_reports_each_check_and_fails_without_a_provider() {
+    let data = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let run = |key: Option<&str>| {
+        let mut command = odin();
+        command
+            .env("XDG_DATA_HOME", data.path())
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("OPENAI_API_KEY")
+            .args(["doctor", "-C"])
+            .arg(work.path());
+        if let Some(key) = key {
+            command.env("ANTHROPIC_API_KEY", key);
+        }
+        command.output().unwrap()
+    };
+    let output = run(Some("fake-key"));
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}");
+    for name in [
+        "provider", "sandbox", "hooks", "mcp", "skills", "data", "git",
+    ] {
+        assert!(text.contains(&format!("{name}: ")), "{name}: {text}");
+    }
+    let output = run(None);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("FAIL  provider"));
+}
