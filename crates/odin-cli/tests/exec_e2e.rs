@@ -946,3 +946,61 @@ fn serve_socket_lets_two_clients_share_a_session() {
     assert!(child.wait().unwrap().success());
     assert!(!socket.exists(), "the socket file is removed");
 }
+
+#[test]
+fn websocket_clients_need_the_token() {
+    let (url, _) = serve(vec![message(
+        &[("text", "Over the web.".into())],
+        "end_turn",
+    )]);
+    let work = tempfile::tempdir().unwrap();
+    let mut child = odin()
+        .args([
+            "serve",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "--websocket",
+            "0",
+            "-C",
+        ])
+        .arg(work.path())
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .env("XDG_DATA_HOME", work.path())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stderr = BufReader::new(child.stderr.take().unwrap()).lines();
+    let address = loop {
+        let line = stderr.next().unwrap().unwrap();
+        if let Some(rest) = line.strip_prefix("odin: websocket on ") {
+            break rest.to_owned();
+        }
+    };
+    // Keep reading the server's stderr: a closed pipe would break its logging.
+    std::thread::spawn(move || stderr.for_each(drop));
+    let (base, _) = address.split_once("/?token=").unwrap();
+    assert!(tungstenite::connect(format!("{base}/?token=wrong")).is_err());
+    assert!(tungstenite::connect(base.to_owned()).is_err());
+    let (mut socket, _) = tungstenite::connect(address.as_str()).unwrap();
+    socket
+        .send(tungstenite::Message::text(
+            r#"{"op": "send", "text": "hi"}"#,
+        ))
+        .unwrap();
+    let done = loop {
+        let message = socket.read().unwrap();
+        let event: serde_json::Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+        if event["event"] == "turn_completed" {
+            break event;
+        }
+    };
+    assert_eq!(done["stop"], "end_turn");
+    Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+}

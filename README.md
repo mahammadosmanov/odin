@@ -34,6 +34,9 @@ ANTHROPIC_API_KEY=... target/release/odin
   `odin serve --socket PATH` serves on a Unix socket (mode 0600) instead:
   several clients can attach to the same session and detach; a client that
   attaches later first gets the session so far (every event but deltas).
+  `--websocket PORT` (0: any free port) also serves WebSocket clients on
+  127.0.0.1; the URL with its random token is printed, and connections
+  without the token are refused (browsers can reach local ports).
   A client is trusted like you: it can approve actions and run `shell` ops. Ctrl+C ends it.
 - `odin acp` runs Odin as an Agent Client Protocol agent on stdio, for
   editors such as Zed (several sessions per process). The editor's MCP servers
