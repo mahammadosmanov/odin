@@ -46,6 +46,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   `--max-cost USD` on `exec`, `long-task run`, and `eval` (Claude Code
   `--max-budget-usd`); `--max-rounds N`. Hidden characters shown as
   `<U+XXXX>` in instruction files, skills, MCP definitions (such MCP tools ask).
+  Recursive `rm` of root/home/top-level/working folder always asks.
 - M3: `odin eval` (pass@k, pass^k), 11 starter tasks in `evals/` (a test
   checks each fails untouched),
   `scripts/check-budgets.sh`. `--bash-only` control run, `--replay SESSION` (logged answers, no
@@ -112,7 +113,9 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   --all-targets` OK (the whole workspace needs a Linux C cross-compiler for
   aws-lc-sys, not installed).
 - Owner check needed: `--server-compact` (Anthropic on-demand compaction,
-  beta) and `--tool-search` have only fake-server or body tests.
+  beta), `--tool-search`, and `--clear-tool-results` (context editing, beta;
+  two `anthropic-beta` lines when combined with compaction) have only
+  fake-server or body tests.
 - Not run: real provider calls (no keys by design); Linux; iTerm2/Ghostty/
   tmux/Zellij; real-terminal resize.
 
