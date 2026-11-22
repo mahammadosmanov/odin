@@ -338,6 +338,7 @@ fn eval_reports_pass_rates() {
         message(&[("text", "Created.".into())], "end_turn"),
         message(&[("text", "I will not.".into())], "end_turn"),
     ]);
+    let data = tempfile::tempdir().unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_odin"))
         .args([
             "eval",
@@ -350,11 +351,31 @@ fn eval_reports_pass_rates() {
         ])
         .arg(tasks.path())
         .env("ANTHROPIC_API_KEY", "fake-key")
+        .env("XDG_DATA_HOME", data.path())
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(3), "{stdout}\n{stderr}");
+    // Replaying the passing trial's session repeats it with no model server.
+    let session = stderr
+        .lines()
+        .find(|line| line.starts_with("make-done #1"))
+        .and_then(|line| line.split("session ").nth(1))
+        .map(|id| id.trim_end_matches(')').to_owned())
+        .expect("trial line names its session");
+    let replay = Command::new(env!("CARGO_BIN_EXE_odin"))
+        .args(["eval", "-k", "1", "--replay", &session, "--no-log"])
+        .arg(tasks.path())
+        .env("XDG_DATA_HOME", data.path())
+        .env_remove("ANTHROPIC_API_KEY")
+        .output()
+        .unwrap();
+    let replayed = String::from_utf8_lossy(&replay.stderr);
+    assert!(
+        replay.status.success() && replayed.contains("make-done #1: pass"),
+        "{replayed}"
+    );
     assert!(
         stderr.contains("make-done #1: pass") && stderr.contains("make-done #2: FAIL"),
         "{stderr}"
@@ -402,6 +423,7 @@ fn mcp_tools_reach_the_model_and_run() {
         .arg(work.path())
         .arg("echo hi")
         .env("ANTHROPIC_API_KEY", "fake-key")
+        .env("XDG_DATA_HOME", work.path())
         .output()
         .unwrap();
     assert!(

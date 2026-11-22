@@ -11,6 +11,10 @@ target/release/odin eval evals -k 3
 Add `--bash-only` for the control run: the model gets only the bash tool.
 Compare its pass rates with a normal run to see what the other tools add.
 
+Each trial line names its session. `odin eval TASK -k 1 --replay SESSION`
+runs that trial's logged model answers again against current tools, with no
+model call and no cost.
+
 Every check here fails on the untouched repo and passes with a correct
 solution (checked 2026-11-22). These three tasks are a smoke baseline, not a
 benchmark. Real runs call the model and cost money.

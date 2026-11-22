@@ -41,6 +41,9 @@ struct Trial {
     cost: Option<f64>,
     /// The end of the check's output, to see why it failed.
     check_output: String,
+    /// The trial's session id (none with `--no-log`); `--replay` it to run
+    /// the same model answers again for free.
+    session: Option<String>,
 }
 
 /// An eval run never asks: what needs approval is refused.
@@ -62,6 +65,8 @@ pub struct Settings {
     pub json: bool,
     /// Give the model only bash (the control run).
     pub bash_only: bool,
+    /// Where session logs go (none: no logs).
+    pub data: Option<PathBuf>,
 }
 
 /// Runs every task under `paths` (a task folder, or a folder of them).
@@ -94,13 +99,18 @@ pub async fn run(
                 println!("{}", serde_json::to_string(&result).expect("serializes"));
             } else {
                 eprintln!(
-                    "{name} #{trial}: {} ({}, {:.1}s{})",
+                    "{name} #{trial}: {} ({}, {:.1}s{}{})",
                     if result.passed { "pass" } else { "FAIL" },
                     result.stop,
                     result.seconds,
                     result
                         .cost
                         .map(|cost| format!(", ${cost:.3}"))
+                        .unwrap_or_default(),
+                    result
+                        .session
+                        .as_ref()
+                        .map(|id| format!(", session {id}"))
                         .unwrap_or_default()
                 );
             }
@@ -148,7 +158,8 @@ async fn trial_run(
     if settings.bash_only {
         engine = engine.bash_only();
     }
-    let mut thread = Thread::new(root.clone(), &model, None).map_err(|error| error.to_string())?;
+    let mut thread = Thread::new(root.clone(), &model, settings.data.as_deref())
+        .map_err(|error| error.to_string())?;
     thread.scrub_env(settings.secret_vars.clone());
     thread.set_sandbox(settings.sandbox);
 
@@ -192,6 +203,7 @@ async fn trial_run(
         usage,
         cost,
         check_output,
+        session: settings.data.as_ref().map(|_| thread.id.clone()),
     })
 }
 

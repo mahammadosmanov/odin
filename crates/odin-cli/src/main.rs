@@ -129,6 +129,10 @@ struct Common {
     /// Do not write a session log.
     #[arg(long)]
     no_log: bool,
+    /// Replay the model's answers from a logged session (id or log path)
+    /// instead of calling a model. Tools run for real; costs nothing.
+    #[arg(long, value_name = "SESSION")]
+    replay: Option<String>,
     /// Working directory (default: the current directory).
     #[arg(long, short = 'C')]
     cd: Option<PathBuf>,
@@ -175,8 +179,7 @@ impl Common {
         let data = (!self.no_log).then(data_dir);
         let resume = match (&self.resume, self.continue_last) {
             (Some(target), _) if target.is_empty() => Some(pick_session()?),
-            (Some(target), _) if target.ends_with(".jsonl") => Some(PathBuf::from(target)),
-            (Some(id), _) => Some(data_dir().join("sessions").join(format!("{id}.jsonl"))),
+            (Some(target), _) => Some(session_path(target)),
             (None, true) => Some(
                 latest_session(&cwd)
                     .ok_or_else(|| format!("no session to continue in {}", cwd.display()))?,
@@ -342,6 +345,7 @@ async fn eval_command(args: EvalArgs) -> Result<ExitCode, String> {
         secret_vars,
         json: args.json,
         bash_only: args.bash_only,
+        data: (!common.no_log).then(data_dir),
     };
     let passed = eval::run(&args.paths, || provider(common).map(|(p, _)| p), settings).await?;
     Ok(if passed {
@@ -402,7 +406,53 @@ async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
 
 /// Builds the provider and lists the env vars that hold its secret, so tool
 /// processes never see them.
+/// A session's log file from its id or path.
+fn session_path(target: &str) -> PathBuf {
+    if target.ends_with(".jsonl") {
+        PathBuf::from(target)
+    } else {
+        data_dir().join("sessions").join(format!("{target}.jsonl"))
+    }
+}
+
+/// A provider that answers with a logged session's assistant messages, in
+/// order. Per-call usage is not logged, so replayed calls report none.
+fn replay_provider(target: &str) -> Result<Provider, String> {
+    let path = session_path(target);
+    let (_, entries) =
+        SessionLog::open(path.clone()).map_err(|error| format!("{}: {error}", path.display()))?;
+    let responses: Vec<odin_llm::Response> = entries
+        .into_iter()
+        .filter_map(|entry| match entry {
+            Entry::Message { message } if message.role == odin_protocol::Role::Assistant => {
+                let calls = message
+                    .content
+                    .iter()
+                    .any(|part| matches!(part, odin_protocol::Part::ToolCall { .. }));
+                Some(odin_llm::Response {
+                    message,
+                    stop: if calls {
+                        StopReason::ToolUse
+                    } else {
+                        StopReason::EndTurn
+                    },
+                    usage: odin_protocol::Usage::default(),
+                })
+            }
+            _ => None,
+        })
+        .collect();
+    if responses.is_empty() {
+        return Err(format!("{}: no model answers to replay", path.display()));
+    }
+    Ok(Provider::Scripted(odin_llm::Scripted::new(responses)))
+}
+
 fn provider(args: &Common) -> Result<(Provider, Vec<String>), String> {
+    if let Some(target) = &args.replay {
+        let secrets = vec!["ANTHROPIC_API_KEY".into(), "OPENAI_API_KEY".into()];
+        return Ok((replay_provider(target)?, secrets));
+    }
     let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
     let name = match args.provider.as_deref() {
         Some(name) => name.to_owned(),
