@@ -314,3 +314,6 @@ The most-reported problems are about the terminal surface, not the model: flicke
 - No cross-tool, quantitative survey of harness UX complaints found; evidence is per-product issue trackers, forums, and vendor data.
 - OpenCode, Crush, and pi issue trackers: not reviewed in depth.
 - Usage-limit and cost-surprise complaints: not researched here.
+
+#### Status line details (fetched 2026-11-22)
+- Setting: `"statusLine": {"type": "command", "command": ..., "padding": N}`; optional `refreshInterval` (seconds, minimum 1) and `hideVimModeIndicator`. Runs at session start and when an assistant message arrives, `/compact` finishes, the permission mode changes, and more; updates are debounced at 300 ms; a new update cancels the in-flight script. Each printed line is a row; ANSI colors and OSC 8 links are allowed; `COLUMNS`/`LINES` give the size. Stdin JSON includes `cwd`, `session_id`, `transcript_path`, `model.{id,display_name}`, `workspace.{current_dir,project_dir}`, `version`, `cost.total_cost_usd`, `context_window.{total_input_tokens,total_output_tokens,context_window_size,used_percentage,remaining_percentage,current_usage}`, and optional fields. — [Claude Code docs: Status line](https://code.claude.com/docs/en/statusline.md) (fetch returned 39,942 of 62,032 characters verbatim; timeout rules not in the verbatim part) [doc]

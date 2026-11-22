@@ -10,6 +10,7 @@
 mod app;
 mod editor;
 mod render;
+mod status;
 mod style;
 
 use std::io::Write;
@@ -88,8 +89,18 @@ pub async fn run(
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
+    // Status line: updates wait 300 ms so bursts run the command once
+    // (Claude Code's debounce); a newer run replaces (kills) a running one.
+    let status_command = app.status_command().map(str::to_owned);
+    let mut status_at: Option<tokio::time::Instant> = None;
+    let mut status_job: Option<std::pin::Pin<Box<dyn Future<Output = Vec<String>>>>> = None;
+
     let mut stdout = std::io::stdout();
     loop {
+        if app.status_due && status_command.is_some() {
+            status_at = Some(tokio::time::Instant::now() + Duration::from_millis(300));
+        }
+        app.status_due = false;
         let history = app.take_history();
         let mut bytes = screen.draw(&history, &app.frame());
         if let Some(text) = app.notify.take() {
@@ -141,6 +152,16 @@ pub async fn run(
                 None => break,
             },
             _ = tick.tick(), if app.running() => app.tick += 1,
+            () = sleep_until(status_at), if status_at.is_some() => {
+                status_at = None;
+                if let Some(command) = &status_command {
+                    status_job = Some(Box::pin(status::run(command.clone(), app.status_input(), app.width)));
+                }
+            }
+            rows = async { status_job.as_mut().expect("guarded").await }, if status_job.is_some() => {
+                status_job = None;
+                app.status = rows;
+            }
         }
     }
     if let Renderer::Inline(inline) = &mut screen {
@@ -150,6 +171,12 @@ pub async fn run(
     Ok(Exit {
         thread_id: app.thread_id,
     })
+}
+
+async fn sleep_until(at: Option<tokio::time::Instant>) {
+    if let Some(at) = at {
+        tokio::time::sleep_until(at).await;
+    }
 }
 
 /// Raw mode, bracketed paste, and (where supported) unambiguous key codes,

@@ -133,6 +133,13 @@ removed from tool processes. Rules for every run go in
 "allowDomains": [...]}` (added to the command line's; unknown keys are an
 error; there is no project-level file, so a repository cannot allow itself
 anything). `ODIN_PROVIDER` and `ODIN_MODEL` set the default provider and model.
+A status line uses Claude Code's setting, `"statusLine": {"type": "command",
+"command": "...", "padding": 0}`: the command runs in `sh` with session JSON on
+stdin (a subset of Claude Code's fields: `session_id`, `transcript_path`,
+`model`, `workspace`, `cost.total_cost_usd`, `context_window`; plus
+`odin.mode`) and `COLUMNS` set; up to 5 printed rows show above the footer.
+It runs at start, after each model call, and on mode changes, 300 ms after
+the last change; a newer run stops an older one. Colors are removed.
 
 On macOS, shell commands run in the OS sandbox (Seatbelt) by default: no
 network, and writes only inside the working directory (not `.git`) and temp

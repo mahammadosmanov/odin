@@ -30,6 +30,11 @@ pub struct Config {
     pub history_file: Option<std::path::PathBuf>,
     /// Use the alternate screen with a scrollable transcript.
     pub fullscreen: bool,
+    /// Status line command (gets session JSON on stdin) and its left padding.
+    pub status_command: Option<String>,
+    pub status_padding: usize,
+    /// Where session logs are, for the status line's `transcript_path`.
+    pub sessions_dir: Option<std::path::PathBuf>,
 }
 
 /// At most this many saved prompts are loaded.
@@ -168,6 +173,10 @@ pub struct App {
     pub notify: Option<String>,
     /// Files suggested for the `@mention` being typed.
     suggestions: Vec<String>,
+    /// Rows from the status line command.
+    pub status: Vec<String>,
+    /// Something the status line shows changed.
+    pub status_due: bool,
 }
 
 impl App {
@@ -206,7 +215,13 @@ impl App {
             focused: true,
             notify: None,
             suggestions: Vec::new(),
+            status: Vec::new(),
+            status_due: true,
         }
+    }
+
+    pub fn status_command(&self) -> Option<&str> {
+        self.config.status_command.as_deref()
     }
 
     pub fn running(&self) -> bool {
@@ -238,6 +253,7 @@ impl App {
         match event {
             Event::ThreadStarted { thread_id, items } => {
                 self.thread_id = thread_id;
+                self.status_due = true;
                 self.replay(items);
             }
             Event::TurnStarted { .. } => self.running = Some(Instant::now()),
@@ -336,6 +352,7 @@ impl App {
                 ..
             } => {}
             Event::Usage { usage } => {
+                self.status_due = true;
                 self.total += usage;
                 self.context = usage.input_tokens
                     + usage.cache_read_tokens
@@ -521,6 +538,7 @@ impl App {
 
     fn set_mode(&mut self, mode: &str) {
         self.mode = mode.to_owned();
+        self.status_due = true;
         self.ops.push(Op::SetMode {
             mode: mode.to_owned(),
         });
@@ -689,8 +707,59 @@ impl App {
             cursor = Some((lines.len() + row, column));
             lines.extend(rows);
         }
+        let pad = " ".repeat(self.config.status_padding);
+        for row in &self.status {
+            lines.push(fit(&format!("{pad}{row}"), width - 1));
+        }
         lines.push(self.footer(width));
         Frame { lines, cursor }
+    }
+
+    /// Context use in tenths of a percent, when the window is known.
+    fn context_tenths(&self) -> Option<u64> {
+        let window = self.config.context_window.filter(|window| *window > 0)?;
+        Some(self.context * 1000 / window)
+    }
+
+    /// Session cost in dollars, when the price is known.
+    fn cost(&self) -> Option<f64> {
+        let [input, output, cache_read] = self.config.price?;
+        let usage = &self.total;
+        Some(
+            (usage.input_tokens as f64 * input
+                + usage.cache_write_tokens as f64 * input * 1.25
+                + usage.cache_read_tokens as f64 * cache_read
+                + usage.output_tokens as f64 * output)
+                / 1_000_000.0,
+        )
+    }
+
+    /// Session JSON for the status line, in Claude Code's field names (a
+    /// subset), so existing scripts work.
+    pub fn status_input(&self) -> String {
+        let window = self.config.context_window;
+        let used = self.context_tenths().map(|tenths| tenths / 10);
+        serde_json::json!({
+            "cwd": self.config.root,
+            "session_id": self.thread_id,
+            "transcript_path": self.config.sessions_dir.as_ref()
+                .filter(|_| !self.thread_id.is_empty())
+                .map(|dir| dir.join(format!("{}.jsonl", self.thread_id))),
+            "model": {"id": self.config.model, "display_name": self.config.model},
+            "workspace": {"current_dir": self.config.root, "project_dir": self.config.root},
+            "version": env!("CARGO_PKG_VERSION"),
+            "cost": {"total_cost_usd": self.cost()},
+            "context_window": {
+                "total_input_tokens": self.total.input_tokens + self.total.cache_read_tokens + self.total.cache_write_tokens,
+                "total_output_tokens": self.total.output_tokens,
+                "context_window_size": window,
+                "used_percentage": used,
+                "remaining_percentage": used.map(|used| 100u64.saturating_sub(used)),
+            },
+            "odin": {"mode": self.mode},
+        })
+        .to_string()
+            + "\n"
     }
 
     /// Status on the left, model and context on the right. Hints go
@@ -708,8 +777,7 @@ impl App {
             None => (mode_label(&self.mode), " · shift+tab mode · /help"),
         };
         let mut right = self.config.model.clone();
-        if let Some(window) = self.config.context_window.filter(|window| *window > 0) {
-            let tenths = self.context * 1000 / window;
+        if let Some(tenths) = self.context_tenths() {
             let percent = if tenths < 100 {
                 format!("{}.{}", tenths / 10, tenths % 10)
             } else {
@@ -722,13 +790,7 @@ impl App {
         if let Some(hit) = (self.total.cache_read_tokens * 100).checked_div(input) {
             right.push_str(&format!(" · cache {hit}%"));
         }
-        if let Some([input, output, cache_read]) = self.config.price {
-            let usage = &self.total;
-            let cost = (usage.input_tokens as f64 * input
-                + usage.cache_write_tokens as f64 * input * 1.25
-                + usage.cache_read_tokens as f64 * cache_read
-                + usage.output_tokens as f64 * output)
-                / 1_000_000.0;
+        if let Some(cost) = self.cost() {
             right.push_str(&format!(" · ${cost:.2}"));
         }
         let full = format!("{left}{DIM}{hint}{RESET}");

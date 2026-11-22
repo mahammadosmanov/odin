@@ -186,6 +186,9 @@ struct Common {
     /// MCP servers given by an ACP client, in Odin's config shape.
     #[arg(skip)]
     extra_mcp: serde_json::Map<String, serde_json::Value>,
+    /// The status line from settings.json (terminal UI only).
+    #[arg(skip)]
+    status_line: Option<StatusLine>,
     /// Terminal UI on the alternate screen, with the transcript in a
     /// scrollable view (PgUp/PgDn). Default: inline, in your scrollback.
     #[arg(long)]
@@ -427,6 +430,24 @@ struct Settings {
     allow: Vec<String>,
     deny: Vec<String>,
     allow_domains: Vec<String>,
+    status_line: Option<StatusLine>,
+}
+
+/// Claude Code's `statusLine` setting: `{"type": "command", "command": ...}`.
+#[derive(serde::Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+struct StatusLine {
+    #[serde(rename = "type")]
+    kind: StatusKind,
+    command: String,
+    #[serde(default)]
+    padding: usize,
+}
+
+#[derive(serde::Deserialize, Clone)]
+#[serde(rename_all = "lowercase")]
+enum StatusKind {
+    Command,
 }
 
 impl Settings {
@@ -445,6 +466,7 @@ impl Settings {
         common.allow.extend(self.allow);
         common.deny.extend(self.deny);
         common.allow_domain.extend(self.allow_domains);
+        common.status_line = self.status_line;
     }
 }
 
@@ -617,6 +639,12 @@ async fn tui(common: Common) -> Result<ExitCode, String> {
         sandbox,
         history_file: data.as_ref().map(|dir| dir.join("history.jsonl")),
         fullscreen: common.fullscreen,
+        status_command: common.status_line.as_ref().map(|line| {
+            let StatusKind::Command = line.kind;
+            line.command.clone()
+        }),
+        status_padding: common.status_line.as_ref().map_or(0, |line| line.padding),
+        sessions_dir: data.as_ref().map(|dir| dir.join("sessions")),
     };
     let logging = data.is_some();
     let new_thread = thread_maker(cwd, model, data, secret_vars, sandbox, proxy);

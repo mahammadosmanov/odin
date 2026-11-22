@@ -12,6 +12,9 @@ fn app() -> App {
             price: Some([4.0, 20.0, 0.2]),
             history_file: None,
             fullscreen: false,
+            status_command: None,
+            status_padding: 1,
+            sessions_dir: Some("/data/sessions".into()),
         },
         60,
         24,
@@ -520,4 +523,32 @@ fn a_plan_shows_as_a_checklist() {
             && text.contains("○ run tests"),
         "{history:?}"
     );
+}
+
+#[test]
+fn status_line_gets_claude_style_json_and_shows_its_rows() {
+    let mut app = app();
+    assert!(app.status_due, "runs once at the start");
+    app.on_event(Event::ThreadStarted {
+        thread_id: "t1".into(),
+        items: Vec::new(),
+    });
+    app.on_event(Event::Usage {
+        usage: Usage {
+            input_tokens: 100_000,
+            output_tokens: 1_000,
+            ..Usage::default()
+        },
+    });
+    let input: serde_json::Value = serde_json::from_str(&app.status_input()).unwrap();
+    assert_eq!(input["session_id"], "t1");
+    assert_eq!(input["transcript_path"], "/data/sessions/t1.jsonl");
+    assert_eq!(input["model"]["id"], "claude-opus-5-5");
+    assert_eq!(input["context_window"]["used_percentage"], 10);
+    assert_eq!(input["context_window"]["remaining_percentage"], 90);
+    assert_eq!(input["cost"]["total_cost_usd"], 0.42);
+    app.status = vec!["main · 3 files".into()];
+    let frame = app.frame();
+    let rows: Vec<String> = frame.lines.iter().map(|line| plain(line)).collect();
+    assert_eq!(rows[rows.len() - 2], " main · 3 files");
 }
