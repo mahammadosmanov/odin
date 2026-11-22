@@ -671,3 +671,53 @@ async fn compact_continues_from_a_summary() {
     );
     assert!(first.text().ends_with("go on"));
 }
+
+#[tokio::test]
+async fn hooks_block_tools_add_context_and_keep_turns_going() {
+    let s = setup();
+    let marker = s.cwd.join("stopped-once");
+    let hooks: hooks::Hooks = serde_json::from_value(json!({"hooks": {
+        "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command",
+            "command": "grep -q forbidden && { echo 'not that' >&2; exit 2; }; exit 0"}]}],
+        "PostToolUse": [{"matcher": "Read", "hooks": [{"type": "command",
+            "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"read noted\"}}'"}]}],
+        "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "cat >/dev/null; echo 'context from hook'"}]}],
+        "Stop": [{"hooks": [{"type": "command",
+            "command": format!("test -f {0} && exit 0; touch {0}; echo 'check again' >&2; exit 2", marker.display())}]}]
+    }}))
+    .unwrap();
+    std::fs::write(s.cwd.join("a.txt"), "x\n").unwrap();
+    let engine = engine(
+        vec![
+            calls(&[
+                ("c1", "bash", json!({"command": "echo forbidden"})),
+                ("c2", "read", json!({"path": "a.txt"})),
+            ]),
+            Response::text("first stop"),
+            Response::text("second stop"),
+        ],
+        &s.cwd,
+        Mode::Full,
+        &[],
+    )
+    .with_hooks(hooks);
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    let stop = run(&engine, &mut thread, "go", &mut Recorder::default())
+        .await
+        .unwrap();
+    assert_eq!(stop, StopReason::EndTurn);
+    let sent = requests(&engine);
+    assert!(
+        sent[0][0]
+            .text()
+            .ends_with("go\n\n<hook_context>\ncontext from hook\n</hook_context>")
+    );
+    let results = results(&sent[1]);
+    assert!(
+        results[0].2 && results[0].1.contains("blocked by a hook: not that"),
+        "{results:?}"
+    );
+    assert!(results[1].1.ends_with("[Hook] read noted"), "{results:?}");
+    assert_eq!(sent.len(), 3, "the Stop hook kept the turn going once");
+    assert_eq!(sent[2].last().unwrap().text(), "[Stop hook] check again");
+}

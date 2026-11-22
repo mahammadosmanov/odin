@@ -1064,6 +1064,7 @@ dependencies = [
  "odin-mcp",
  "odin-protocol",
  "odin-tools",
+ "regex",
  "serde",
  "serde_json",
  "tempfile",

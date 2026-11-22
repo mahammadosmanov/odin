@@ -7,6 +7,7 @@
 
 mod context;
 pub mod guard;
+pub mod hooks;
 mod server;
 pub mod session;
 
@@ -29,6 +30,9 @@ pub const SYSTEM_PROMPT: &str = include_str!("havamal.md");
 /// The request for a handoff summary (compaction ladder step 3,
 /// `docs/PLAN.md` §4.7).
 const SUMMARY_PROMPT: &str = "Stop the task here. Do not call tools. Write a handoff summary of this whole conversation so that a new session can continue the work without it: the user's goals and constraints, decisions made and why, files changed and their current state, commands and results that matter, open problems, and the exact next steps. Quote exact names, paths, commands, and values. Reply with the summary only.";
+
+/// A Stop hook can keep a turn going at most this many times.
+const MAX_STOP_HOOK_ROUNDS: usize = 3;
 
 /// Default limit of model calls in one turn.
 pub const DEFAULT_MAX_ROUNDS: usize = 100;
@@ -63,6 +67,7 @@ pub struct Engine {
     provider: Provider,
     guard: Mutex<Guard>,
     mcp: Option<Arc<odin_mcp::Mcp>>,
+    hooks: Option<Arc<hooks::Hooks>>,
     /// MCP tools the user allowed for the session.
     mcp_allowed: Mutex<std::collections::HashSet<String>>,
     system: String,
@@ -78,6 +83,7 @@ impl Engine {
             provider,
             guard: Mutex::new(guard),
             mcp: None,
+            hooks: None,
             mcp_allowed: Mutex::default(),
             system: SYSTEM_PROMPT.to_owned(),
             tool_specs,
@@ -93,6 +99,31 @@ impl Engine {
         self.tool_specs.sort_by(|a, b| a.name.cmp(&b.name));
         self.mcp = Some(mcp);
         self
+    }
+
+    /// Runs these command hooks (Claude Code format) at their events.
+    pub fn with_hooks(mut self, hooks: hooks::Hooks) -> Self {
+        if !hooks.is_empty() {
+            self.hooks = Some(Arc::new(hooks));
+        }
+        self
+    }
+
+    /// Runs the hooks of one event; no hooks, no outcome.
+    async fn hook(
+        &self,
+        thread: &Thread,
+        event: &str,
+        target: &str,
+        mut input: serde_json::Value,
+    ) -> hooks::Outcome {
+        let Some(hooks) = &self.hooks else {
+            return hooks::Outcome::default();
+        };
+        input["session_id"] = serde_json::json!(thread.id);
+        input["transcript_path"] = serde_json::json!(thread.log_path());
+        input["permission_mode"] = serde_json::json!(self.mode().name());
+        hooks.run(event, target, input, &thread.cwd).await
     }
 
     /// The permission decision for an MCP tool. Deny-first rules for MCP
@@ -233,11 +264,40 @@ impl Engine {
         usage: &mut Usage,
     ) -> Result<StopReason, Error> {
         thread.close_dangling_calls()?;
-        let text = if thread.messages.is_empty() {
-            format!("{}\n\n{input}", preamble(&thread.cwd))
+        let mut text = if thread.messages.is_empty() {
+            let start = self
+                .hook(
+                    thread,
+                    "SessionStart",
+                    "startup",
+                    serde_json::json!({"source": "startup"}),
+                )
+                .await;
+            let mut first = preamble(&thread.cwd);
+            for context in start.context {
+                first.push_str(&format!("\n<hook_context>\n{context}\n</hook_context>"));
+            }
+            format!("{first}\n\n{input}")
         } else {
             input.to_owned()
         };
+        let submit = self
+            .hook(
+                thread,
+                "UserPromptSubmit",
+                "",
+                serde_json::json!({"prompt": input}),
+            )
+            .await;
+        if let Some(reason) = submit.block {
+            client.event(Event::Error {
+                message: format!("A hook blocked this message: {reason}"),
+            });
+            return Ok(StopReason::Other("blocked by a hook".into()));
+        }
+        for context in submit.context {
+            text.push_str(&format!("\n\n<hook_context>\n{context}\n</hook_context>"));
+        }
         let user_item = format!("{turn_id}-user");
         let item = Item::UserMessage {
             text: input.to_owned(),
@@ -253,6 +313,7 @@ impl Engine {
         thread.push(Message::user_text(text))?;
 
         let mut items = 0usize;
+        let mut stop_hooks = 0usize;
         for _ in 0..self.max_rounds {
             let request = Request {
                 system: &self.system,
@@ -292,9 +353,30 @@ impl Engine {
                     )
                 })
                 .collect();
+            let last_text = response.message.text();
             thread.push(response.message)?;
             let stop = response.stop;
             if calls.is_empty() {
+                if stop == StopReason::EndTurn && stop_hooks < MAX_STOP_HOOK_ROUNDS {
+                    let input = serde_json::json!({
+                        "stop_hook_active": stop_hooks > 0,
+                        "last_assistant_message": last_text,
+                    });
+                    if let Some(reason) = self.hook(thread, "Stop", "", input).await.block {
+                        stop_hooks += 1;
+                        items += 1;
+                        let text = format!("[Stop hook] {reason}");
+                        let item_id = format!("{turn_id}-{items}");
+                        let item = Item::UserMessage { text: text.clone() };
+                        client.event(Event::ItemStarted {
+                            item_id: item_id.clone(),
+                            item: item.clone(),
+                        });
+                        client.event(Event::ItemCompleted { item_id, item });
+                        thread.push(Message::user_text(text))?;
+                        continue;
+                    }
+                }
                 return Ok(stop);
             }
             // Never run tools from a cut or declined response: their input may
@@ -351,6 +433,7 @@ impl Engine {
     ) -> (Vec<Output>, bool) {
         let mut outputs: Vec<Option<Output>> = vec![None; calls.len()];
         let mut allowed: Vec<(usize, Runner)> = Vec::new();
+        let mut hook_context: Vec<Vec<String>> = vec![Vec::new(); calls.len()];
         let mut interrupted = false;
         // Calls that never run still show up for the client, as failed items.
         let mut settle = |client: &mut C, index: usize, output: Output| {
@@ -375,11 +458,31 @@ impl Engine {
                     continue;
                 }
             };
-            let decision = match (tool, mcp_tool) {
+            let mut decision = match (tool, mcp_tool) {
                 (Runner::Tool(builtin), _) => self.guard().check(builtin, input),
                 (Runner::Mcp, Some(mcp_tool)) => self.mcp_decision(mcp_tool),
                 (Runner::Mcp, None) => unreachable!("set above"),
             };
+            if self.hooks.is_some() {
+                let claude_name = hooks::claude_tool_name(name);
+                let hook_input = serde_json::json!({
+                    "tool_name": claude_name,
+                    "tool_input": hooks::claude_tool_input(input),
+                    "tool_use_id": id,
+                });
+                let outcome = self
+                    .hook(thread, "PreToolUse", &claude_name, hook_input)
+                    .await;
+                hook_context[index] = outcome.context;
+                // Deny rules and modes still win over a hook's "allow".
+                decision = match (outcome.block, outcome.permission.as_deref(), decision) {
+                    (Some(reason), _, _) => Decision::Deny(format!("blocked by a hook: {reason}")),
+                    (None, _, Decision::Deny(reason)) => Decision::Deny(reason),
+                    (None, Some("ask"), _) => Decision::Ask("a hook asks for approval".into()),
+                    (None, Some("allow"), _) => Decision::Allow,
+                    (None, _, decision) => decision,
+                };
+            }
             match decision {
                 Decision::Allow => allowed.push((index, tool)),
                 Decision::Deny(reason) => {
@@ -515,12 +618,35 @@ impl Engine {
             position = end;
         }
         // Only an interrupt leaves calls without output.
-        let outputs = outputs
+        let mut outputs: Vec<Output> = outputs
             .into_iter()
             .map(|output| {
                 output.unwrap_or_else(|| Output::error("Not run: the user interrupted the turn."))
             })
             .collect();
+        if self.hooks.is_some() && !interrupted {
+            for (index, (id, name, input)) in calls.iter().enumerate() {
+                let claude_name = hooks::claude_tool_name(name);
+                let hook_input = serde_json::json!({
+                    "tool_name": claude_name,
+                    "tool_input": hooks::claude_tool_input(input),
+                    "tool_response": {"content": outputs[index].content, "is_error": outputs[index].is_error},
+                    "tool_use_id": id,
+                });
+                let outcome = self
+                    .hook(thread, "PostToolUse", &claude_name, hook_input)
+                    .await;
+                hook_context[index].extend(outcome.context);
+                if let Some(reason) = outcome.block {
+                    hook_context[index].push(reason);
+                }
+            }
+        }
+        for (output, notes) in outputs.iter_mut().zip(hook_context) {
+            for note in notes {
+                output.content.push_str(&format!("\n\n[Hook] {note}"));
+            }
+        }
         (outputs, interrupted)
     }
 }

@@ -194,7 +194,9 @@ impl Common {
             parse(&self.deny)?,
         );
         guard.sandbox = sandbox;
-        let mut engine = Engine::new(provider, guard);
+        let hooks =
+            odin_core::hooks::Hooks::load(&odin_core::session::config_dir().join("hooks.json"))?;
+        let mut engine = Engine::new(provider, guard).with_hooks(hooks);
         let config = self
             .mcp
             .clone()

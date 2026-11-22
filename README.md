@@ -35,6 +35,12 @@ appear as `mcp__<server>__<tool>`. Tools marked read-only by the server run
 freely; others ask (allow-for-session covers that tool). Servers are not
 sandboxed and run with your environment.
 
+Hooks: `~/.config/odin/hooks.json` uses Claude Code's hook format (event →
+matcher → `{"type": "command", "command": ...}`), so existing scripts can be
+reused. Supported events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`,
+`PostToolUse`, `Stop`. Hooks see Claude-style tool names (`Bash`, `Edit`)
+and `file_path`. Not yet: `updatedInput`, `if`, project hook files.
+
 ## Terminal UI keys
 
 | Key | Action |

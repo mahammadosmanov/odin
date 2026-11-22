@@ -86,8 +86,9 @@ pub fn strip_preamble(text: &str) -> &str {
         ("\n<project_instructions>\n", "</project_instructions>"),
         ("\n<skills>\n", "</skills>"),
         ("\n\n<handoff", "</handoff>"),
+        ("\n<hook_context>\n", "</hook_context>"),
     ] {
-        if let Some(inner) = rest.strip_prefix(open) {
+        while let Some(inner) = rest.strip_prefix(open) {
             match inner.split_once(close) {
                 Some((_, after)) => rest = after,
                 None => return text,

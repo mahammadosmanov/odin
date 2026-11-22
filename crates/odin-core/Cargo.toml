@@ -15,10 +15,11 @@ odin-llm = { version = "0.0.1", path = "../odin-llm" }
 odin-mcp = { version = "0.0.1", path = "../odin-mcp" }
 odin-protocol = { version = "0.0.1", path = "../odin-protocol" }
 odin-tools = { version = "0.0.1", path = "../odin-tools" }
+regex = "1.13"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["rt", "macros", "sync", "time"] }
+tokio = { version = "1.54.1", features = ["rt", "macros", "sync", "time", "process", "io-util"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

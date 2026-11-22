@@ -1,0 +1,305 @@
+//! Command hooks in Claude Code's format, so existing hook scripts can run
+//! unchanged. Source: Claude Code hooks reference,
+//! https://code.claude.com/docs/en/hooks.md (fetched 2026-11-22).
+//!
+//! Config (`~/.config/odin/hooks.json`): event → matcher groups → handlers:
+//! `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type":
+//! "command", "command": "~/bin/check.sh"}]}]}}`. The hook gets JSON on
+//! stdin; exit code 2 blocks (stderr is the reason); JSON on stdout can
+//! decide too. Odin supports `command` handlers and the events
+//! `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`.
+//! Not supported yet: `updatedInput`, `if` conditions, project hook files.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Hooks {
+    #[serde(default)]
+    hooks: BTreeMap<String, Vec<Group>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Group {
+    #[serde(default)]
+    matcher: Option<String>,
+    #[serde(default)]
+    hooks: Vec<Handler>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Handler {
+    #[serde(rename = "type")]
+    kind: String,
+    command: String,
+    #[serde(default)]
+    args: Option<Vec<String>>,
+    /// Seconds; the reference's default for command hooks is 600.
+    #[serde(default)]
+    timeout: Option<u64>,
+}
+
+/// What the hooks for one event decided, merged.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Outcome {
+    /// Exit code 2, or a JSON decision that blocks or denies. The text is
+    /// the reason.
+    pub block: Option<String>,
+    /// PreToolUse: `allow` or `ask` (deny goes to `block`).
+    pub permission: Option<String>,
+    /// Text for the model (plain stdout where the event allows it, or
+    /// `additionalContext`).
+    pub context: Vec<String>,
+}
+
+/// Plain stdout and hook strings are capped at this many characters, as in
+/// the reference.
+const TEXT_LIMIT: usize = 10_000;
+
+impl Hooks {
+    /// Reads a hooks file; a missing file means no hooks.
+    pub fn load(path: &Path) -> Result<Self, String> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(format!("{}: {error}", path.display())),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.hooks.values().all(Vec::is_empty)
+    }
+
+    /// Runs the hooks of `event` whose matcher fits `target` (a tool name or
+    /// a session source), with `input` plus the common fields on stdin.
+    pub async fn run(&self, event: &str, target: &str, mut input: Value, cwd: &Path) -> Outcome {
+        let mut outcome = Outcome::default();
+        let Some(groups) = self.hooks.get(event) else {
+            return outcome;
+        };
+        input["hook_event_name"] = json!(event);
+        input["cwd"] = json!(cwd);
+        let stdin = input.to_string();
+        for group in groups {
+            if !matches(group.matcher.as_deref(), target) {
+                continue;
+            }
+            for handler in group
+                .hooks
+                .iter()
+                .filter(|handler| handler.kind == "command")
+            {
+                let (code, stdout, stderr) = run_command(handler, &stdin, cwd).await;
+                apply(event, code, &stdout, &stderr, &mut outcome);
+            }
+        }
+        outcome
+    }
+}
+
+/// Reads one hook's result into the outcome (reference: "Exit code
+/// output", "JSON output", and each event's decision control).
+fn apply(event: &str, code: Option<i32>, stdout: &str, stderr: &str, outcome: &mut Outcome) {
+    let json: Option<Value> = serde_json::from_str(stdout.trim())
+        .ok()
+        .filter(Value::is_object);
+    if code == Some(2) {
+        let reason = if stderr.trim().is_empty() {
+            "blocked by a hook".to_owned()
+        } else {
+            cut(stderr.trim())
+        };
+        outcome.block.get_or_insert(reason);
+        return;
+    }
+    if code != Some(0) && json.is_none() {
+        return; // A non-blocking error.
+    }
+    match &json {
+        Some(value) => {
+            let specific = &value["hookSpecificOutput"];
+            if let Some(context) = specific["additionalContext"].as_str() {
+                outcome.context.push(cut(context));
+            }
+            if event == "PreToolUse" {
+                let reason = specific["permissionDecisionReason"]
+                    .as_str()
+                    .unwrap_or("denied by a hook");
+                match specific["permissionDecision"].as_str() {
+                    Some("deny") => {
+                        outcome.block.get_or_insert_with(|| cut(reason));
+                    }
+                    // Precedence: deny > ask > allow.
+                    Some("ask") => outcome.permission = Some("ask".into()),
+                    Some("allow") if outcome.permission.is_none() => {
+                        outcome.permission = Some("allow".into());
+                    }
+                    _ => {}
+                }
+            }
+            if value["decision"] == "block" {
+                let reason = value["reason"].as_str().unwrap_or("blocked by a hook");
+                outcome.block.get_or_insert_with(|| cut(reason));
+            }
+        }
+        None if matches!(event, "UserPromptSubmit" | "SessionStart")
+            && !stdout.trim().is_empty() =>
+        {
+            outcome.context.push(cut(stdout.trim()));
+        }
+        None => {}
+    }
+}
+
+fn cut(text: &str) -> String {
+    match text.char_indices().nth(TEXT_LIMIT) {
+        Some((index, _)) => text[..index].to_owned(),
+        None => text.to_owned(),
+    }
+}
+
+/// Matcher rules from the reference: empty or `*` matches all; only
+/// letters, digits, `_`, `-`, spaces, `,` and `|`: exact names; anything
+/// else: an unanchored regular expression.
+fn matches(matcher: Option<&str>, target: &str) -> bool {
+    let matcher = matcher.unwrap_or("").trim();
+    if matcher.is_empty() || matcher == "*" {
+        return true;
+    }
+    let plain = matcher
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ' ' | ',' | '|'));
+    if plain {
+        matcher.split(['|', ',']).any(|name| name.trim() == target)
+    } else {
+        regex::Regex::new(matcher).is_ok_and(|regex| regex.is_match(target))
+    }
+}
+
+async fn run_command(handler: &Handler, stdin: &str, cwd: &Path) -> (Option<i32>, String, String) {
+    use tokio::io::AsyncWriteExt;
+    let mut command = match &handler.args {
+        Some(args) => {
+            let mut command = tokio::process::Command::new(&handler.command);
+            command.args(args);
+            command
+        }
+        None => {
+            let mut command = tokio::process::Command::new("bash");
+            command.arg("-c").arg(&handler.command);
+            command
+        }
+    };
+    command
+        .current_dir(cwd)
+        .env("ODIN_PROJECT_DIR", cwd)
+        .env("CLAUDE_PROJECT_DIR", cwd)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let Ok(mut child) = command.spawn() else {
+        return (None, String::new(), "hook did not start".into());
+    };
+    if let Some(mut pipe) = child.stdin.take() {
+        let _ = pipe.write_all(stdin.as_bytes()).await;
+    }
+    let timeout = Duration::from_secs(handler.timeout.unwrap_or(600));
+    match tokio::time::timeout(timeout, child.wait_with_output()).await {
+        Ok(Ok(output)) => (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ),
+        _ => (None, String::new(), "hook timed out".into()),
+    }
+}
+
+/// The tool name a Claude Code hook expects (`Bash`, `Edit`, ...).
+pub fn claude_tool_name(name: &str) -> String {
+    if name.starts_with("mcp__") {
+        return name.to_owned();
+    }
+    let mut chars = name.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// A tool input as Claude Code hooks expect it: `path` is also given as
+/// `file_path`.
+pub fn claude_tool_input(input: &str) -> Value {
+    let mut value: Value = serde_json::from_str(input).unwrap_or(json!({}));
+    if let Some(path) = value.get("path").cloned()
+        && value.get("file_path").is_none()
+    {
+        value["file_path"] = path;
+    }
+    value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matcher_rules() {
+        assert!(matches(None, "Bash") && matches(Some("*"), "Edit"));
+        assert!(matches(Some("Edit|Write"), "Write") && matches(Some("Edit, Write"), "Edit"));
+        assert!(!matches(Some("Edit"), "NotebookEdit"));
+        assert!(matches(Some("mcp__memory__.*"), "mcp__memory__save"));
+        assert!(
+            matches(Some("Edit.*"), "NotebookEdit"),
+            "regex is unanchored"
+        );
+    }
+
+    #[tokio::test]
+    async fn exit_codes_and_json_decisions() {
+        let dir = tempfile::tempdir().unwrap();
+        let hooks: Hooks = serde_json::from_value(json!({"hooks": {
+            "PreToolUse": [
+                {"matcher": "Bash", "hooks": [{"type": "command",
+                    "command": "grep -q 'rm -rf' && { echo 'no rm -rf' >&2; exit 2; }; exit 0"}]},
+                {"matcher": "Edit", "hooks": [{"type": "command",
+                    "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"allow\",\"additionalContext\":\"generated file\"}}'"}]}
+            ],
+            "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "cat >/dev/null; echo 'today is Monday'"}]}],
+            "Stop": [{"hooks": [{"type": "command", "command": "echo '{\"decision\":\"block\",\"reason\":\"run the tests\"}'"}]}]
+        }}))
+        .unwrap();
+        let input =
+            |command: &str| json!({"tool_name": "Bash", "tool_input": {"command": command}});
+        let blocked = hooks
+            .run("PreToolUse", "Bash", input("rm -rf /"), dir.path())
+            .await;
+        assert_eq!(blocked.block.as_deref(), Some("no rm -rf"));
+        let fine = hooks
+            .run("PreToolUse", "Bash", input("ls"), dir.path())
+            .await;
+        assert_eq!(fine, Outcome::default());
+        let edit = hooks.run("PreToolUse", "Edit", json!({}), dir.path()).await;
+        assert_eq!(edit.permission.as_deref(), Some("allow"));
+        assert_eq!(edit.context, ["generated file"]);
+        let prompt = hooks
+            .run("UserPromptSubmit", "", json!({"prompt": "hi"}), dir.path())
+            .await;
+        assert_eq!(prompt.context, ["today is Monday"]);
+        let stop = hooks.run("Stop", "", json!({}), dir.path()).await;
+        assert_eq!(stop.block.as_deref(), Some("run the tests"));
+    }
+
+    #[test]
+    fn claude_names() {
+        assert_eq!(claude_tool_name("bash"), "Bash");
+        assert_eq!(claude_tool_name("mcp__a__b"), "mcp__a__b");
+        assert_eq!(claude_tool_input(r#"{"path":"a"}"#)["file_path"], "a");
+    }
+}
