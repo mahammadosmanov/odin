@@ -44,14 +44,15 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   auto at 85%), MCP stdio client (rmcp =3.11.0) with tool-list hash
   pinning (`--mcp-retrust`), command hooks in Claude Code format (10 events,
   `updatedInput` re-checked by the guard, `updatedToolOutput`). `--web` server tools
-  (pause_turn resumed). Open: Responses API, `apply_patch`, 
+  (pause_turn resumed), opt-in sandbox per MCP server. Open: Responses
+  API, `apply_patch`, MCP HTTP transport.
 - Workspace: `main`, local only. Crates: odin-protocol, odin-llm,
   odin-tools, odin-core, odin-mcp, odin-tui, odin-cli.
 
 ## Verification evidence
 
-- 2026-11-22, after commit 57bcb0e: `cargo fmt --check` OK; `cargo clippy
-  --all-targets -- -D warnings` OK; `cargo test` 108 passed. macOS arm64.
+- 2026-11-22, after commit 629cf99: `cargo fmt --check` OK; `cargo clippy
+  --all-targets -- -D warnings` OK; `cargo test` 113 passed. macOS arm64.
   Budgets: binary 9.5 MB, `--version` 3.4 ms / 7.1 MB.
 - Sandbox: tool and e2e tests show writes outside the workspace, `.git`
   writes, and network fail inside it; a planted `*_TOKEN` variable never
