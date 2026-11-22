@@ -143,6 +143,11 @@ struct Common {
     /// MCP servers given by an ACP client, in Odin's config shape.
     #[arg(skip)]
     extra_mcp: serde_json::Map<String, serde_json::Value>,
+    /// Work in a new git worktree of this repository, on a new branch
+    /// `odin/<id>`, so the run cannot touch your checkout. Uncommitted
+    /// changes are not in it. The worktree stays for you to review.
+    #[arg(long, conflicts_with_all = ["resume", "continue_last"])]
+    worktree: bool,
     /// A second model, same provider, that `/mimir` consults for a second
     /// opinion (for example a stronger one).
     #[arg(long, value_name = "MODEL")]
@@ -210,6 +215,11 @@ impl Common {
         }
         .canonicalize()
         .map_err(|error| format!("bad working directory: {error}"))?;
+        let cwd = if self.worktree {
+            new_worktree(&cwd)?
+        } else {
+            cwd
+        };
         let (provider, secret_vars) = provider(self)?;
         let mode = Mode::parse(&self.mode).ok_or_else(|| {
             format!(
@@ -289,6 +299,42 @@ impl Common {
             secret_vars,
         })
     }
+}
+
+/// Adds a git worktree of the repository holding `cwd`, on a new branch,
+/// under the data directory; returns the same subdirectory inside it.
+fn new_worktree(cwd: &std::path::Path) -> Result<PathBuf, String> {
+    let git = |args: &[&str]| -> Result<String, String> {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(cwd)
+            .args(args)
+            .output()
+            .map_err(|error| format!("git: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "git {}: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+    let root = PathBuf::from(git(&["rev-parse", "--show-toplevel"])?);
+    let root = root.canonicalize().unwrap_or(root);
+    let id = odin_core::session::new_thread_id();
+    let name = root
+        .file_name()
+        .map_or_else(|| "repo".into(), |name| name.to_string_lossy().into_owned());
+    let path = data_dir().join("worktrees").join(format!("{name}-{id}"));
+    let branch = format!("odin/{id}");
+    let target = path.to_string_lossy().into_owned();
+    git(&["worktree", "add", "-b", &branch, &target, "HEAD"])?;
+    eprintln!("odin: working in worktree {target} (branch {branch})");
+    let inside = path.join(cwd.strip_prefix(&root).unwrap_or(std::path::Path::new("")));
+    inside
+        .canonicalize()
+        .map_err(|error| format!("worktree: {error}"))
 }
 
 /// The newest logged session that ran in `cwd`. Ids sort by time.

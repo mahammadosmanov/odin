@@ -18,6 +18,10 @@ ANTHROPIC_API_KEY=... target/release/odin
 
 - `odin` starts the terminal UI in the current directory.
 - `odin exec "prompt"` runs one turn without a UI (`--json` for events).
+- `--worktree` (any mode) works in a new git worktree on branch `odin/<id>`
+  under the data directory, so parallel runs do not touch your checkout or
+  each other. Uncommitted changes are not copied; the worktree stays for
+  review (`git worktree remove` when done).
 - `odin serve` runs the engine for another program: one JSON op per line
   on stdin (`{"op": "send", "text": "..."}`, `interrupt`, `approve`
   with `call_id` and `answer`, `set_mode`, `new_thread`, `compact`, `undo`),

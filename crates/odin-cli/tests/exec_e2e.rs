@@ -731,3 +731,65 @@ fn acp_agent_serves_several_sessions() {
     drop(stdin);
     assert!(child.wait().unwrap().success());
 }
+
+#[test]
+fn worktree_runs_keep_the_checkout_untouched() {
+    let repo = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-C"])
+            .arg(repo.path())
+            .args(args)
+            .output()
+            .unwrap()
+            .status;
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    std::fs::write(repo.path().join("readme.txt"), "hi\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "start"]);
+    let (url, _) = serve(vec![
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_1", "name": "write", "input": {"path": "made.txt", "content": "ok"}}),
+            )],
+            "tool_use",
+        ),
+        message(&[("text", "Done.".into())], "end_turn"),
+    ]);
+    let output = odin()
+        .args([
+            "exec",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "--mode",
+            "full",
+            "--worktree",
+            "-C",
+        ])
+        .arg(repo.path())
+        .arg("make a file")
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .env("XDG_DATA_HOME", data.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let worktree = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("odin: working in worktree "))
+        .and_then(|rest| rest.split(" (branch ").next())
+        .expect("names the worktree");
+    assert!(std::path::Path::new(worktree).join("made.txt").exists());
+    assert!(
+        !repo.path().join("made.txt").exists(),
+        "the checkout is untouched"
+    );
+    assert!(std::path::Path::new(worktree).join("readme.txt").exists());
+}
