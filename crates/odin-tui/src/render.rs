@@ -337,14 +337,7 @@ pub fn clean(text: &str) -> String {
                 }
                 _ => {}
             },
-            '\u{202a}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}'
-            | '\u{200e}'
-            | '\u{200f}'
-            | '\u{200b}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{feff}'
-            | '\u{e0000}'..='\u{e007f}' => {
+            c if odin_protocol::is_hidden_char(c) => {
                 let shown = format!("<U+{:04X}>", u32::from(c));
                 column += shown.len();
                 out.push_str(&shown);

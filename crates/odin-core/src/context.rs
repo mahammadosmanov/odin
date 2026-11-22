@@ -73,6 +73,7 @@ fn instructions_block(files: Vec<(PathBuf, String)>) -> String {
     out.push_str("\n<project_instructions>\n");
     let mut budget = INSTRUCTIONS_LIMIT;
     for (path, text) in files {
+        let text = odin_protocol::show_hidden(&text);
         let block = format!("Contents of {}:\n{}\n", path.display(), text.trim_end());
         if block.len() > budget {
             let mut cut = budget;
@@ -177,7 +178,7 @@ pub(crate) fn folder_instructions(
         }) else {
             continue;
         };
-        let mut text = text.trim_end().to_owned();
+        let mut text = odin_protocol::show_hidden(text.trim_end());
         if text.len() > INSTRUCTIONS_LIMIT {
             let mut cut = INSTRUCTIONS_LIMIT;
             while !text.is_char_boundary(cut) {
@@ -225,7 +226,7 @@ mod tests {
         std::fs::create_dir_all(cwd.join("api/v1")).unwrap();
         std::fs::write(dir.path().join("AGENTS.md"), "outside").unwrap();
         std::fs::write(cwd.join("AGENTS.md"), "root, already loaded").unwrap();
-        std::fs::write(cwd.join("api/AGENTS.md"), "api rules").unwrap();
+        std::fs::write(cwd.join("api/AGENTS.md"), "api rules\u{e0041}").unwrap();
         std::fs::write(cwd.join("api/v1/CLAUDE.md"), "v1 rules").unwrap();
         std::fs::write(cwd.join("api/v1/x.rs"), "").unwrap();
         let mut checked = std::collections::HashSet::new();
@@ -235,6 +236,10 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("file=\"api/v1/CLAUDE.md\""), "{text}");
+        assert!(
+            text.contains("api rules<U+E0041>"),
+            "hidden characters shown: {text}"
+        );
         assert!(
             !text.contains("root") && !text.contains("outside"),
             "{text}"

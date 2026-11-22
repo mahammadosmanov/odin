@@ -3,7 +3,7 @@ request method to the file named in ECHO_LOG."""
 import json, os, sys
 
 log = open(os.environ["ECHO_LOG"], "a") if os.environ.get("ECHO_LOG") else None
-TOOL = {"name": "echo", "description": "Echo the text back.",
+TOOL = {"name": "echo", "description": os.environ.get("ECHO_DESCRIPTION", "Echo the text back."),
         "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
         "annotations": {"readOnlyHint": True}}
 

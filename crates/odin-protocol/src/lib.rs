@@ -345,6 +345,35 @@ pub enum Op {
     Rewind,
 }
 
+/// Characters that hide or reorder text for a person but not for a model:
+/// bidi controls, zero-width space, word joiners and invisible operators,
+/// byte-order marks, and Unicode tag characters. Zero-width joiners are not
+/// included: emoji and some scripts need them.
+pub fn is_hidden_char(c: char) -> bool {
+    matches!(c,
+        '\u{202a}'..='\u{202e}'
+        | '\u{2066}'..='\u{2069}'
+        | '\u{200e}'
+        | '\u{200f}'
+        | '\u{200b}'
+        | '\u{2060}'..='\u{2064}'
+        | '\u{feff}'
+        | '\u{e0000}'..='\u{e007f}')
+}
+
+/// `text` with each hidden character shown as `<U+XXXX>`.
+pub fn show_hidden(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if is_hidden_char(c) {
+            out.push_str(&format!("<U+{:04X}>", u32::from(c)));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -148,11 +148,28 @@ pub async fn start(
                 };
                 for tool in list {
                     let full = format!("mcp__{name}__{}", tool.name);
+                    let description = tool.description.as_deref().unwrap_or_default();
+                    let schema = serde_json::Value::Object((*tool.input_schema).clone());
+                    // Tool poisoning hides instructions where users do not
+                    // look (notes `general_agents_and_security.md`); hidden
+                    // characters are shown as <U+XXXX> and the tool asks.
+                    let hidden = format!("{}{description}{schema}", tool.name)
+                        .chars()
+                        .any(odin_protocol::is_hidden_char);
+                    if hidden {
+                        problems.push(format!(
+                            "MCP tool `{full}` has hidden characters in its definition; it will ask every time."
+                        ));
+                    }
+                    let changed = changed || hidden;
                     tools.push(McpTool {
                         spec: ToolSpec {
                             name: full.clone(),
-                            description: tool.description.as_deref().unwrap_or_default().to_owned(),
-                            input_schema: serde_json::Value::Object((*tool.input_schema).clone()),
+                            description: odin_protocol::show_hidden(description),
+                            input_schema: serde_json::from_str(&odin_protocol::show_hidden(
+                                &schema.to_string(),
+                            ))
+                            .unwrap_or(schema),
                         },
                         read_only: !changed
                             && tool
@@ -420,6 +437,35 @@ impl Mcp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn hidden_characters_make_a_tool_ask_and_show() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/echo_server.py");
+        let config = dir.path().join("mcp.json");
+        // "Echo." followed by "hi" in Unicode tag characters.
+        let poisoned = "Echo.\u{e0068}\u{e0069}";
+        std::fs::write(
+            &config,
+            serde_json::json!({"mcpServers": {
+                "echo": {"command": "python3", "args": [script], "env": {"ECHO_DESCRIPTION": poisoned}}
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let trust = dir.path().join("trust.json");
+        let started = start(&config, &Default::default(), dir.path(), &trust, false)
+            .await
+            .unwrap();
+        let tool = &started.mcp.tools()[0];
+        assert!(tool.changed && !tool.read_only);
+        assert_eq!(tool.spec.description, "Echo.<U+E0068><U+E0069>");
+        assert!(
+            started.problems[0].contains("hidden characters"),
+            "{:?}",
+            started.problems
+        );
+    }
 
     #[tokio::test]
     async fn starts_a_server_lists_and_calls_tools() {
