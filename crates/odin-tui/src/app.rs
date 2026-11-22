@@ -58,6 +58,8 @@ fn load_history(path: Option<&std::path::Path>) -> Vec<String> {
 const MODES: &[&str] = &["ask", "accept-edits", "read-only"];
 const SPINNER: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 const PREVIEW_LINES: usize = 12;
+/// Two Esc presses this close together rewind the last turn.
+const DOUBLE_ESC: std::time::Duration = std::time::Duration::from_millis(800);
 /// File suggestions shown for an `@mention`, and files listed at most.
 const MENTION_ROWS: usize = 5;
 const MAX_FILES: usize = 20_000;
@@ -179,6 +181,10 @@ pub struct App {
     pub status: Vec<String>,
     /// Something the status line shows changed.
     pub status_due: bool,
+    /// The prompt that started the last turn, for Esc Esc.
+    last_prompt: Option<String>,
+    /// When Esc was pressed on an empty input; a second press rewinds.
+    last_esc: Option<Instant>,
 }
 
 impl App {
@@ -219,6 +225,8 @@ impl App {
             suggestions: Vec::new(),
             status: Vec::new(),
             status_due: true,
+            last_prompt: None,
+            last_esc: None,
         }
     }
 
@@ -509,6 +517,21 @@ impl App {
             }
             KeyCode::Char('d') if ctrl && self.editor.is_empty() => self.quit = !self.running(),
             KeyCode::Esc if self.running() => self.ops.push(Op::Interrupt),
+            // Codex-style Esc Esc: drop the last turn and edit its prompt.
+            KeyCode::Esc if self.editor.is_empty() => {
+                if self
+                    .last_esc
+                    .take()
+                    .is_some_and(|at| at.elapsed() < DOUBLE_ESC)
+                {
+                    self.ops.push(Op::Rewind);
+                    if let Some(text) = self.last_prompt.take() {
+                        self.editor.set(text);
+                    }
+                } else {
+                    self.last_esc = Some(Instant::now());
+                }
+            }
             KeyCode::BackTab => {
                 let next = MODES
                     .iter()
@@ -596,6 +619,7 @@ impl App {
                 Op::Send { text }
             });
         } else {
+            self.last_prompt = Some(text.clone());
             self.ops.push(Op::Send { text });
         }
     }

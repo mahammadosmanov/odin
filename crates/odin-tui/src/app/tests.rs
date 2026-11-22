@@ -553,3 +553,24 @@ fn status_line_gets_claude_style_json_and_shows_its_rows() {
     let rows: Vec<String> = frame.lines.iter().map(|line| plain(line)).collect();
     assert_eq!(rows[rows.len() - 2], " main · 3 files");
 }
+
+#[test]
+fn double_esc_rewinds_and_puts_the_prompt_back() {
+    let mut app = app();
+    app.on_paste("fix the bug");
+    app.on_key(key(KeyCode::Enter));
+    app.on_event(Event::TurnStarted {
+        turn_id: "1".into(),
+    });
+    app.on_event(Event::TurnCompleted {
+        turn_id: "1".into(),
+        stop: StopReason::EndTurn,
+        usage: Usage::default(),
+    });
+    app.ops.clear();
+    app.on_key(key(KeyCode::Esc));
+    assert!(app.ops.is_empty(), "one Esc does nothing");
+    app.on_key(key(KeyCode::Esc));
+    assert_eq!(app.ops, [Op::Rewind]);
+    assert_eq!(app.editor.text(), "fix the bug");
+}
