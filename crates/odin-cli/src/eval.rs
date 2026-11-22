@@ -61,6 +61,8 @@ pub struct Settings {
     pub trials: usize,
     pub mode: Mode,
     pub sandbox: bool,
+    /// Egress proxy port for sandboxed commands.
+    pub proxy: Option<u16>,
     pub secret_vars: Vec<String>,
     pub json: bool,
     /// Give the model only bash (the control run).
@@ -162,6 +164,7 @@ async fn trial_run(
         .map_err(|error| error.to_string())?;
     thread.scrub_env(settings.secret_vars.clone());
     thread.set_sandbox(settings.sandbox);
+    thread.set_proxy(settings.proxy);
 
     let start = Instant::now();
     let mut client = Quiet;

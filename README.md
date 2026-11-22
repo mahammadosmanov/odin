@@ -30,6 +30,12 @@ Skills (Agent Skills `SKILL.md` folders) are read from the project's
 your home (plus `~/.codex/skills`). The model sees their names and loads a
 skill with the `skill` tool when it needs one.
 
+Network for commands: the sandbox blocks it. `--allow-domain crates.io`
+(repeatable) lets sandboxed commands reach that domain and its subdomains
+over HTTPS through a local proxy (`HTTPS_PROXY` is set for them). Private
+and local addresses stay blocked. Programs that ignore `HTTPS_PROXY` get no
+network.
+
 Web: `--web` (Anthropic only) offers Anthropic's server-side `web_search`
 and `web_fetch` tools. They run on Anthropic's servers, so Odin's approvals
 and sandbox do not cover them, and a fetched page can try to make the model

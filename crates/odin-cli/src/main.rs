@@ -129,6 +129,10 @@ struct Common {
     /// Do not write a session log.
     #[arg(long)]
     no_log: bool,
+    /// Let sandboxed commands reach this domain (and its subdomains) over
+    /// HTTPS through Odin's local proxy. Repeatable. Needs the sandbox.
+    #[arg(long = "allow-domain", value_name = "DOMAIN")]
+    allow_domain: Vec<String>,
     /// Offer Anthropic's server-side web_search and web_fetch tools. They run
     /// on Anthropic's servers without Odin's approval or sandbox, and a page
     /// can try to make the model send your data out in a URL. Off by default.
@@ -146,6 +150,7 @@ struct Common {
 /// Everything a surface needs to run turns.
 struct Setup {
     sandbox: bool,
+    proxy: Option<u16>,
     engine: Engine,
     thread: Thread,
     cwd: PathBuf,
@@ -164,6 +169,20 @@ impl Common {
                 "unknown --sandbox `{other}` (use auto, on, or off)"
             )),
         }
+    }
+
+    /// Starts the egress proxy when domains are allowed; returns its port.
+    async fn proxy(&self, sandbox: bool) -> Result<Option<u16>, String> {
+        if self.allow_domain.is_empty() {
+            return Ok(None);
+        }
+        if !sandbox {
+            return Err("--allow-domain needs the sandbox; without it commands already have the whole network".into());
+        }
+        let port = odin_tools::proxy::start(self.allow_domain.clone())
+            .await
+            .map_err(|error| format!("egress proxy: {error}"))?;
+        Ok(Some(port))
     }
 
     async fn setup(&self) -> Result<Setup, String> {
@@ -200,6 +219,8 @@ impl Common {
         };
         thread.scrub_env(secret_vars.clone());
         thread.set_sandbox(sandbox);
+        let proxy = self.proxy(sandbox).await?;
+        thread.set_proxy(proxy);
         // A resumed thread keeps its own directory; the guard must judge
         // paths against the same directory the tools use.
         let parse = |rules: &[String]| -> Result<Vec<Rule>, String> {
@@ -229,6 +250,7 @@ impl Common {
         }
         Ok(Setup {
             sandbox,
+            proxy,
             engine,
             cwd: thread.cwd.clone(),
             thread,
@@ -289,6 +311,7 @@ async fn tui(common: Common) -> Result<ExitCode, String> {
     }
     let Setup {
         sandbox,
+        proxy,
         engine,
         thread,
         cwd,
@@ -321,6 +344,7 @@ async fn tui(common: Common) -> Result<ExitCode, String> {
         };
         thread.scrub_env(secret_vars.clone());
         thread.set_sandbox(sandbox);
+        thread.set_proxy(proxy);
         Ok(thread)
     };
     let (ops_tx, ops_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -347,6 +371,7 @@ async fn eval_command(args: EvalArgs) -> Result<ExitCode, String> {
         trials: args.trials.max(1),
         mode,
         sandbox: common.sandbox()?,
+        proxy: common.proxy(common.sandbox()?).await?,
         secret_vars,
         json: args.json,
         bash_only: args.bash_only,

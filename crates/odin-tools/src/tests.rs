@@ -388,3 +388,38 @@ async fn undo_restores_the_last_turn() {
     );
     assert!(ctx.undo().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn sandboxed_commands_reach_only_the_egress_proxy() {
+    if !sandbox_available() {
+        return;
+    }
+    let home = std::env::var("HOME").unwrap();
+    let dir = tempfile::tempdir_in(&home).unwrap();
+    let mut ctx = Context::new(dir.path().to_owned(), dir.path().join("spill"));
+    ctx.sandbox = true;
+    // `localhost` is allowlisted but private, so the proxy still refuses it:
+    // the test needs no internet.
+    ctx.proxy_port = Some(crate::proxy::start(vec!["localhost".into()]).await.unwrap());
+    let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let other_port = other.local_addr().unwrap().port();
+    let run = |command: String| {
+        let input = serde_json::json!({ "command": command }).to_string();
+        let ctx = &ctx;
+        async move { Tool::Bash.run(&input, "c", ctx, None).await.content }
+    };
+    let via_proxy =
+        run("curl -s -m 5 -o /dev/null -w '%{http_connect}' https://localhost:9/".into()).await;
+    assert!(
+        via_proxy.starts_with("403") && via_proxy.contains("allowlisted"),
+        "the proxy answered: {via_proxy}"
+    );
+    let direct = run(format!(
+        "curl -s -m 5 --noproxy '*' -o /dev/null http://127.0.0.1:{other_port}/; echo status=$?"
+    ))
+    .await;
+    assert!(
+        direct.starts_with("status=7"),
+        "other local ports stay closed: {direct}"
+    );
+}

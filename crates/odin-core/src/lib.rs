@@ -993,6 +993,13 @@ impl Thread {
         }
     }
 
+    /// Lets sandboxed commands use the egress proxy on this port.
+    pub fn set_proxy(&mut self, port: Option<u16>) {
+        if let Some(tools) = Arc::get_mut(&mut self.tools) {
+            tools.proxy_port = port;
+        }
+    }
+
     /// Removes these environment variables from tool processes.
     pub fn scrub_env(&mut self, names: Vec<String>) {
         if let Some(tools) = Arc::get_mut(&mut self.tools) {

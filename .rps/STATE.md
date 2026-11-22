@@ -39,7 +39,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   model call; eval trials log sessions).
 - M4: macOS Seatbelt for bash, secret-env scrubbing, `/undo`, audit
   `decision` entries in the session log. Open: Linux
-  bubblewrap, egress proxy.
+  bubblewrap. Egress proxy done (`--allow-domain`, HTTPS CONNECT only).
 - M5: Agent Skills (index + `skill` tool), handoff compaction (`/compact`,
   auto at 85%), MCP stdio client (rmcp =3.11.0) with tool-list hash
   pinning (`--mcp-retrust`), command hooks in Claude Code format (10 events,

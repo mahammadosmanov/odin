@@ -245,7 +245,7 @@ fn child(server: &ServerConfig, program: &str, cwd: &Path) -> Result<TokioChildP
             return Err("its config asks for the sandbox, which this machine does not have".into());
         }
         tokio::process::Command::new(odin_tools::SANDBOX_EXEC).configure(|cmd| {
-            cmd.args(odin_tools::sandbox_args(cwd)).arg(program);
+            cmd.args(odin_tools::sandbox_args(cwd, None)).arg(program);
         })
     } else {
         tokio::process::Command::new(program)

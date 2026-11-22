@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
+pub mod proxy;
 mod search;
 mod skills;
 
@@ -44,6 +45,9 @@ pub struct Context {
     pub sandbox: bool,
     /// Directories that hold skills, in priority order.
     pub skill_roots: Vec<PathBuf>,
+    /// Port of the egress proxy on 127.0.0.1: sandboxed commands may reach
+    /// it (and through it, allowlisted domains) and nothing else.
+    pub proxy_port: Option<u16>,
     seen: Mutex<HashMap<PathBuf, Stamp>>,
     /// File contents before write/edit changed them, per turn, for undo.
     journal: Mutex<Vec<Change>>,
@@ -115,7 +119,7 @@ pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
 /// Arguments for [`SANDBOX_EXEC`] (before the program to run) that apply
 /// [`SEATBELT_POLICY`] with `workspace` as the writable directory.
-pub fn sandbox_args(workspace: &Path) -> Vec<String> {
+pub fn sandbox_args(workspace: &Path, proxy_port: Option<u16>) -> Vec<String> {
     let workspace = workspace
         .canonicalize()
         .unwrap_or_else(|_| workspace.to_owned());
@@ -128,9 +132,16 @@ pub fn sandbox_args(workspace: &Path) -> Vec<String> {
             )
         })
         .collect();
+    let mut policy = SEATBELT_POLICY.replace("PROTECTED_RULES", &rules.join(" "));
+    if let Some(port) = proxy_port {
+        // Checked on macOS (2026-11-22): this admits only that local port.
+        policy.push_str(&format!(
+            "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
+        ));
+    }
     let mut args = vec![
         "-p".to_owned(),
-        SEATBELT_POLICY.replace("PROTECTED_RULES", &rules.join(" ")),
+        policy,
         format!("-DWORKSPACE={}", workspace.display()),
         format!("-DTMP={}", temp.display()),
     ];
@@ -163,6 +174,7 @@ impl Context {
             scrub_env: Vec::new(),
             sandbox: false,
             skill_roots: Vec::new(),
+            proxy_port: None,
             seen: Mutex::default(),
             journal: Mutex::default(),
             turn: Default::default(),
@@ -746,7 +758,22 @@ async fn bash(
     let sandboxed = ctx.sandbox && !input.outside_sandbox && sandbox_available();
     let mut command = if sandboxed {
         let mut command = tokio::process::Command::new(SANDBOX_EXEC);
-        command.args(sandbox_args(&ctx.cwd)).arg("bash");
+        command
+            .args(sandbox_args(&ctx.cwd, ctx.proxy_port))
+            .arg("bash");
+        if let Some(port) = ctx.proxy_port {
+            let url = format!("http://127.0.0.1:{port}");
+            for name in [
+                "HTTPS_PROXY",
+                "https_proxy",
+                "HTTP_PROXY",
+                "http_proxy",
+                "ALL_PROXY",
+                "all_proxy",
+            ] {
+                command.env(name, &url);
+            }
+        }
         command
     } else {
         tokio::process::Command::new("bash")
@@ -819,10 +846,12 @@ async fn bash(
             status
                 .code()
                 .map_or_else(|| "killed by signal".to_owned(), |code| code.to_string()),
-            if sandboxed {
-                "\n[ran in the sandbox: no network; writes only in the working directory (not .git) and temp. If the sandbox caused the failure, retry with outside_sandbox: true; the user will be asked.]"
-            } else {
-                ""
+            match (sandboxed, ctx.proxy_port) {
+                (true, None) =>
+                    "\n[ran in the sandbox: no network; writes only in the working directory (not .git) and temp. If the sandbox caused the failure, retry with outside_sandbox: true; the user will be asked.]",
+                (true, Some(_)) =>
+                    "\n[ran in the sandbox: network only over HTTPS through the proxy to allowlisted domains; writes only in the working directory (not .git) and temp. If the sandbox caused the failure, retry with outside_sandbox: true; the user will be asked.]",
+                (false, _) => "",
             }
         )),
         Ok(Err(error)) => Output::error(format!("{text}\n[error: {error}]")),
