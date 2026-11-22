@@ -272,9 +272,12 @@ impl Common {
             );
             return Ok(None);
         }
-        let port = odin_tools::proxy::start(self.allow_domain.clone())
-            .await
-            .map_err(|error| format!("egress proxy: {error}"))?;
+        let port = odin_tools::proxy::start(
+            self.allow_domain.clone(),
+            (!self.no_log).then(|| data_dir().join("egress.jsonl")),
+        )
+        .await
+        .map_err(|error| format!("egress proxy: {error}"))?;
         Ok(Some(port))
     }
 

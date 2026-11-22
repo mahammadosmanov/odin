@@ -10,6 +10,7 @@
 //! others simply get no network.
 
 use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -18,8 +19,9 @@ use tokio::net::{TcpListener, TcpStream};
 const HEAD_LIMIT: usize = 16 * 1024;
 
 /// Starts the proxy on 127.0.0.1 and returns its port. `allow` holds
-/// domains; each also allows its subdomains.
-pub async fn start(allow: Vec<String>) -> std::io::Result<u16> {
+/// domains; each also allows its subdomains. With `log`, every request's
+/// target and verdict is appended there as a JSON line (the egress audit).
+pub async fn start(allow: Vec<String>, log: Option<PathBuf>) -> std::io::Result<u16> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
     let allow: Vec<String> = allow
@@ -37,15 +39,20 @@ pub async fn start(allow: Vec<String>) -> std::io::Result<u16> {
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let allow = allow.clone();
+            let log = log.clone();
             tokio::spawn(async move {
-                let _ = handle(stream, &allow).await;
+                let _ = handle(stream, &allow, log.as_deref()).await;
             });
         }
     });
     Ok(port)
 }
 
-async fn handle(mut client: TcpStream, allow: &[String]) -> std::io::Result<()> {
+async fn handle(
+    mut client: TcpStream,
+    allow: &[String],
+    log: Option<&Path>,
+) -> std::io::Result<()> {
     let mut head = Vec::new();
     let mut buffer = [0u8; 4096];
     while !head.windows(4).any(|window| window == b"\r\n\r\n") {
@@ -56,42 +63,22 @@ async fn handle(mut client: TcpStream, allow: &[String]) -> std::io::Result<()> 
         head.extend_from_slice(&buffer[..read]);
     }
     let line = String::from_utf8_lossy(&head);
-    let mut parts = line.split_whitespace();
-    let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-    if method != "CONNECT" {
-        return refuse(
-            &mut client,
-            "405 Method Not Allowed",
-            "only HTTPS (CONNECT) is supported",
-        )
-        .await;
-    }
-    let Some((host, port)) = target.rsplit_once(':') else {
-        return refuse(&mut client, "400 Bad Request", "expected host:port").await;
-    };
-    let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
-    let Ok(port) = port.parse::<u16>() else {
-        return refuse(&mut client, "400 Bad Request", "bad port").await;
-    };
-    if !allowed(&host, allow) {
-        let reason = format!("{host} is not in Odin's network allowlist");
-        return refuse(&mut client, "403 Forbidden", &reason).await;
-    }
-    let addresses: Vec<SocketAddr> = match tokio::net::lookup_host((host.as_str(), port)).await {
-        Ok(found) => found.collect(),
-        Err(_) => return refuse(&mut client, "502 Bad Gateway", "DNS lookup failed").await,
-    };
-    // Every address must be public, so DNS cannot point an allowed name at
-    // the local network; the checked address is the one used.
-    let Some(address) = addresses
-        .first()
-        .filter(|_| addresses.iter().all(|a| public(a.ip())))
-    else {
-        return refuse(&mut client, "403 Forbidden", "address is not public").await;
-    };
-    let mut server = match TcpStream::connect(address).await {
-        Ok(server) => server,
-        Err(_) => return refuse(&mut client, "502 Bad Gateway", "connect failed").await,
+    let target: String = line
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or("")
+        .chars()
+        .take(300)
+        .collect();
+    let mut server = match connect(&line, allow).await {
+        Ok(server) => {
+            audit(log, &target, "allowed");
+            server
+        }
+        Err((status, reason)) => {
+            audit(log, &target, &format!("refused: {reason}"));
+            return refuse(&mut client, status, &reason).await;
+        }
     };
     client
         .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
@@ -104,6 +91,60 @@ async fn handle(mut client: TcpStream, allow: &[String]) -> std::io::Result<()> 
     server.write_all(&head[end..]).await?;
     tokio::io::copy_bidirectional(&mut client, &mut server).await?;
     Ok(())
+}
+
+/// Checks a request head's target and connects to it, or says why not.
+async fn connect(line: &str, allow: &[String]) -> Result<TcpStream, (&'static str, String)> {
+    let mut parts = line.split_whitespace();
+    let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    if method != "CONNECT" {
+        return Err((
+            "405 Method Not Allowed",
+            "only HTTPS (CONNECT) is supported".into(),
+        ));
+    }
+    let Some((host, port)) = target.rsplit_once(':') else {
+        return Err(("400 Bad Request", "expected host:port".into()));
+    };
+    let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
+    let Ok(port) = port.parse::<u16>() else {
+        return Err(("400 Bad Request", "bad port".into()));
+    };
+    if !allowed(&host, allow) {
+        let reason = format!("{host} is not in Odin's network allowlist");
+        return Err(("403 Forbidden", reason));
+    }
+    let addresses: Vec<SocketAddr> = match tokio::net::lookup_host((host.as_str(), port)).await {
+        Ok(found) => found.collect(),
+        Err(_) => return Err(("502 Bad Gateway", "DNS lookup failed".into())),
+    };
+    // Every address must be public, so DNS cannot point an allowed name at
+    // the local network; the checked address is the one used.
+    let Some(address) = addresses
+        .first()
+        .filter(|_| addresses.iter().all(|a| public(a.ip())))
+    else {
+        return Err(("403 Forbidden", "address is not public".into()));
+    };
+    match TcpStream::connect(address).await {
+        Ok(server) => Ok(server),
+        Err(_) => Err(("502 Bad Gateway", "connect failed".to_string())),
+    }
+}
+
+/// Appends one egress decision to the audit log (best effort).
+fn audit(log: Option<&Path>, target: &str, verdict: &str) {
+    let Some(path) = log else { return };
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let line =
+        serde_json::json!({"time": time, "target": target, "verdict": verdict}).to_string() + "\n";
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, line.as_bytes()));
 }
 
 async fn refuse(client: &mut TcpStream, status: &str, reason: &str) -> std::io::Result<()> {
@@ -177,7 +218,11 @@ mod tests {
 
     #[tokio::test]
     async fn refuses_hosts_outside_the_allowlist_and_private_addresses() {
-        let port = start(vec!["localhost".into()]).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("egress.jsonl");
+        let port = start(vec!["localhost".into()], Some(log.clone()))
+            .await
+            .unwrap();
         for (target, status) in [("example.com:443", "403"), ("localhost:443", "403")] {
             let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
             stream
@@ -193,5 +238,19 @@ mod tests {
                 "{target}: {reply}"
             );
         }
+        let lines: Vec<serde_json::Value> = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["target"], "example.com:443");
+        assert!(
+            lines[0]["verdict"]
+                .as_str()
+                .unwrap()
+                .starts_with("refused: example.com is not")
+        );
+        assert_eq!(lines[1]["verdict"], "refused: address is not public");
     }
 }

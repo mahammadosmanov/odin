@@ -400,7 +400,11 @@ async fn sandboxed_commands_reach_only_the_egress_proxy() {
     ctx.sandbox = true;
     // `localhost` is allowlisted but private, so the proxy still refuses it:
     // the test needs no internet.
-    ctx.proxy_port = Some(crate::proxy::start(vec!["localhost".into()]).await.unwrap());
+    ctx.proxy_port = Some(
+        crate::proxy::start(vec!["localhost".into()], None)
+            .await
+            .unwrap(),
+    );
     let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let other_port = other.local_addr().unwrap().port();
     let run = |command: String| {

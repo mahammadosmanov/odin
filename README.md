@@ -84,7 +84,8 @@ Network for commands: the sandbox blocks it. `--allow-domain crates.io`
 (repeatable) lets sandboxed commands reach that domain and its subdomains
 over HTTPS through a local proxy (`HTTPS_PROXY` is set for them). Private
 and local addresses stay blocked. Programs that ignore `HTTPS_PROXY` get no
-network.
+network. Each request and its verdict is appended to `egress.jsonl` in the
+data directory (not with `--no-log`).
 
 Web: `--web` (Anthropic only) offers Anthropic's server-side `web_search`
 and `web_fetch` tools. They run on Anthropic's servers, so Odin's approvals
