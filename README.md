@@ -30,6 +30,11 @@ Skills (Agent Skills `SKILL.md` folders) are read from the project's
 your home (plus `~/.codex/skills`). The model sees their names and loads a
 skill with the `skill` tool when it needs one.
 
+Web: `--web` (Anthropic only) offers Anthropic's server-side `web_search`
+and `web_fetch` tools. They run on Anthropic's servers, so Odin's approvals
+and sandbox do not cover them, and a fetched page can try to make the model
+send your data out in a URL. Off by default; searches are billed by Anthropic.
+
 MCP servers: put `{"mcpServers": {"name": {"command": "...", "args": [],
 "env": {}}}}` in `~/.config/odin/mcp.json` (or pass `--mcp FILE`). Their tools
 appear as `mcp__<server>__<tool>`. Tools marked read-only by the server run

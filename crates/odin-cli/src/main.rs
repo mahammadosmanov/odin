@@ -129,6 +129,11 @@ struct Common {
     /// Do not write a session log.
     #[arg(long)]
     no_log: bool,
+    /// Offer Anthropic's server-side web_search and web_fetch tools. They run
+    /// on Anthropic's servers without Odin's approval or sandbox, and a page
+    /// can try to make the model send your data out in a URL. Off by default.
+    #[arg(long)]
+    web: bool,
     /// Replay the model's answers from a logged session (id or log path)
     /// instead of calling a model. Tools run for real; costs nothing.
     #[arg(long, value_name = "SESSION")]
@@ -464,6 +469,9 @@ fn provider(args: &Common) -> Result<(Provider, Vec<String>), String> {
             );
         }
     };
+    if args.web && name != "anthropic" {
+        return Err("--web needs the anthropic provider".into());
+    }
     let need_model = || {
         args.model
             .clone()
@@ -476,7 +484,9 @@ fn provider(args: &Common) -> Result<(Provider, Vec<String>), String> {
                 .model
                 .clone()
                 .unwrap_or_else(|| "claude-opus-5-5".into());
-            let mut client = Anthropic::new(key, model).with_effort(Some(args.effort.clone()));
+            let mut client = Anthropic::new(key, model)
+                .with_effort(Some(args.effort.clone()))
+                .with_web(args.web);
             if let Some(url) = args.base_url.clone().or_else(|| env("ANTHROPIC_BASE_URL")) {
                 client = client.with_base_url(&url);
             }

@@ -31,7 +31,18 @@ pub struct Anthropic {
     model: String,
     max_tokens: u32,
     effort: Option<String>,
+    web: bool,
 }
+
+/// Server-side web tools (claude-api skill, `shared/tool-use-concepts.md`):
+/// they run on Anthropic's servers, outside Odin's sandbox and approvals.
+const WEB_TOOLS: [(&str, &str); 2] = [
+    ("web_fetch", "web_fetch_20260209"),
+    ("web_search", "web_search_20260209"),
+];
+
+/// A paused server-tool loop is resumed at most this many times per call.
+const MAX_RESUMES: usize = 5;
 
 impl Anthropic {
     pub fn new(api_key: impl Into<String>, model: impl Into<String>) -> Self {
@@ -43,7 +54,14 @@ impl Anthropic {
             max_tokens: crate::default_max_tokens(&model),
             model,
             effort: None,
+            web: false,
         }
+    }
+
+    /// Offers Anthropic's server-side `web_search` and `web_fetch` tools.
+    pub fn with_web(mut self, web: bool) -> Self {
+        self.web = web;
+        self
     }
 
     pub fn with_base_url(mut self, base_url: &str) -> Self {
@@ -63,6 +81,36 @@ impl Anthropic {
     }
 
     pub(crate) async fn stream(
+        &self,
+        request: &Request<'_>,
+        on_event: &mut (dyn FnMut(StreamEvent) + Send),
+    ) -> Result<Response, Error> {
+        let mut response = self.stream_once(request, on_event).await?;
+        // A server-tool loop that hit its limit stops with `pause_turn`; the
+        // skill says to send the paused assistant turn back, with no new user
+        // message, and the server resumes. The parts join one message.
+        let mut resumes = 0;
+        while response.stop == StopReason::Other("pause_turn".into()) && resumes < MAX_RESUMES {
+            resumes += 1;
+            let mut messages = request.messages.to_vec();
+            messages.push(response.message.clone());
+            let next = self
+                .stream_once(
+                    &Request {
+                        messages: &messages,
+                        ..*request
+                    },
+                    on_event,
+                )
+                .await?;
+            response.message.content.extend(next.message.content);
+            response.usage += next.usage;
+            response.stop = next.stop;
+        }
+        Ok(response)
+    }
+
+    async fn stream_once(
         &self,
         request: &Request<'_>,
         on_event: &mut (dyn FnMut(StreamEvent) + Send),
@@ -87,14 +135,21 @@ impl Anthropic {
         let mut tools: Vec<ToolDef<'_>> = request
             .tools
             .iter()
-            .map(|tool| ToolDef {
+            .map(|tool| ToolDef::Client {
                 name: &tool.name,
                 description: &tool.description,
                 input_schema: &tool.input_schema,
                 eager_input_streaming: true,
             })
             .collect();
-        tools.sort_by(|a, b| a.name.cmp(b.name));
+        if self.web {
+            tools.extend(
+                WEB_TOOLS
+                    .iter()
+                    .map(|&(name, kind)| ToolDef::Server { kind, name }),
+            );
+        }
+        tools.sort_by(|a, b| a.name().cmp(b.name()));
 
         let empty_object: &RawValue = serde_json::from_str("{}").expect("valid JSON");
         let messages = request
@@ -213,11 +268,28 @@ struct CacheControl {
 const EPHEMERAL: CacheControl = CacheControl { kind: "ephemeral" };
 
 #[derive(Serialize)]
-struct ToolDef<'a> {
-    name: &'a str,
-    description: &'a str,
-    input_schema: &'a Value,
-    eager_input_streaming: bool,
+#[serde(untagged)]
+enum ToolDef<'a> {
+    Client {
+        name: &'a str,
+        description: &'a str,
+        input_schema: &'a Value,
+        eager_input_streaming: bool,
+    },
+    Server {
+        #[serde(rename = "type")]
+        kind: &'static str,
+        name: &'static str,
+    },
+}
+
+impl ToolDef<'_> {
+    fn name(&self) -> &str {
+        match self {
+            Self::Client { name, .. } => name,
+            Self::Server { name, .. } => name,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -288,8 +360,9 @@ enum Acc {
         name: String,
         json: String,
     },
-    /// Blocks that arrive whole (for example `redacted_thinking`).
-    Other(Value),
+    /// Other blocks (for example `redacted_thinking`, `server_tool_use`),
+    /// kept whole, plus any streamed input JSON.
+    Other(Value, String),
 }
 
 impl Decoder {
@@ -323,7 +396,7 @@ impl Decoder {
                             json: String::new(),
                         }
                     }
-                    _ => Acc::Other(block.clone()),
+                    _ => Acc::Other(block.clone(), String::new()),
                 };
                 self.blocks.insert(index(&data)?, acc);
             }
@@ -343,7 +416,10 @@ impl Decoder {
                     (Some(Acc::Thinking { signature, .. }), Some("signature_delta")) => {
                         signature.push_str(&text(delta, "signature"));
                     }
-                    (Some(Acc::Tool { json, .. }), Some("input_json_delta")) => {
+                    (
+                        Some(Acc::Tool { json, .. } | Acc::Other(_, json)),
+                        Some("input_json_delta"),
+                    ) => {
                         json.push_str(&text(delta, "partial_json"));
                     }
                     _ => {} // New delta types may appear; ignore them.
@@ -421,10 +497,17 @@ impl Decoder {
                         json
                     },
                 }),
-                Acc::Other(block) => Some(Part::Opaque(Opaque {
-                    provider: FAMILY.into(),
-                    json: block.to_string(),
-                })),
+                Acc::Other(mut block, json) => {
+                    // Assumption (not in the skill): a server tool's input may
+                    // stream like a client tool's; replay the full input.
+                    if let Ok(input) = serde_json::from_str::<Value>(&json) {
+                        block["input"] = input;
+                    }
+                    Some(Part::Opaque(Opaque {
+                        provider: FAMILY.into(),
+                        json: block.to_string(),
+                    }))
+                }
             })
             .collect();
         Ok(Response {

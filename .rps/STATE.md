@@ -43,7 +43,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 - M5: Agent Skills (index + `skill` tool), handoff compaction (`/compact`,
   auto at 85%), MCP stdio client (rmcp =3.11.0) with tool-list hash
   pinning (`--mcp-retrust`), command hooks in Claude Code format (5 events,
-  `updatedInput` re-checked by the guard, `updatedToolOutput`). Open: more
+  `updatedInput` re-checked by the guard, `updatedToolOutput`). `--web` server tools
+  (pause_turn resumed). Open: more
   hook events, Responses API, `apply_patch`, sandboxed MCP servers.
 - Workspace: `main`, local only. Crates: odin-protocol, odin-llm,
   odin-tools, odin-core, odin-mcp, odin-tui, odin-cli.

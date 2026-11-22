@@ -32,6 +32,15 @@ fn message(blocks: &[(&str, serde_json::Value)], stop: &str) -> String {
                     serde_json::json!({"type": "signature_delta", "signature": "sig"}),
                 ],
             ),
+            // A block given whole, with its input (if any) streamed.
+            "block" => (
+                payload["start"].clone(),
+                payload
+                    .get("input")
+                    .map(|input| serde_json::json!({"type": "input_json_delta", "partial_json": input.to_string()}))
+                    .into_iter()
+                    .collect(),
+            ),
             _ => (
                 serde_json::json!({"type": "tool_use", "id": payload["id"], "name": payload["name"], "input": {}}),
                 vec![
@@ -450,4 +459,59 @@ fn mcp_tools_reach_the_model_and_run() {
     let second: serde_json::Value = serde_json::from_str(&bodies[1]).unwrap();
     // readOnlyHint lets it run without asking, even though exec cannot ask.
     assert_eq!(second["messages"][2]["content"][0]["content"], "echo: hi");
+}
+
+#[test]
+fn web_tools_are_offered_and_paused_turns_resume() {
+    let (url, bodies) = serve(vec![
+        message(
+            &[
+                (
+                    "block",
+                    serde_json::json!({"start": {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {}}, "input": {"query": "odin"}}),
+                ),
+                (
+                    "block",
+                    serde_json::json!({"start": {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": []}}),
+                ),
+            ],
+            "pause_turn",
+        ),
+        message(&[("text", "Nothing found.".into())], "end_turn"),
+    ]);
+    let output = odin()
+        .args([
+            "exec",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "--web",
+            "search",
+        ])
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("Nothing found."),
+        "{stdout}"
+    );
+    let bodies = bodies.lock().unwrap();
+    let first: serde_json::Value = serde_json::from_str(&bodies[0]).unwrap();
+    let tools = first["tools"].to_string();
+    assert!(
+        tools.contains(r#"{"type":"web_search_20260209","name":"web_search"}"#),
+        "{tools}"
+    );
+    // The resume sends the paused turn back, with no new user message.
+    let second: serde_json::Value = serde_json::from_str(&bodies[1]).unwrap();
+    let last = second["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["role"], "assistant");
+    assert_eq!(
+        last["content"][0]["input"],
+        serde_json::json!({"query": "odin"})
+    );
+    assert_eq!(last["content"][1]["type"], "web_search_tool_result");
 }
