@@ -221,6 +221,65 @@ fn exec_refuses_unapproved_shell_commands_and_reports_json() {
 }
 
 #[test]
+fn settings_file_rules_apply_to_every_run() {
+    let work = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    std::fs::create_dir(config.path().join("odin")).unwrap();
+    std::fs::write(
+        config.path().join("odin/settings.json"),
+        r#"{"deny": ["bash(touch*)"]}"#,
+    )
+    .unwrap();
+    let (url, bodies) = serve(vec![
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_1", "name": "bash", "input": {"command": "touch made-by-odin"}}),
+            )],
+            "tool_use",
+        ),
+        message(&[("text", "Denied.".into())], "end_turn"),
+    ]);
+    let output = odin()
+        .env("XDG_CONFIG_HOME", config.path())
+        .args([
+            "exec",
+            "--mode",
+            "full",
+            "--sandbox",
+            "off",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "-C",
+        ])
+        .arg(work.path())
+        .arg("make a file")
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!work.path().join("made-by-odin").exists());
+    assert!(bodies.lock().unwrap()[1].contains("is_error"));
+
+    std::fs::write(config.path().join("odin/settings.json"), r#"{"alow": []}"#).unwrap();
+    let output = odin()
+        .env("XDG_CONFIG_HOME", config.path())
+        .args(["exec", "--no-log", "hi"])
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown field `alow`"));
+}
+
+#[test]
 fn bad_key_fails_cleanly() {
     let (url, _) = serve(vec![String::new()]);
     let output = odin()

@@ -125,7 +125,11 @@ Mode `ask`: reads inside the working directory run freely; edits, shell
 commands, and anything outside the directory need approval. `--allow` and
 `--deny` take rules such as `bash(cargo test*)` or `edit(src/**)`; deny wins,
 and allow patterns never cover chained shell commands. API key variables are
-removed from tool processes.
+removed from tool processes. Rules for every run go in
+`~/.config/odin/settings.json`: `{"allow": [...], "deny": [...],
+"allowDomains": [...]}` (added to the command line's; unknown keys are an
+error; there is no project-level file, so a repository cannot allow itself
+anything). `ODIN_PROVIDER` and `ODIN_MODEL` set the default provider and model.
 
 On macOS, shell commands run in the OS sandbox (Seatbelt) by default: no
 network, and writes only inside the working directory (not `.git`) and temp

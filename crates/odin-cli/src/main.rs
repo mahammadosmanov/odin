@@ -243,7 +243,12 @@ impl Common {
             return Ok(None);
         }
         if !sandbox {
-            return Err("--allow-domain needs the sandbox; without it commands already have the whole network".into());
+            // Settings may list domains for every run; without the sandbox
+            // commands already have the whole network, so this is a note.
+            eprintln!(
+                "odin: allowed domains are ignored without the sandbox (commands have the whole network)"
+            );
+            return Ok(None);
         }
         let port = odin_tools::proxy::start(self.allow_domain.clone())
             .await
@@ -402,8 +407,54 @@ fn latest_session(cwd: &std::path::Path) -> Option<PathBuf> {
     })
 }
 
+/// `settings.json` in the config directory: rules and domains that join
+/// the command line's on every run. A project cannot add to it.
+#[derive(serde::Deserialize, Default)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+struct Settings {
+    allow: Vec<String>,
+    deny: Vec<String>,
+    allow_domains: Vec<String>,
+}
+
+impl Settings {
+    fn load() -> Result<Self, String> {
+        let path = odin_core::session::config_dir().join("settings.json");
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(format!("{}: {error}", path.display())),
+        }
+    }
+
+    fn apply(self, common: &mut Common) {
+        common.allow.extend(self.allow);
+        common.deny.extend(self.deny);
+        common.allow_domain.extend(self.allow_domains);
+    }
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    let settings = match Settings::load() {
+        Ok(settings) => settings,
+        Err(message) => {
+            eprintln!("odin: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match &mut cli.command {
+        None => settings.apply(&mut cli.common),
+        Some(Command::Exec(args)) => settings.apply(&mut args.common),
+        Some(Command::Eval(args)) => settings.apply(&mut args.common),
+        Some(Command::Serve(args)) => settings.apply(&mut args.common),
+        Some(Command::LongTask(LongTask::Run { common, .. }) | Command::Acp(common)) => {
+            settings.apply(common)
+        }
+        Some(_) => {}
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
