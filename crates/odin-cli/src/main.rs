@@ -176,6 +176,10 @@ struct Common {
     /// Continue the most recent session in this directory.
     #[arg(long = "continue")]
     continue_last: bool,
+    /// With --resume or --continue: continue in a copy of the session (a new
+    /// id), leaving the original as it was.
+    #[arg(long)]
+    fork: bool,
     /// Do not write a session log.
     #[arg(long)]
     no_log: bool,
@@ -285,6 +289,14 @@ impl Common {
                     .ok_or_else(|| format!("no session to continue in {}", cwd.display()))?,
             ),
             (None, false) => None,
+        };
+        let resume = match (resume, self.fork, &data) {
+            (Some(path), true, Some(data)) => {
+                Some(odin_core::session::fork(&path, data).map_err(|error| error.to_string())?)
+            }
+            (Some(_), true, None) => return Err("--fork needs a session log (no --no-log)".into()),
+            (None, true, _) => return Err("--fork needs --resume or --continue".into()),
+            (resume, false, _) => resume,
         };
         let mut thread = match resume {
             Some(path) => {

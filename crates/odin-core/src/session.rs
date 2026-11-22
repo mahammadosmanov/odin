@@ -175,6 +175,38 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (year, month, day)
 }
 
+/// Copies a log into a new one under `data_dir` with a fresh thread id, so
+/// the copy can go its own way; returns the new log's path.
+pub fn fork(path: &Path, data_dir: &Path) -> std::io::Result<PathBuf> {
+    let mut entries = SessionLog::read(path)?.into_iter();
+    let Some(Entry::Header {
+        version,
+        cwd,
+        model,
+        ..
+    }) = entries.next()
+    else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{}: no header", path.display()),
+        ));
+    };
+    let thread = new_thread_id();
+    let copy = data_dir.join("sessions").join(format!("{thread}.jsonl"));
+    let header = Entry::Header {
+        version,
+        thread,
+        cwd,
+        model,
+        created: unix_now(),
+    };
+    let mut log = SessionLog::create(copy.clone(), &header)?;
+    for entry in entries {
+        log.append(&entry)?;
+    }
+    Ok(copy)
+}
+
 /// Takes the log's exclusive lock; the OS drops it when the process ends,
 /// even after a crash.
 fn lock(file: &File, path: &Path) -> std::io::Result<()> {
@@ -298,5 +330,32 @@ mod tests {
         )
         .unwrap();
         assert!(SessionLog::open(path).is_err());
+    }
+
+    #[test]
+    fn fork_copies_the_history_under_a_new_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.jsonl");
+        let header = Entry::Header {
+            version: FORMAT_VERSION,
+            thread: "t".into(),
+            cwd: "/w".into(),
+            model: "m".into(),
+            created: 1,
+        };
+        let message = Entry::Message {
+            message: Message::user_text("hi"),
+        };
+        let mut log = SessionLog::create(path.clone(), &header).unwrap();
+        log.append(&message).unwrap();
+        // The original may still be open in another process.
+        let copy = fork(&path, dir.path()).unwrap();
+        let entries = SessionLog::read(&copy).unwrap();
+        assert!(
+            matches!(&entries[0], Entry::Header { thread, model, .. } if thread != "t" && model == "m")
+        );
+        assert_eq!(entries[1..], [message]);
+        assert!(copy.file_stem().unwrap().to_str().unwrap().len() > 1);
+        assert_eq!(SessionLog::read(&path).unwrap().len(), 2);
     }
 }
