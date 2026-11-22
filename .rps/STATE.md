@@ -33,32 +33,36 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 
 - M2 done so far: in-process protocol server, inline TUI, live tool output,
   cost/context/cache footer, `@` mentions, notifications, resume/continue.
-  `odin --resume` picker, `--fullscreen` mode.
+  `odin --resume` picker, `--fullscreen` mode, `--fork`, `odin doctor`,
+  user `settings.json` (allow, deny, allowDomains, statusLine).
 - M3: `odin eval` (pass@k, pass^k), 6 starter tasks in `evals/`,
   `scripts/check-budgets.sh`. `--bash-only` control run, `--replay SESSION` (logged answers, no
   model call; eval trials log sessions).
 - M4: macOS Seatbelt for bash, secret-env scrubbing, `/undo`, audit
   `decision` entries in the session log. Open: Linux
-  bubblewrap. Egress proxy done (`--allow-domain`, HTTPS CONNECT only).
+  bubblewrap. Egress proxy done (`--allow-domain`, HTTPS CONNECT only;
+  `egress.jsonl` audit). Rule of Two: after web/MCP results, actions that
+  can send data out ask in every mode.
 - M5: Agent Skills (index + `skill` tool), handoff compaction (`/compact`,
   auto at 85%), MCP stdio client (rmcp =3.11.0) with tool-list hash
   pinning (`--mcp-retrust`), command hooks in Claude Code format (10 events,
   `updatedInput` re-checked by the guard, `updatedToolOutput`). `--web` server tools
   (pause_turn resumed), opt-in sandbox per MCP server. OpenAI Responses
   provider, `apply_patch` for OpenAI models. MCP streamable HTTP client
-  done.
+  done. Status line command (Claude Code format), `/btw`, `/context`.
 - M6: `odin serve` (stdio JSON lines; `--socket` and `--websocket` with a
   token, several clients, late clients get the session so far), `odin acp` (ACP v1 agent, several
   sessions, editor MCP servers; not yet tried with a real editor),
-  `odin schema`.
+  `odin schema`, `odin attach SOCKET`, `mode_changed` event.
 - M7: `raven` read-only subagent tool (parallel in one step), `/mimir`
-  oracle (`--oracle-model`), `--worktree` runs, `odin long-task`. M4: `/rewind`. Not eval-measured.
+  oracle (`--oracle-model`), `--worktree` runs, `odin long-task`, locked session logs with a
+  `running` marker; schedules via cron + `odin exec` (documented). M4: `/rewind`. Not eval-measured.
 - Workspace: `main`, local only. Crates: odin-protocol, odin-llm,
   odin-tools, odin-core, odin-mcp, odin-tui, odin-cli.
 
 ## Verification evidence
 
-- 2026-11-22, after commit d600b69: `cargo fmt --check` OK; `cargo clippy
+- 2026-11-22, after commit 053a0c4: `cargo fmt --check` OK; `cargo clippy
   --all-targets -- -D warnings` OK; `cargo test` 155 passed. macOS arm64.
   Budgets (2026-11-22, commit f6f6065): binary 12.0 MB, `--version`
   3.9 ms best of 10, peak memory 7.5 MB (budgets 30 MB, 10 ms, 10 MB). Under load average 8 earlier the
