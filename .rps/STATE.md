@@ -34,7 +34,9 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 - M2 done so far: in-process protocol server, inline TUI, live tool output,
   cost/context/cache footer, `@` mentions, notifications, resume/continue.
   `odin --resume` picker, `--fullscreen` mode, `--fork`, `odin doctor`,
-  user `settings.json` (allow, deny, allowDomains, statusLine).
+  user `settings.json` (allow, deny, allowDomains, statusLine), `--plain`
+  chat, `/export`, `/fullscreen` toggle, Esc Esc, `/` completion, paste
+  chips with `<pasted_text>`, invisible-Unicode handling, `NO_COLOR`.
 - M3: `odin eval` (pass@k, pass^k), 6 starter tasks in `evals/`,
   `scripts/check-budgets.sh`. `--bash-only` control run, `--replay SESSION` (logged answers, no
   model call; eval trials log sessions).
@@ -42,7 +44,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   `decision` entries in the session log. Open: Linux
   bubblewrap written, opt-in, not run on Linux. Egress proxy done (`--allow-domain`, HTTPS CONNECT only;
   `egress.jsonl` audit). Rule of Two: after web/MCP results, actions that
-  can send data out ask in every mode.
+  can send data out ask in every mode. `odin check`, `odin sandbox`,
+  deny-rule reasons.
 - M5: Agent Skills (index + `skill` tool), handoff compaction (`/compact`,
   auto at 85%), MCP stdio client (rmcp =3.11.0) with tool-list hash
   pinning (`--mcp-retrust`), command hooks in Claude Code format (13 events,
@@ -50,6 +53,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   (pause_turn resumed), opt-in sandbox per MCP server. OpenAI Responses
   provider, `apply_patch` for OpenAI models. MCP streamable HTTP client
   done. Status line command (Claude Code format), `/btw`, `/context`.
+  Hooks: PermissionRequest, SubagentStart/Stop, hooks.json hash pinning.
 - M6: `odin serve` (stdio JSON lines; `--socket` and `--websocket` with a
   token, several clients, late clients get the session so far), `odin acp` (ACP v1 agent, several
   sessions, editor MCP servers; not yet tried with a real editor),
@@ -62,7 +66,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 
 ## Verification evidence
 
-- 2026-11-22, after commit 053a0c4: `cargo fmt --check` OK; `cargo clippy
+- 2026-11-22, after commit cc0b590: `cargo fmt --check` OK; `cargo clippy
   --all-targets -- -D warnings` OK; `cargo test` 170 passed. macOS arm64.
   Budgets (2026-11-22, commit f6f6065): binary 12.0 MB, `--version`
   3.9 ms best of 10, peak memory 7.5 MB (budgets 30 MB, 10 ms, 10 MB). Under load average 8 earlier the
