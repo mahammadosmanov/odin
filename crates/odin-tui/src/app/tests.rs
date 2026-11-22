@@ -413,3 +413,26 @@ fn frame_cost_does_not_grow_with_the_transcript() {
         "{per_frame:?}"
     );
 }
+
+#[test]
+fn running_tools_show_their_latest_output() {
+    let mut app = app();
+    app.on_event(started(
+        "t1",
+        Item::ToolCall {
+            name: "bash".into(),
+            subject: "cargo build".into(),
+            input: "{}".into(),
+            output: None,
+            is_error: false,
+        },
+    ));
+    app.on_event(delta("t1", "one\ntwo\nthree\n"));
+    app.on_event(delta("t1", "10%\r50%\r100%\n\x1b[31mfour\x1b[0m\n"));
+    let frame: Vec<String> = app.frame().lines.iter().map(|line| plain(line)).collect();
+    assert_eq!(frame[1..4], ["  │ three", "  │ 100%", "  │ four"]);
+    assert!(
+        app.take_history().is_empty(),
+        "nothing goes to scrollback yet"
+    );
+}

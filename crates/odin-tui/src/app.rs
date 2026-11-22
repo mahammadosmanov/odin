@@ -26,6 +26,9 @@ const SPINNER: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧
 const PREVIEW_LINES: usize = 12;
 /// Items of a resumed conversation shown at start.
 const RESUME_ITEMS: usize = 30;
+/// Live output kept per running tool, and lines of it shown.
+const TAIL_BYTES: usize = 4096;
+const TAIL_LINES: usize = 3;
 
 const HELP: &[&str] = &[
     "enter send (steers a running turn) · tab queue for after the turn",
@@ -42,6 +45,36 @@ enum Block {
     Text,
     Tool,
     Note,
+}
+
+/// A tool call that has not finished.
+#[derive(Debug)]
+struct Running {
+    id: String,
+    label: String,
+    /// The end of its output so far (raw; cleaned when shown).
+    tail: String,
+}
+
+impl Running {
+    /// Appends output. A carriage return restarts the line, as a terminal
+    /// shows progress bars.
+    fn push(&mut self, text: &str) {
+        for (index, part) in text.split('\r').enumerate() {
+            if index > 0 && !part.starts_with('\n') {
+                let start = self.tail.rfind('\n').map_or(0, |at| at + 1);
+                self.tail.truncate(start);
+            }
+            self.tail.push_str(part);
+        }
+        if self.tail.len() > TAIL_BYTES {
+            let mut cut = self.tail.len() - TAIL_BYTES;
+            while !self.tail.is_char_boundary(cut) {
+                cut += 1;
+            }
+            self.tail.drain(..cut);
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -69,8 +102,7 @@ pub struct App {
     /// Text sent while a turn runs, until the engine takes it.
     pending: VecDeque<String>,
     stream: Option<Stream>,
-    /// Running tool calls: (item id, label).
-    tools: Vec<(String, String)>,
+    tools: Vec<Running>,
     total: Usage,
     /// Tokens in the last model call: about the current context size.
     context: u64,
@@ -169,7 +201,9 @@ impl App {
                 });
             }
             Event::ItemDelta { item_id, delta } => {
-                if let Some(stream) = &mut self.stream
+                if let Some(tool) = self.tools.iter_mut().find(|tool| tool.id == item_id) {
+                    tool.push(&delta);
+                } else if let Some(stream) = &mut self.stream
                     && stream.id == item_id
                 {
                     stream.partial.push_str(&delta);
@@ -200,7 +234,11 @@ impl App {
                 item: Item::ToolCall { name, subject, .. },
             } => {
                 let label = format!("{name} {}", first_line(&clean(&subject)));
-                self.tools.push((item_id, label));
+                self.tools.push(Running {
+                    id: item_id,
+                    label,
+                    tail: String::new(),
+                });
             }
             Event::ItemCompleted {
                 item_id,
@@ -213,7 +251,7 @@ impl App {
                         is_error,
                     },
             } => {
-                self.tools.retain(|(id, _)| *id != item_id);
+                self.tools.retain(|tool| tool.id != item_id);
                 self.block(Block::Tool);
                 let lines = tool_lines(
                     &name,
@@ -465,8 +503,19 @@ impl App {
             ));
         }
         let spin = SPINNER[self.tick % SPINNER.len()];
-        for (_, label) in &self.tools {
-            lines.push(format!("{ACCENT}{spin}{RESET} {}", fit(label, width - 3)));
+        for tool in &self.tools {
+            lines.push(format!(
+                "{ACCENT}{spin}{RESET} {}",
+                fit(&tool.label, width - 3)
+            ));
+            let tail = clean(&tool.tail);
+            let shown: Vec<&str> = tail
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .collect();
+            for line in &shown[shown.len().saturating_sub(TAIL_LINES)..] {
+                lines.push(format!("  {DIM}│ {}{RESET}", fit(line, width - 5)));
+            }
         }
         for text in &self.pending {
             let line = format!("↳ {}", first_line(&clean(text)));

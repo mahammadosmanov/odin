@@ -200,6 +200,9 @@ pub enum Event {
         item_id: String,
         item: Item,
     },
+    /// More text for an agent message or reasoning item, or output of a
+    /// running tool call (shown live; the final output comes with
+    /// `item_completed`).
     ItemDelta {
         item_id: String,
         delta: String,

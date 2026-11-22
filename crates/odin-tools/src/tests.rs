@@ -8,7 +8,7 @@ fn setup() -> (tempfile::TempDir, Context) {
 }
 
 async fn run(tool: Tool, input: serde_json::Value, ctx: &Context) -> Output {
-    tool.run(&input.to_string(), "call_1", ctx).await
+    tool.run(&input.to_string(), "call_1", ctx, None).await
 }
 
 #[tokio::test]
@@ -243,7 +243,7 @@ async fn dropping_a_running_command_kills_its_process_group() {
         .to_string();
     // Cancel the call (as an interrupted turn does) once the child exists.
     let _ = tokio::time::timeout(Duration::from_secs(2), async {
-        let run = Tool::Bash.run(&input, "c", &ctx);
+        let run = Tool::Bash.run(&input, "c", &ctx, None);
         tokio::pin!(run);
         loop {
             tokio::select! {
@@ -266,4 +266,24 @@ async fn dropping_a_running_command_kills_its_process_group() {
         .unwrap()
         .success();
     assert!(!alive, "background child {pid} survived cancellation");
+}
+
+#[tokio::test]
+async fn bash_streams_output_as_it_arrives() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::new(dir.path().to_owned(), dir.path().join("spill"));
+    let (progress, mut chunks) = tokio::sync::mpsc::unbounded_channel();
+    let input = serde_json::json!({"command": "printf 'a\\n'; sleep 0.2; printf '\\303\\251\\n'"})
+        .to_string();
+    let output = Tool::Bash.run(&input, "c7", &ctx, Some(&progress)).await;
+    assert_eq!(output.content, "a\né\n");
+    let mut seen = String::new();
+    let mut parts = 0;
+    while let Ok((id, text)) = chunks.try_recv() {
+        assert_eq!(id, "c7");
+        seen.push_str(&text);
+        parts += 1;
+    }
+    assert_eq!(seen, "a\né\n");
+    assert!(parts >= 2, "output came in {parts} part(s)");
 }

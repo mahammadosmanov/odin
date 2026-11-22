@@ -230,8 +230,15 @@ impl Tool {
         }
     }
 
-    /// Runs the tool. `input` is the raw JSON text from the model.
-    pub async fn run(self, input: &str, call_id: &str, ctx: &Context) -> Output {
+    /// Runs the tool. `input` is the raw JSON text from the model. Tools
+    /// with long output (bash) send it to `progress` as it arrives.
+    pub async fn run(
+        self,
+        input: &str,
+        call_id: &str,
+        ctx: &Context,
+        progress: Option<&Progress>,
+    ) -> Output {
         let output = match self {
             Tool::Read => match parse(input) {
                 Ok(input) => read(input, ctx).await,
@@ -246,7 +253,7 @@ impl Tool {
                 Err(error) => error,
             },
             Tool::Bash => match parse(input) {
-                Ok(input) => bash(input, ctx).await,
+                Ok(input) => bash(input, ctx, call_id, progress).await,
                 Err(error) => error,
             },
             Tool::Grep => match parse(input) {
@@ -512,7 +519,15 @@ struct BashInput {
     timeout_ms: Option<u64>,
 }
 
-async fn bash(input: BashInput, ctx: &Context) -> Output {
+/// Output as it arrives: (call id, text).
+pub type Progress = tokio::sync::mpsc::UnboundedSender<(String, String)>;
+
+async fn bash(
+    input: BashInput,
+    ctx: &Context,
+    call_id: &str,
+    progress: Option<&Progress>,
+) -> Output {
     use tokio::io::AsyncReadExt;
 
     let timeout = Duration::from_millis(
@@ -544,7 +559,27 @@ async fn bash(input: BashInput, ctx: &Context) -> Output {
     let mut stdout = child.stdout.take().expect("piped stdout");
     let mut buffer = Vec::new();
     let finished = tokio::time::timeout(timeout, async {
-        stdout.read_to_end(&mut buffer).await?;
+        let mut chunk = [0u8; 8192];
+        let mut sent = 0; // Bytes of `buffer` already sent as progress.
+        loop {
+            let read = stdout.read(&mut chunk).await?;
+            if read == 0 {
+                break;
+            }
+            buffer.extend_from_slice(&chunk[..read]);
+            if let Some(progress) = progress {
+                // Send only whole UTF-8 characters; the rest waits.
+                let valid = match std::str::from_utf8(&buffer[sent..]) {
+                    Ok(text) => text.len(),
+                    Err(error) => error.valid_up_to(),
+                };
+                if valid > 0 {
+                    let text = String::from_utf8_lossy(&buffer[sent..sent + valid]);
+                    let _ = progress.send((call_id.to_owned(), text.into_owned()));
+                    sent += valid;
+                }
+            }
+        }
         child.wait().await
     })
     .await;

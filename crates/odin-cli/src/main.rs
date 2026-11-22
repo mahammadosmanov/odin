@@ -261,6 +261,7 @@ async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
         styled: std::io::stderr().is_terminal(),
         line_open: false,
         reasoning_items: Default::default(),
+        tool_items: Default::default(),
     };
     let ctrl_c = async {
         if tokio::signal::ctrl_c().await.is_err() {
@@ -356,6 +357,7 @@ struct ExecClient {
     /// The answer text on stdout does not end with a newline yet.
     line_open: bool,
     reasoning_items: std::collections::HashSet<String>,
+    tool_items: std::collections::HashSet<String>,
 }
 
 impl ExecClient {
@@ -386,9 +388,10 @@ impl Client for ExecClient {
         }
         match event {
             Event::ItemStarted {
+                item_id,
                 item: Item::ToolCall { name, subject, .. },
-                ..
             } => {
+                self.tool_items.insert(item_id);
                 self.end_line();
                 self.note(&format!("› {name} {}", first_line(&subject, 100)));
             }
@@ -419,6 +422,8 @@ impl Client for ExecClient {
                     );
                 }
             }
+            // Live tool output; the result line comes with the completed item.
+            Event::ItemDelta { item_id, .. } if self.tool_items.contains(&item_id) => {}
             Event::ItemDelta { delta, .. } => {
                 print!("{delta}");
                 let _ = std::io::stdout().flush();

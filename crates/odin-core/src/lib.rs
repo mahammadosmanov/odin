@@ -337,20 +337,33 @@ impl Engine {
             };
             let batch = &allowed[position..end];
             let mut tasks = tokio::task::JoinSet::new();
+            let (progress, mut chunks) = tokio::sync::mpsc::unbounded_channel();
             for &(index, tool) in batch {
                 let (id, name, input) = calls[index].clone();
                 report(client, &id, &name, &input, None);
                 let ctx = Arc::clone(&thread.tools);
-                tasks.spawn(async move { (index, tool.run(&input, &id, &ctx).await) });
+                let progress = progress.clone();
+                tasks.spawn(
+                    async move { (index, tool.run(&input, &id, &ctx, Some(&progress)).await) },
+                );
             }
+            drop(progress);
             loop {
                 let joined = tokio::select! {
                     joined = tasks.join_next() => joined,
+                    Some((item_id, delta)) = chunks.recv() => {
+                        client.event(Event::ItemDelta { item_id, delta });
+                        continue;
+                    }
                     () = &mut *interrupt => {
                         interrupted = true;
                         None
                     }
                 };
+                // Output sent before a tool finished comes before its result.
+                while let Ok((item_id, delta)) = chunks.try_recv() {
+                    client.event(Event::ItemDelta { item_id, delta });
+                }
                 let Some(joined) = joined else { break };
                 // A panicking tool must not kill the turn; its slot is filled below.
                 let Ok((index, output)) = joined else {
