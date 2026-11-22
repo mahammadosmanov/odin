@@ -53,7 +53,9 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 
 - 2026-11-22, after commit 629cf99: `cargo fmt --check` OK; `cargo clippy
   --all-targets -- -D warnings` OK; `cargo test` 113 passed. macOS arm64.
-  Budgets: binary 9.5 MB, `--version` 3.4 ms / 7.1 MB.
+  Budgets: binary 11.0 MB (after MCP HTTP), `--version` 3.4 ms / 7.1 MB
+  (7.3-8.6 ms on 2026-11-22 under load average 8; the commit before MCP
+  HTTP measured the same, so the change did not slow startup).
 - Sandbox: tool and e2e tests show writes outside the workspace, `.git`
   writes, and network fail inside it; a planted `*_TOKEN` variable never
   reaches the command or the model request.
