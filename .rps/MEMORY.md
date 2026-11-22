@@ -36,3 +36,4 @@
 
 - 2026-11-22: MCP stdio servers no longer inherit the full environment. A server that needed an inherited variable (API key, proxy) must name it in `env` as `"${VAR}"`. Unset variable → server fails to start (chosen over Claude Code's keep-the-text behavior; inference).
 - 2026-11-22: `${VAR}` in MCP `url`/headers could send a key to a remote host. Accepted because Odin reads MCP config only from the user config dir or an explicit `--mcp FILE` (main.rs). If project-level MCP config is ever added, block credential variables there (Claude Code reads some as empty in url/headers, docs "Configuration warnings").
+- 2026-11-23: Hidden characters are shown as <U+XXXX> in instruction files, skills and MCP tool definitions, but NOT in read/grep tool output: edit old_string must match the real file bytes. MCP call results are also left as is (no source for a need; may hold legitimate zero-width text).
