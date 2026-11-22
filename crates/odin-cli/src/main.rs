@@ -255,6 +255,10 @@ struct Common {
     /// Do not write a session log.
     #[arg(long)]
     no_log: bool,
+    /// Model calls per turn before Odin stops it (Claude Code's
+    /// `--max-turns` limits agentic turns the same way).
+    #[arg(long, value_name = "N", default_value_t = odin_core::DEFAULT_MAX_ROUNDS)]
+    max_rounds: usize,
     /// MCP servers given by an ACP client, in Odin's config shape.
     #[arg(skip)]
     extra_mcp: serde_json::Map<String, serde_json::Value>,
@@ -433,6 +437,7 @@ impl Common {
         let mut engine = Engine::new(provider, guard)
             .with_hooks(hooks)
             .with_server_compact(self.server_compact);
+        engine.max_rounds = self.max_rounds.max(1);
         if let Some(model) = &self.oracle_model {
             let mut oracle = self.clone();
             oracle.model = Some(model.clone());

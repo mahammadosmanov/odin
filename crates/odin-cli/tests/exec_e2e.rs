@@ -1859,3 +1859,35 @@ fn eval_max_cost_starts_no_trial_past_the_cap() {
     assert!(stderr.contains("reached --max-cost"), "{stderr}");
     assert_eq!(bodies.lock().unwrap().len(), 1, "only the first trial ran");
 }
+
+#[test]
+fn max_rounds_flag_limits_model_calls() {
+    let read = || {
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_1", "name": "glob", "input": {"pattern": "*"}}),
+            )],
+            "tool_use",
+        )
+    };
+    let (url, bodies) = serve(vec![read(), read(), read()]);
+    let work = tempfile::tempdir().unwrap();
+    let output = odin()
+        .args([
+            "exec",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+        ])
+        .args(["--max-rounds", "2", "-C"])
+        .arg(work.path())
+        .arg("look")
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(bodies.lock().unwrap().len(), 2);
+}
