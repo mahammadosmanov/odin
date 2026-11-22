@@ -104,6 +104,7 @@ impl Engine {
         let mut tool_specs: Vec<ToolSpec> = Tool::ALL
             .iter()
             .filter(|tool| **tool != Tool::ApplyPatch || openai)
+            .filter(|tool| **tool != Tool::HashlineEdit)
             .map(|tool| tool.spec())
             .collect();
         tool_specs.push(raven::spec());
@@ -191,6 +192,15 @@ impl Engine {
     /// The control setup for evals: bash is the only tool (the
     /// mini-swe-agent baseline in `docs/PLAN.md`), so a run shows what the
     /// other tools add.
+    /// Hashline edits instead of `edit` (the thread's `read` must tag lines:
+    /// `Thread::set_hashline`).
+    pub fn with_hashline(mut self) -> Self {
+        self.tool_specs.retain(|spec| spec.name != "edit");
+        self.tool_specs.push(Tool::HashlineEdit.spec());
+        self.tool_specs.sort_by(|a, b| a.name.cmp(&b.name));
+        self
+    }
+
     pub fn bash_only(mut self) -> Self {
         self.tool_specs.retain(|spec| spec.name == "bash");
         let tools = "- Explore with read, grep, and glob. Prefer them to shell equivalents.\n- Change existing files with edit (read the file first). Use write for new files or full rewrites.\n";

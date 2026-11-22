@@ -1932,3 +1932,74 @@ fn clear_tool_results_sends_the_beta_and_the_edit() {
     );
     assert!(body.contains("\"clear_tool_uses_20250919\""));
 }
+
+#[test]
+fn hashline_reads_tag_lines_and_edits_by_tag() {
+    // The same FNV-1a tag as odin-tools (three hex digits).
+    let tag = |line: &str| {
+        let mut hash: u32 = 0x811c_9dc5;
+        for byte in line.bytes() {
+            hash ^= u32::from(byte);
+            hash = hash.wrapping_mul(0x0100_0193);
+        }
+        format!("{:03x}", hash & 0xfff)
+    };
+    let (url, bodies) = serve(vec![
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_1", "name": "read", "input": {"path": "a.txt"}}),
+            )],
+            "tool_use",
+        ),
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_2", "name": "hashline_edit", "input": {"path": "a.txt",
+                    "edits": [{"start": format!("2#{}", tag("beta")), "text": "BETA"}]}}),
+            )],
+            "tool_use",
+        ),
+        message(&[("text", "Done.".into())], "end_turn"),
+    ]);
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("a.txt"), "alpha\nbeta\n").unwrap();
+    let output = odin()
+        .args([
+            "exec",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+        ])
+        .args([
+            "--hashline",
+            "--mode",
+            "accept-edits",
+            "--sandbox",
+            "off",
+            "-C",
+        ])
+        .arg(work.path())
+        .arg("fix it")
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(work.path().join("a.txt")).unwrap(),
+        "alpha\nBETA\n"
+    );
+    let bodies = bodies.lock().unwrap();
+    assert!(bodies[0].contains("\"hashline_edit\"") && !bodies[0].contains("\"name\":\"edit\""));
+    assert!(
+        bodies[1].contains(&format!("2#{}|beta", tag("beta"))),
+        "{}",
+        bodies[1]
+    );
+}

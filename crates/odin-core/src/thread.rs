@@ -39,7 +39,10 @@ impl Thread {
     /// does this so the system prompt stays the same; Claude Code also loads
     /// subdirectory files on demand (notes `general_agents_and_security.md`).
     pub(crate) fn folder_instructions(&self, tool: &str, input: &str) -> String {
-        if !matches!(tool, "read" | "write" | "edit" | "grep" | "glob") {
+        if !matches!(
+            tool,
+            "read" | "write" | "edit" | "hashline_edit" | "grep" | "glob"
+        ) {
             return String::new();
         }
         let Some(path) = serde_json::from_str::<serde_json::Value>(input)
@@ -239,6 +242,13 @@ impl Thread {
         self.recheck_folders();
         self.record(&Entry::Rewind { messages: start })?;
         Ok(Some(restored))
+    }
+
+    /// `read` tags lines for `hashline_edit`.
+    pub fn set_hashline(&mut self, on: bool) {
+        if let Some(tools) = Arc::get_mut(&mut self.tools) {
+            tools.hashline = on;
+        }
     }
 
     /// Runs shell commands in the OS sandbox (see `odin_tools::Context`).

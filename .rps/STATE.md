@@ -47,6 +47,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   `--max-budget-usd`); `--max-rounds N`. Hidden characters shown as
   `<U+XXXX>` in instruction files, skills, MCP definitions (such MCP tools ask).
   Recursive `rm` of root/home/top-level/working folder always asks.
+  `--hashline` edit format (opt-in; eval it against `edit`).
 - M3: `odin eval` (pass@k, pass^k), 11 starter tasks in `evals/` (a test
   checks each fails untouched),
   `scripts/check-budgets.sh`. `--bash-only` control run, `--replay SESSION` (logged answers, no

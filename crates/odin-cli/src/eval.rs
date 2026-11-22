@@ -71,6 +71,8 @@ pub struct Settings {
     pub data: Option<PathBuf>,
     /// No new trial starts once the estimated spend reaches this (USD).
     pub max_cost: Option<f64>,
+    /// Hashline edits instead of `edit`.
+    pub hashline: bool,
 }
 
 /// Runs every task under `paths` (a task folder, or a folder of them).
@@ -171,11 +173,14 @@ async fn trial_run(
     let mut engine = Engine::new(provider, guard);
     if settings.bash_only {
         engine = engine.bash_only();
+    } else if settings.hashline {
+        engine = engine.with_hashline();
     }
     let mut thread = Thread::new(root.clone(), &model, settings.data.as_deref())
         .map_err(|error| error.to_string())?;
     thread.scrub_env(settings.secret_vars.clone());
     thread.set_sandbox(settings.sandbox);
+    thread.set_hashline(settings.hashline);
     thread.set_proxy(settings.proxy);
 
     let start = Instant::now();

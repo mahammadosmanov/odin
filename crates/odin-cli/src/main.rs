@@ -299,6 +299,11 @@ struct Common {
     /// clearing rewrites the cached prefix. Not yet tried against the real API.
     #[arg(long)]
     clear_tool_results: bool,
+    /// Edit with line tags instead of exact-text replacement: `read` shows
+    /// `N#tag|text` and the model edits by tag (helps some models, hurts
+    /// others; measure with `odin eval --hashline`).
+    #[arg(long)]
+    hashline: bool,
     /// Compact with the provider's own compaction (Anthropic on-demand,
     /// beta; OpenAI `/responses/compact`), falling back to the handoff
     /// summary when it fails. Not yet tried against the real APIs.
@@ -421,6 +426,7 @@ impl Common {
         }
         thread.scrub_env(secret_vars.clone());
         thread.set_sandbox(sandbox);
+        thread.set_hashline(self.hashline);
         let proxy = self.proxy(sandbox).await?;
         thread.set_proxy(proxy);
         // A resumed thread keeps its own directory; the guard must judge
@@ -447,6 +453,9 @@ impl Common {
             .with_hooks(hooks)
             .with_server_compact(self.server_compact);
         engine.max_rounds = self.max_rounds.max(1);
+        if self.hashline {
+            engine = engine.with_hashline();
+        }
         if let Some(model) = &self.oracle_model {
             let mut oracle = self.clone();
             oracle.model = Some(model.clone());
@@ -725,6 +734,7 @@ async fn eval_command(args: EvalArgs) -> Result<ExitCode, String> {
         bash_only: args.bash_only,
         data: (!common.no_log).then(data_dir),
         max_cost: args.max_cost,
+        hashline: common.hashline,
     };
     let passed = eval::run(&args.paths, || provider(common).map(|(p, _)| p), settings).await?;
     Ok(if passed {

@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
+mod hashline;
 mod patch;
 pub mod proxy;
 mod search;
@@ -49,6 +50,8 @@ pub struct Context {
     /// Port of the egress proxy on 127.0.0.1: sandboxed commands may reach
     /// it (and through it, allowlisted domains) and nothing else.
     pub proxy_port: Option<u16>,
+    /// `read` tags lines for `hashline_edit` (opt-in edit format).
+    pub hashline: bool,
     seen: Mutex<HashMap<PathBuf, Stamp>>,
     /// File contents before write/edit changed them, per turn, for undo.
     journal: Mutex<Vec<Change>>,
@@ -318,6 +321,7 @@ impl Context {
             sandbox: false,
             skill_roots: Vec::new(),
             proxy_port: None,
+            hashline: false,
             seen: Mutex::default(),
             journal: Mutex::default(),
             turn: Default::default(),
@@ -468,10 +472,11 @@ pub enum Tool {
     Skill,
     Plan,
     ApplyPatch,
+    HashlineEdit,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 9] = [
+    pub const ALL: [Tool; 10] = [
         Tool::Read,
         Tool::Write,
         Tool::Edit,
@@ -481,6 +486,7 @@ impl Tool {
         Tool::Skill,
         Tool::Plan,
         Tool::ApplyPatch,
+        Tool::HashlineEdit,
     ];
 
     pub fn from_name(name: &str) -> Option<Self> {
@@ -498,6 +504,7 @@ impl Tool {
             Tool::Skill => "skill",
             Tool::Plan => "plan",
             Tool::ApplyPatch => "apply_patch",
+            Tool::HashlineEdit => "hashline_edit",
         }
     }
 
@@ -534,6 +541,18 @@ impl Tool {
                     "new_string": {"type": "string"},
                     "replace_all": {"type": "boolean"}
                 }, "required": ["path", "old_string", "new_string"]}),
+            ),
+            Tool::HashlineEdit => (
+                "Change lines of a file you have read. read shows each line as `N#tag|text`; refer to lines by `N#tag`. Each edit replaces lines start..end (end defaults to start) with text (several lines allowed; empty text deletes them), or with insert_after inserts text after start. All tags are checked first: if the file changed since you read it, nothing is written; read it again. Edits in one call refer to the file as you read it and must not overlap.",
+                json!({"type": "object", "properties": {
+                    "path": {"type": "string"},
+                    "edits": {"type": "array", "items": {"type": "object", "properties": {
+                        "start": {"type": "string", "description": "Line tag like 12#a3f."},
+                        "end": {"type": "string", "description": "Last line tag to replace (optional)."},
+                        "text": {"type": "string"},
+                        "insert_after": {"type": "boolean"}
+                    }, "required": ["start", "text"]}}
+                }, "required": ["path", "edits"]}),
             ),
             Tool::Bash => (
                 "Run a bash command in the working directory. stdout and stderr are combined. Default timeout 120000 ms, maximum 600000 ms. Commands cannot read input; avoid interactive programs. Commands may run in a sandbox: no network, and writes only inside the working directory (not .git) and temp directories.",
@@ -598,7 +617,7 @@ impl Tool {
         let text = |field: &str| value[field].as_str().map(str::to_owned);
         match self {
             Tool::Bash => text("command"),
-            Tool::Read | Tool::Write | Tool::Edit => text("path"),
+            Tool::Read | Tool::Write | Tool::Edit | Tool::HashlineEdit => text("path"),
             Tool::Grep | Tool::Glob => {
                 let pattern = text("pattern")?;
                 Some(match text("path") {
@@ -667,6 +686,10 @@ impl Tool {
             },
             Tool::Plan => plan(input),
             Tool::ApplyPatch => patch::run(input, ctx).await,
+            Tool::HashlineEdit => match parse(input) {
+                Ok(input) => hashline::run(input, ctx).await,
+                Err(error) => error,
+            },
             Tool::Skill => match parse(input) {
                 Ok(input) => {
                     let roots = ctx.skill_roots.clone();
@@ -830,8 +853,12 @@ async fn read(input: ReadInput, ctx: &Context) -> Output {
     let total = text.lines().count();
     let mut out = String::new();
     for (number, line) in text.lines().enumerate().skip(start - 1).take(limit) {
-        let line = truncate_chars(line, LINE_CHARS);
-        out.push_str(&format!("{:>6}\t{line}\n", number + 1));
+        let shown = truncate_chars(line, LINE_CHARS);
+        if ctx.hashline {
+            out.push_str(&format!("{}#{}|{shown}\n", number + 1, hashline::tag(line)));
+        } else {
+            out.push_str(&format!("{:>6}\t{shown}\n", number + 1));
+        }
     }
     let shown_to = (start - 1 + limit).min(total);
     if start > total {
