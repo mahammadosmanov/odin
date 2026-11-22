@@ -1145,6 +1145,33 @@ fn approval_lines(request: &ApprovalRequest, width: usize, height: usize) -> Vec
                 .lines()
                 .map(|line| format!("{OK}+ {line}")),
         ),
+        // The patch is already a diff: color its lines.
+        "apply_patch" => body.extend(
+            clean(input["input"].as_str().unwrap_or_default())
+                .lines()
+                .map(|line| match line.chars().next() {
+                    Some('+') if !line.starts_with("+++") => format!("{OK}{line}"),
+                    Some('-') if !line.starts_with("---") => format!("{ERROR}{line}"),
+                    _ => format!("{DIM}{line}"),
+                }),
+        ),
+        // Lines by tag, then the new text.
+        "hashline_edit" => {
+            for edit in input["edits"].as_array().into_iter().flatten() {
+                let start = edit["start"].as_str().unwrap_or_default();
+                let place = match (edit["insert_after"].as_bool(), edit["end"].as_str()) {
+                    (Some(true), _) => format!("after {start}"),
+                    (_, Some(end)) => format!("{start} to {end}"),
+                    _ => start.to_owned(),
+                };
+                body.push(format!("{DIM}@ {}", clean(&place)));
+                body.extend(
+                    clean(edit["text"].as_str().unwrap_or_default())
+                        .lines()
+                        .map(|line| format!("{OK}+ {line}")),
+                );
+            }
+        }
         _ => {}
     }
     // Budget terminal rows (long lines wrap), leaving room for the footer.

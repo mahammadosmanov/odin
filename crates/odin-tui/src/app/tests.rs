@@ -749,3 +749,36 @@ fn ctrl_x_ctrl_e_opens_the_editor_and_ctrl_e_alone_does_not() {
     assert!(app.external_edit);
     assert_eq!(app.editor.text(), "ab");
 }
+
+#[test]
+fn patch_and_hashline_approvals_show_the_change() {
+    let ask = |tool: &str, input: serde_json::Value| {
+        let mut app = app();
+        app.on_event(Event::ApprovalRequested {
+            request: ApprovalRequest {
+                call_id: "c1".into(),
+                tool: tool.into(),
+                subject: "a.rs".into(),
+                input: input.to_string(),
+                reason: "changes a file".into(),
+            },
+        });
+        crate::render::strip_color(&app.frame().lines.join("\n"))
+    };
+    let patch = ask(
+        "apply_patch",
+        serde_json::json!({"input": "*** Begin Patch\n*** Update File: a.rs\n-old line\n+new line\n*** End Patch"}),
+    );
+    assert!(
+        patch.contains("-old line") && patch.contains("+new line"),
+        "{patch}"
+    );
+    let hashline = ask(
+        "hashline_edit",
+        serde_json::json!({"path": "a.rs", "edits": [{"start": "3#abc", "end": "4#def", "text": "fixed"}]}),
+    );
+    assert!(
+        hashline.contains("@ 3#abc to 4#def") && hashline.contains("+ fixed"),
+        "{hashline}"
+    );
+}
