@@ -89,7 +89,6 @@ impl Hooks {
         trust: &Path,
         retrust: bool,
     ) -> Result<(Self, Option<String>), String> {
-        use sha2::Digest;
         let text = match std::fs::read(path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -98,10 +97,7 @@ impl Hooks {
             Err(error) => return Err(format!("{}: {error}", path.display())),
         };
         let hooks = Self::load(path)?;
-        let hash: String = sha2::Sha256::digest(&text)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let hash = crate::session::sha256_hex(&text);
         let mut trusted: serde_json::Map<String, Value> = std::fs::read_to_string(trust)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())

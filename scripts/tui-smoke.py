@@ -56,7 +56,7 @@ def scenario(server, key, extra, editor=None):
     ANSWERS[:] = [message(("tool", "touch approved-file"), "tool_use"), message(("text", "FINAL-ANSWER-SHOWN"), "end_turn")]
     BODIES.clear()
     with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as data:
-        env = dict(os.environ, XDG_DATA_HOME=data, XDG_CONFIG_HOME="/nonexistent", ANTHROPIC_API_KEY="fake-key")
+        env = dict(os.environ, XDG_DATA_HOME=data, XDG_CONFIG_HOME=os.path.join(data, "config"), ANTHROPIC_API_KEY="fake-key")
         env.pop("VISUAL", None)
         if editor:
             # A fake editor: appends to what Odin wrote, after a pause.
@@ -94,7 +94,13 @@ def scenario(server, key, extra, editor=None):
         def text():
             return re.sub(rb"\x1b\[[0-9;?<>]*[a-zA-Z]", b"", bytes(output)).decode(errors="replace")
 
-        pump(1.5)
+        pump(1)
+        asked = "Use the ANTHROPIC_API_KEY from your environment?" in text()
+        os.write(fd, b"y\r")
+        pump(1)
+        keys = os.path.join(data, "config", "odin", "approved-keys.json")
+        approved = (os.path.exists(keys) and "fake-key" not in open(keys).read()
+                    and os.stat(keys).st_mode & 0o777 == 0o600)
         if editor:
             os.write(fd, b"draft\x07")  # Ctrl+G
             pump(0.3)
@@ -102,7 +108,8 @@ def scenario(server, key, extra, editor=None):
             os.write(fd, b"X\r")
             pump(2)
             sent = BODIES[0] if BODIES else ""
-            checks = {"editor text sent": "draft+editedX" in sent}
+            checks = {"env key approval asked and saved": asked and approved,
+                      "editor text sent": "draft+editedX" in sent}
             if not checks["editor text sent"]:
                 print(text()[-600:], sent[-300:])
             os.write(fd, b"\x03" if not BODIES else b"y")
@@ -122,7 +129,8 @@ def scenario(server, key, extra, editor=None):
             return checks
         os.write(fd, b"make the file\r")
         pump(2)
-        checks = {"approval shown": "touch approved-file" in text(),
+        checks = {"env key approval asked and saved": asked and approved,
+                  "approval shown": "touch approved-file" in text(),
                   "nothing ran before the answer": not os.path.exists(os.path.join(work, "approved-file"))}
         os.write(fd, key)
         pump(2)

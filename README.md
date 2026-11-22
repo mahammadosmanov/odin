@@ -17,7 +17,9 @@ cargo build --release
 ANTHROPIC_API_KEY=... target/release/odin
 ```
 
-- `odin` starts the terminal UI in the current directory.
+- `odin` starts the terminal UI in the current directory. The first time it
+  sees an API key in the environment it asks once whether to use it (only
+  a SHA-256 fingerprint is saved, in `~/.config/odin/approved-keys.json`).
 - `odin --plain` (also when `TERM=dumb`) is a line-by-line chat for screen
   readers and simple terminals: no redraws, approvals as numbered choices
   with a bell, `/quit` to end.

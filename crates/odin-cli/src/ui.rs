@@ -14,11 +14,16 @@ use crate::{AttachArgs, Common, Setup, StatusKind, StatusLine, thread_maker};
 /// through protocol channels.
 pub(crate) async fn tui(common: Common) -> Result<ExitCode, String> {
     if common.plain || std::env::var("TERM").is_ok_and(|term| term == "dumb") {
+        // Piped input is the conversation, not an answer to this question.
+        if std::io::stdin().is_terminal() {
+            approve_env_keys(&common)?;
+        }
         return crate::text::plain(common).await;
     }
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return Err("the terminal UI needs a terminal; for scripts use `odin exec`".into());
     }
+    approve_env_keys(&common)?;
     let Setup {
         sandbox,
         proxy,
@@ -99,6 +104,62 @@ pub(crate) fn ui_config(
 
 /// The terminal UI on a session that `odin serve --socket` runs. Quitting
 /// detaches; the session goes on.
+/// Before the first interactive use of an API key from the environment,
+/// asks once (Claude Code skips login for `ANTHROPIC_API_KEY` only after you
+/// approve it; notes `ui_ux_patterns.md`). Only a SHA-256 fingerprint is
+/// stored, in `approved-keys.json` (mode 0600) in the config folder.
+pub(crate) fn approve_env_keys(common: &Common) -> Result<(), String> {
+    use std::io::Write;
+    if common.replay.is_some() {
+        return Ok(());
+    }
+    let (_, names) = crate::provider(common)?;
+    let path = odin_core::session::config_dir().join("approved-keys.json");
+    let mut approved: Vec<String> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    for name in names {
+        let Some(value) = std::env::var(&name).ok().filter(|value| !value.is_empty()) else {
+            continue;
+        };
+        let print = odin_core::session::sha256_hex(value.as_bytes());
+        if approved.contains(&print) {
+            continue;
+        }
+        eprint!("Use the {name} from your environment? Requests are billed to it. [y/N] ");
+        let _ = std::io::stderr().flush();
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        if !matches!(answer.trim(), "y" | "Y" | "yes") {
+            return Err(format!("not using {name}; nothing was sent"));
+        }
+        approved.push(print);
+        let write = || -> std::io::Result<()> {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            options.open(&path)?.write_all(
+                serde_json::to_string(&approved)
+                    .expect("serializes")
+                    .as_bytes(),
+            )
+        };
+        // Approved for this run even if it cannot be remembered.
+        if let Err(error) = write() {
+            eprintln!(
+                "odin: could not save the approval ({}): {error}",
+                path.display()
+            );
+        }
+    }
+    Ok(())
+}
+
 pub(crate) async fn attach(
     args: AttachArgs,
     status: Option<StatusLine>,

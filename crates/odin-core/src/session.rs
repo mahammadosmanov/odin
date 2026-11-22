@@ -264,6 +264,16 @@ fn parse(path: &Path, text: &str) -> std::io::Result<(Vec<Entry>, usize)> {
     Ok((entries, valid_len))
 }
 
+/// SHA-256 of `bytes` as lowercase hex (trust files store fingerprints,
+/// never the values).
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
