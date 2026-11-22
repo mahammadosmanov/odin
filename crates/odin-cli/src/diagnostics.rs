@@ -1,0 +1,183 @@
+//! Diagnostic commands: `odin doctor`, `odin check`, `odin sandbox`.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use odin_core::session::data_dir;
+use odin_core::{Guard, Mode, Rule};
+
+use crate::{CheckArgs, Common, SandboxArgs, provider};
+
+pub(crate) fn check(args: CheckArgs) -> Result<ExitCode, String> {
+    let common = &args.common;
+    let tool = odin_tools::Tool::from_name(&args.tool)
+        .ok_or_else(|| format!("unknown tool `{}`", args.tool))?;
+    let mode =
+        Mode::parse(&common.mode).ok_or_else(|| format!("unknown mode `{}`", common.mode))?;
+    let cwd = match &common.cd {
+        Some(dir) => dir.clone(),
+        None => std::env::current_dir().map_err(|error| error.to_string())?,
+    }
+    .canonicalize()
+    .map_err(|error| format!("bad working directory: {error}"))?;
+    let parse = |rules: &[String]| -> Result<Vec<Rule>, String> {
+        rules.iter().map(|rule| Rule::parse(rule)).collect()
+    };
+    let mut guard = Guard::new(cwd, mode, parse(&common.allow)?, parse(&common.deny)?);
+    guard.sandbox = common.sandbox()?;
+    let field = if tool == odin_tools::Tool::Bash {
+        "command"
+    } else {
+        "path"
+    };
+    let input = serde_json::json!({ field: args.argument }).to_string();
+    let (word, code) = match guard.check(tool, &input) {
+        odin_core::Decision::Allow => ("allow".to_owned(), 0),
+        odin_core::Decision::Ask(reason) => (format!("ask: {reason}"), 2),
+        odin_core::Decision::Deny(reason) => (format!("deny: {reason}"), 1),
+    };
+    println!("{word}");
+    Ok(ExitCode::from(code))
+}
+
+pub(crate) fn sandbox_run(args: SandboxArgs) -> Result<ExitCode, String> {
+    if !odin_tools::sandbox_available() {
+        return Err(
+            "no OS sandbox on this machine (macOS sandbox-exec, or Linux /usr/bin/bwrap)".into(),
+        );
+    }
+    let cwd = match args.cd {
+        Some(dir) => dir,
+        None => std::env::current_dir().map_err(|error| error.to_string())?,
+    }
+    .canonicalize()
+    .map_err(|error| format!("bad working directory: {error}"))?;
+    let mut command = std::process::Command::new(odin_tools::SANDBOX_EXEC);
+    command
+        .args(odin_tools::sandbox_args(&cwd, None))
+        .args(&args.command)
+        .current_dir(&cwd);
+    for (name, _) in std::env::vars_os() {
+        if name.to_str().is_some_and(odin_tools::is_secret_name) {
+            command.env_remove(name);
+        }
+    }
+    let status = command.status().map_err(|error| error.to_string())?;
+    Ok(match status.code() {
+        Some(0) => ExitCode::SUCCESS,
+        Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        None => ExitCode::FAILURE,
+    })
+}
+
+/// Prints one line per check; fails if any check fails.
+pub(crate) async fn doctor(common: Common) -> Result<ExitCode, String> {
+    let mut failed = false;
+    let mut check = |name: &str, result: Result<String, String>| match &result {
+        Ok(text) => println!("ok    {name}: {text}"),
+        Err(text) => {
+            failed = true;
+            println!("FAIL  {name}: {text}");
+        }
+    };
+    check(
+        "provider",
+        provider(&common).map(|(provider, _)| format!("model {}", provider.model())),
+    );
+    check(
+        "sandbox",
+        common.sandbox().map(|on| {
+            if on && cfg!(target_os = "linux") {
+                "on (bubblewrap; not tested on Linux yet)"
+            } else if on {
+                "on (Seatbelt)"
+            } else {
+                "off: shell commands ask before they run"
+            }
+            .to_owned()
+        }),
+    );
+    let config = odin_core::session::config_dir();
+    check(
+        "settings",
+        Ok(format!(
+            "{} allow, {} deny, {} domains, status line {}",
+            common.allow.len(),
+            common.deny.len(),
+            common.allow_domain.len(),
+            if common.status_line.is_some() {
+                "on"
+            } else {
+                "off"
+            }
+        )),
+    );
+    check(
+        "hooks",
+        odin_core::hooks::Hooks::load_trusted(
+            &config.join("hooks.json"),
+            &data_dir().join("hook-trust.json"),
+            false,
+        )
+        .and_then(|(_, warning)| match warning {
+            Some(warning) => Err(warning),
+            None => Ok("loaded".to_owned()),
+        }),
+    );
+    let cwd = match &common.cd {
+        Some(dir) => dir.clone(),
+        None => std::env::current_dir().map_err(|error| error.to_string())?,
+    };
+    let mcp_config = common
+        .mcp
+        .clone()
+        .unwrap_or_else(|| config.join("mcp.json"));
+    let trust = data_dir().join("mcp-trust.json");
+    check(
+        "mcp",
+        odin_mcp::start(&mcp_config, &common.extra_mcp, &cwd, &trust, false)
+            .await
+            .and_then(|started| match started.problems.is_empty() {
+                true => Ok(format!("{} tools", started.mcp.tools().len())),
+                false => Err(started.problems.join("; ")),
+            }),
+    );
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let skills = odin_tools::list_skills(&odin_tools::skill_roots(&cwd, home.as_deref()));
+    check("skills", Ok(format!("{} found", skills.len())));
+    let files = odin_core::instruction_files(&config, &cwd);
+    check(
+        "instructions",
+        Ok(match files.is_empty() {
+            true => "none (AGENTS.md, CLAUDE.md)".into(),
+            false => files
+                .iter()
+                .map(|(path, _)| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", "),
+        }),
+    );
+    let data = data_dir();
+    check(
+        "data",
+        std::fs::create_dir_all(&data)
+            .and_then(|()| tempfile::tempfile_in(&data))
+            .map(|_| format!("{} writable", data.display()))
+            .map_err(|error| format!("{}: {error}", data.display())),
+    );
+    check(
+        "git",
+        std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+            .ok_or_else(|| "not found (needed for --worktree)".to_owned()),
+    );
+    Ok(if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
