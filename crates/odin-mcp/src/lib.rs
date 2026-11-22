@@ -88,6 +88,7 @@ pub struct Started {
 /// changed since (a "rug pull") gets tools that always ask, until `retrust`.
 pub async fn start(
     path: &Path,
+    extra: &serde_json::Map<String, serde_json::Value>,
     cwd: &Path,
     trust: &Path,
     retrust: bool,
@@ -109,9 +110,19 @@ pub async fn start(
     } else {
         serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?
     };
+    let mut config = config;
+    let mut problems = Vec::new();
+    // Servers from elsewhere (an editor over ACP); the config file wins.
+    for (name, value) in extra {
+        match serde_json::from_value::<ServerConfig>(value.clone()) {
+            Ok(server) => {
+                config.servers.entry(name.clone()).or_insert(server);
+            }
+            Err(error) => problems.push(format!("MCP server `{name}`: {error}")),
+        }
+    }
     let mut servers = Vec::new();
     let mut tools = Vec::new();
-    let mut problems = Vec::new();
     for (name, server) in config.servers {
         if !valid_name(&name) {
             problems.push(format!(
@@ -351,7 +362,9 @@ mod tests {
         )
         .unwrap();
         let trust = dir.path().join("trust.json");
-        let started = start(&config, dir.path(), &trust, false).await.unwrap();
+        let started = start(&config, &Default::default(), dir.path(), &trust, false)
+            .await
+            .unwrap();
         let methods: Vec<String> = std::fs::read_to_string(&log)
             .unwrap_or_default()
             .lines()
@@ -377,7 +390,9 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&trust).unwrap()).unwrap();
         known.insert("echo".into(), "old".into());
         std::fs::write(&trust, serde_json::to_string(&known).unwrap()).unwrap();
-        let again = start(&config, dir.path(), &trust, false).await.unwrap();
+        let again = start(&config, &Default::default(), dir.path(), &trust, false)
+            .await
+            .unwrap();
         assert!(
             again
                 .problems
@@ -386,7 +401,9 @@ mod tests {
         );
         let tool = &again.mcp.tools()[0];
         assert!(tool.changed && !tool.read_only);
-        let retrusted = start(&config, dir.path(), &trust, true).await.unwrap();
+        let retrusted = start(&config, &Default::default(), dir.path(), &trust, true)
+            .await
+            .unwrap();
         assert!(!retrusted.mcp.tools()[0].changed);
     }
 
@@ -412,7 +429,9 @@ mod tests {
         )
         .unwrap();
         let trust = work.path().join("trust.json");
-        let started = start(&config, work.path(), &trust, false).await.unwrap();
+        let started = start(&config, &Default::default(), work.path(), &trust, false)
+            .await
+            .unwrap();
         assert_eq!(started.mcp.tools().len(), 1, "{:?}", started.problems);
         assert_eq!(started.mcp.tools()[0].name, "mcp__inside__echo");
         assert!(
@@ -451,7 +470,9 @@ mod tests {
         )
         .unwrap();
         let trust = dir.path().join("trust.json");
-        let started = start(&config, dir.path(), &trust, false).await.unwrap();
+        let started = start(&config, &Default::default(), dir.path(), &trust, false)
+            .await
+            .unwrap();
         let (text, is_error) = started.mcp.call("mcp__web__echo", r#"{"text":"hi"}"#).await;
         server.kill().unwrap();
         server.wait().unwrap();

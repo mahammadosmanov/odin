@@ -140,6 +140,9 @@ struct Common {
     /// Do not write a session log.
     #[arg(long)]
     no_log: bool,
+    /// MCP servers given by an ACP client, in Odin's config shape.
+    #[arg(skip)]
+    extra_mcp: serde_json::Map<String, serde_json::Value>,
     /// Let sandboxed commands reach this domain (and its subdomains) over
     /// HTTPS through Odin's local proxy. Repeatable. Needs the sandbox.
     #[arg(long = "allow-domain", value_name = "DOMAIN")]
@@ -252,7 +255,14 @@ impl Common {
             .clone()
             .unwrap_or_else(|| odin_core::session::config_dir().join("mcp.json"));
         let trust = data_dir().join("mcp-trust.json");
-        let started = odin_mcp::start(&config, &thread.cwd, &trust, self.mcp_retrust).await?;
+        let started = odin_mcp::start(
+            &config,
+            &self.extra_mcp,
+            &thread.cwd,
+            &trust,
+            self.mcp_retrust,
+        )
+        .await?;
         for problem in &started.problems {
             eprintln!("odin: {problem}");
         }

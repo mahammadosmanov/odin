@@ -63,6 +63,7 @@ pub async fn run(common: Common) -> Result<ExitCode, String> {
                     let cwd = PathBuf::from(message["params"]["cwd"].as_str().unwrap_or_default());
                     let mut common = common.clone();
                     common.cd = Some(cwd);
+                    common.extra_mcp = mcp_servers(&message["params"]["mcpServers"]);
                     match common.setup().await {
                         Ok(setup) => {
                             session(setup, id, &mut lines, &out).await;
@@ -254,6 +255,50 @@ fn tool_call(id: &str, name: &str, subject: &str, input: &str, status: &str) -> 
         "status": status,
         "rawInput": serde_json::from_str::<Value>(input).unwrap_or(json!({})),
     })
+}
+
+/// The client's MCP servers in Odin's config shape. ACP gives `env` and
+/// `headers` as `{name, value}` lists; Odin's names allow a-z, 0-9, -, _.
+/// ponytail: SSE servers (deprecated in ACP) are skipped.
+fn mcp_servers(list: &Value) -> serde_json::Map<String, Value> {
+    let pairs = |items: &Value| -> serde_json::Map<String, Value> {
+        items
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| Some((item["name"].as_str()?.to_owned(), item["value"].clone())))
+            .collect()
+    };
+    let mut servers = serde_json::Map::new();
+    for server in list.as_array().into_iter().flatten() {
+        let name: String = server["name"]
+            .as_str()
+            .unwrap_or("server")
+            .to_lowercase()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let config = match server["type"].as_str() {
+            None | Some("stdio") => json!({
+                "command": server["command"],
+                "args": server.get("args").filter(|args| args.is_array()).cloned().unwrap_or(json!([])),
+                "env": pairs(&server["env"])
+            }),
+            Some("http") => json!({"url": server["url"], "headers": pairs(&server["headers"])}),
+            Some(other) => {
+                eprintln!("odin acp: MCP server `{name}`: transport `{other}` is not supported");
+                continue;
+            }
+        };
+        servers.insert(name, config);
+    }
+    servers
 }
 
 /// The text of a prompt: text blocks as they are, links as their URIs.

@@ -567,7 +567,7 @@ fn serve_speaks_the_protocol_over_stdio() {
 
 #[test]
 fn acp_agent_runs_a_prompt_turn_with_a_permission_request() {
-    let (url, _) = serve(vec![
+    let (url, bodies) = serve(vec![
         message(
             &[(
                 "tool",
@@ -593,6 +593,7 @@ fn acp_agent_runs_a_prompt_turn_with_a_permission_request() {
             "off",
         ])
         .env("ANTHROPIC_API_KEY", "fake-key")
+        .env("XDG_DATA_HOME", work.path())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .spawn()
@@ -616,8 +617,12 @@ fn acp_agent_runs_a_prompt_turn_with_a_permission_request() {
     );
     let init = until(&|m| m["id"] == 1);
     assert_eq!(init["result"]["protocolVersion"], 1);
+    // The editor's MCP server joins the session (ACP stdio server shape).
+    let echo =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../odin-mcp/tests/echo_server.py");
     send(
-        serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": cwd, "mcpServers": []}}),
+        serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": cwd,
+        "mcpServers": [{"name": "Echo Tools", "command": "python3", "args": [echo], "env": []}]}}),
     );
     let session = until(&|m| m["id"] == 2)["result"]["sessionId"].clone();
     send(
@@ -641,6 +646,11 @@ fn acp_agent_runs_a_prompt_turn_with_a_permission_request() {
     );
     assert!(updates.contains(&"agent_message_chunk"), "{updates:?}");
     assert_eq!(std::fs::read_to_string(cwd.join("made.txt")).unwrap(), "ok");
+    let first: serde_json::Value = serde_json::from_str(&bodies.lock().unwrap()[0]).unwrap();
+    assert!(
+        first["tools"].to_string().contains("mcp__echo-tools__echo"),
+        "editor MCP tools are offered"
+    );
     drop(stdin);
     assert!(child.wait().unwrap().success());
 }
