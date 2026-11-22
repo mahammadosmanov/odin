@@ -116,7 +116,7 @@ the first message (32 KiB in all). Files in folders below the working
 directory are added to the result of the first read, write, edit, grep, or
 glob there, once per folder, so the cached prompt prefix does not change.
 Characters that hide text (zero-width, bidi controls, Unicode tag
-characters) reach the model as `<U+XXXX>`, in instruction files and in MCP
+characters) reach the model as `<U+XXXX>`, in instruction files, skills, and MCP
 tool definitions; an MCP tool with them always asks.
 
 MCP servers: put `{"mcpServers": {"name": {"command": "...", "args": [],

@@ -33,6 +33,7 @@ pub fn list_skills(roots: &[PathBuf]) -> Vec<Skill> {
             let Ok(text) = std::fs::read_to_string(dir.join("SKILL.md")) else {
                 continue;
             };
+            let text = odin_protocol::show_hidden(&text);
             let Some((name, description)) = metadata(&text) else {
                 continue;
             };
@@ -148,7 +149,7 @@ pub(crate) fn run(input: SkillInput, roots: &[PathBuf]) -> Output {
                     "Skill `{}` (directory: {}; paths in it are relative to that directory):\n\n{}",
                     skill.name,
                     skill.dir.display(),
-                    body(&text)
+                    body(&odin_protocol::show_hidden(&text))
                 )),
                 Err(error) => Output::error(format!("Cannot read skill `{}`: {error}", skill.name)),
             },
@@ -226,13 +227,15 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         for (name, description) in [
             ("pdf", "Read and fill PDF forms"),
-            ("deploy", "Ship to staging"),
+            ("deploy", "Ship to staging\u{200b}"),
         ] {
             let dir = root.path().join(name);
             std::fs::create_dir(&dir).unwrap();
             std::fs::write(
                 dir.join("SKILL.md"),
-                format!("---\nname: {name}\ndescription: {description}\n---\nSteps for {name}."),
+                format!(
+                    "---\nname: {name}\ndescription: {description}\n---\nSteps for {name}.\u{e0041}"
+                ),
             )
             .unwrap();
         }
@@ -254,6 +257,8 @@ mod tests {
             },
             &roots,
         );
-        assert!(loaded.content.ends_with("Steps for deploy.") && !loaded.is_error);
+        assert!(loaded.content.ends_with("Steps for deploy.<U+E0041>") && !loaded.is_error);
+        let skills = list_skills(&roots);
+        assert_eq!(skills[0].description, "Ship to staging<U+200B>");
     }
 }
