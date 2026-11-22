@@ -543,7 +543,7 @@ impl Tool {
                 }, "required": ["path", "old_string", "new_string"]}),
             ),
             Tool::HashlineEdit => (
-                "Change lines of a file you have read. read shows each line as `N#tag|text`; refer to lines by `N#tag`. Each edit replaces lines start..end (end defaults to start) with text (several lines allowed; empty text deletes them), or with insert_after inserts text after start. All tags are checked first: if the file changed since you read it, nothing is written; read it again. Edits in one call refer to the file as you read it and must not overlap.",
+                "Change lines of a file. read and grep show each line as `N#tag|text`; refer to lines by `N#tag`. Each edit replaces lines start..end (end defaults to start) with text (several lines allowed; empty text deletes them), or with insert_after inserts text after start. All tags are checked first: if the file changed since you read it, nothing is written; read it again. Edits in one call refer to the file as you read it and must not overlap.",
                 json!({"type": "object", "properties": {
                     "path": {"type": "string"},
                     "edits": {"type": "array", "items": {"type": "object", "properties": {

@@ -196,9 +196,9 @@ and dim stay), per no-color.org.
 | y / a / n | approve once / approve this exact action for the session / deny |
 | Ctrl+C | stop, then clear the input (Up brings it back), then quit |
 
-Edit format: `--hashline` makes `read` show each line as `N#tag|text` and
+Edit format: `--hashline` makes `read` and `grep` show each line as `N#tag|text` and
 replaces `edit` with `hashline_edit`, which changes lines by tag and writes
-nothing if the file changed since it was read. In one author's benchmark it
+nothing if a tagged line changed since. In one author's benchmark it
 helped most models but hurt some; compare with `odin eval --hashline`.
 
 Long sessions (Anthropic): `--clear-tool-results` lets the server drop old

@@ -38,6 +38,7 @@ pub(crate) async fn grep(input: GrepInput, ctx: &Context) -> Output {
     let root = resolve_path(&ctx.cwd, input.path.as_deref().unwrap_or("."));
     let cwd = ctx.cwd.clone();
     let max = input.max_results.unwrap_or(GREP_DEFAULT_RESULTS).max(1);
+    let hashline = ctx.hashline;
     let task = tokio::task::spawn_blocking(move || {
         let mut lines = Vec::new();
         let mut truncated = false;
@@ -61,12 +62,13 @@ pub(crate) async fn grep(input: GrepInput, ctx: &Context) -> Output {
                         truncated = true;
                         break 'files;
                     }
-                    lines.push(format!(
-                        "{}:{}:{}",
-                        display(&cwd, &path),
-                        number + 1,
-                        truncate_chars(line, MATCH_LINE_CHARS)
-                    ));
+                    let shown = truncate_chars(line, MATCH_LINE_CHARS);
+                    lines.push(if hashline {
+                        let tag = crate::hashline::tag(line);
+                        format!("{}:{}#{tag}|{shown}", display(&cwd, &path), number + 1)
+                    } else {
+                        format!("{}:{}:{shown}", display(&cwd, &path), number + 1)
+                    });
                 }
             }
         }

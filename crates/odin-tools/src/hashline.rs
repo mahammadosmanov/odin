@@ -1,4 +1,4 @@
-//! Hashline edits (opt-in): `read` tags each line `N#tag|`, where `tag` is
+//! Hashline edits (opt-in): `read` and `grep` tag each line `N#tag|`, where `tag` is
 //! a short hash of the line's text, and `hashline_edit` changes lines by
 //! those tags. A tag that no longer matches the file rejects the whole edit
 //! before anything is written. Format from Can Bölük's single-author
@@ -63,10 +63,9 @@ fn resolve(anchor: &str, lines: &[&str]) -> Result<usize, String> {
 }
 
 pub(crate) async fn run(input: Input, ctx: &Context) -> Output {
+    // The tags are the freshness check: they prove the model saw the lines
+    // it changes (from read or grep), so no earlier read is required.
     let path = resolve_path(&ctx.cwd, &input.path);
-    if let Err(message) = ctx.check_fresh(&path) {
-        return Output::error(message);
-    }
     let text = match tokio::fs::read_to_string(&path).await {
         Ok(text) => text,
         Err(error) => return Output::error(format!("Cannot read {}: {error}", input.path)),
@@ -145,13 +144,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn grep_shows_tags_that_edit_without_a_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().canonicalize().unwrap();
+        std::fs::write(dir.join("a.txt"), "keep\nfix me\n").unwrap();
+        let mut ctx = context(&dir);
+        ctx.hashline = true;
+        let found = crate::Tool::Grep
+            .run(r#"{"pattern": "fix"}"#, "c1", &ctx, None)
+            .await;
+        let anchor = format!("2#{}", tag("fix me"));
+        assert_eq!(found.content, format!("a.txt:{anchor}|fix me"));
+        let done = edit(
+            &ctx,
+            serde_json::json!([{"start": anchor, "text": "fixed"}]),
+        )
+        .await;
+        assert!(!done.is_error, "{}", done.content);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "keep\nfixed\n"
+        );
+    }
+
+    #[tokio::test]
     async fn edits_by_tag_and_rejects_stale_tags() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().canonicalize().unwrap();
         let path = dir.join("a.txt");
         std::fs::write(&path, "one\ntwo\nthree\n").unwrap();
         let ctx = context(&dir);
-        ctx.remember(&path);
         let t = |n: usize, line: &str| format!("{n}#{}", tag(line));
         let done = edit(
             &ctx,
