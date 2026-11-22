@@ -10,6 +10,7 @@ fn app() -> App {
             root: std::path::PathBuf::from("/nonexistent"),
             sandbox: true,
             price: Some([4.0, 20.0, 0.2]),
+            history_file: None,
         },
         60,
         24,
@@ -474,4 +475,24 @@ fn notifications_only_when_unfocused() {
     app.focused = false;
     app.on_event(done);
     assert_eq!(app.notify.as_deref(), Some("Odin finished the turn"));
+}
+
+#[test]
+fn prompts_are_kept_across_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("history.jsonl");
+    let make = || {
+        let mut app = app();
+        app.config.history_file = Some(file.clone());
+        app.editor = Editor::with_history(load_history(Some(&file)));
+        app
+    };
+    let mut first = make();
+    for c in "line one\nline two".chars() {
+        first.editor.insert(&c.to_string());
+    }
+    first.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let mut second = make();
+    second.on_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    assert_eq!(second.editor.text(), "line one\nline two");
 }

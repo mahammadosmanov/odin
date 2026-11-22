@@ -21,6 +21,14 @@ pub struct Editor {
 }
 
 impl Editor {
+    /// An empty editor that remembers these earlier prompts.
+    pub fn with_history(history: Vec<String>) -> Self {
+        Self {
+            history,
+            ..Self::default()
+        }
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }

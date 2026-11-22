@@ -500,6 +500,7 @@ async fn tui(common: Common) -> Result<ExitCode, String> {
         cwd: shown_cwd,
         root: cwd.clone(),
         sandbox,
+        history_file: data.as_ref().map(|dir| dir.join("history.jsonl")),
     };
     let logging = data.is_some();
     let new_thread = thread_maker(cwd, model, data, secret_vars, sandbox, proxy);

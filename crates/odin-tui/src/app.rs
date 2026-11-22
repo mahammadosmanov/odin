@@ -26,6 +26,24 @@ pub struct Config {
     /// Dollars per million tokens: input, output, cache read. Cache writes
     /// cost 1.25 × input.
     pub price: Option<[f64; 3]>,
+    /// Prompts are kept here across runs (one JSON string per line).
+    pub history_file: Option<std::path::PathBuf>,
+}
+
+/// At most this many saved prompts are loaded.
+const HISTORY_LIMIT: usize = 1000;
+
+fn load_history(path: Option<&std::path::Path>) -> Vec<String> {
+    let Some(text) = path.and_then(|path| std::fs::read_to_string(path).ok()) else {
+        return Vec::new();
+    };
+    let mut prompts: Vec<String> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let extra = prompts.len().saturating_sub(HISTORY_LIMIT);
+    prompts.drain(..extra);
+    prompts
 }
 
 const MODES: &[&str] = &["ask", "accept-edits", "read-only"];
@@ -165,8 +183,8 @@ impl App {
         );
         Self {
             mode: config.mode.clone(),
+            editor: Editor::with_history(load_history(config.history_file.as_deref())),
             config,
-            editor: Editor::default(),
             width,
             height,
             history: vec![header, format!("{DIM}/help for keys and commands{RESET}")],
@@ -511,6 +529,16 @@ impl App {
             return;
         }
         let text = self.editor.take();
+        if let Some(path) = &self.config.history_file {
+            use std::io::Write;
+            let line = serde_json::to_string(&text).expect("serializes");
+            // History is a convenience: a write error is not worth a message.
+            let _ = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .and_then(|mut file| writeln!(file, "{line}"));
+        }
         if self.command(&text) {
             return;
         }
