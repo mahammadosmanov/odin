@@ -109,6 +109,7 @@ impl Engine {
     ) -> Result<StopReason, Error> {
         let mut interrupt = std::pin::pin!(interrupt);
         thread.turns += 1;
+        thread.tools.begin_turn(thread.turns);
         let turn_id = thread.turns.to_string();
         client.event(Event::TurnStarted {
             turn_id: turn_id.clone(),
@@ -589,6 +590,12 @@ impl Thread {
         }
         thread.log = Some(log);
         Ok(thread)
+    }
+
+    /// Restores files changed by write and edit in the latest turn that
+    /// changed any; returns their paths.
+    pub fn undo(&self) -> std::io::Result<Vec<PathBuf>> {
+        self.tools.undo()
     }
 
     /// Runs shell commands in the OS sandbox (see `odin_tools::Context`).

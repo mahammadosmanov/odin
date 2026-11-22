@@ -581,3 +581,49 @@ async fn allow_for_session_and_live_mode_changes() {
     assert!(results(&sent[3])[0].1.contains("read-only"));
     assert!(!s.cwd.join("x.txt").exists());
 }
+
+#[tokio::test]
+async fn undo_restores_files_and_tells_the_model() {
+    use odin_protocol::Op;
+    let s = setup();
+    std::fs::write(s.cwd.join("a.txt"), "old\n").unwrap();
+    let engine = engine(
+        vec![
+            calls(&[("w1", "write", json!({"path": "b.txt", "content": "new"}))]),
+            Response::text("wrote it"),
+            Response::text("ok"),
+        ],
+        &s.cwd,
+        Mode::Full,
+        &[],
+    );
+    let thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    serve_with(&engine, thread, |ops, mut events| async move {
+        ops.send(Op::Send {
+            text: "make b".into(),
+        })
+        .unwrap();
+        until(&mut events, turn_end).await;
+        ops.send(Op::Undo).unwrap();
+        let seen = until(&mut events, |event| matches!(event, Event::Notice { .. })).await;
+        assert_eq!(
+            seen.last(),
+            Some(&Event::Notice {
+                message: "Restored b.txt.".into()
+            })
+        );
+        ops.send(Op::Send {
+            text: "next".into(),
+        })
+        .unwrap();
+        until(&mut events, turn_end).await;
+    })
+    .await;
+    assert!(!s.cwd.join("b.txt").exists());
+    let last = requests(&engine).pop().unwrap();
+    let text = last.last().unwrap().text();
+    assert!(
+        text.starts_with("[The user undid your last file changes") && text.ends_with("\n\nnext"),
+        "{text}"
+    );
+}

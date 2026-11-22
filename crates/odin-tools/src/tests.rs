@@ -341,3 +341,50 @@ fn secret_names() {
         assert!(!is_secret_name(name), "{name}");
     }
 }
+
+#[tokio::test]
+async fn undo_restores_the_last_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::new(dir.path().to_owned(), dir.path().join("spill"));
+    let run = |tool: Tool, input: serde_json::Value| {
+        let ctx = &ctx;
+        async move { tool.run(&input.to_string(), "c", ctx, None).await }
+    };
+    std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+    ctx.begin_turn(1);
+    run(Tool::Read, serde_json::json!({"path": "a.txt"})).await;
+    run(
+        Tool::Edit,
+        serde_json::json!({"path": "a.txt", "old_string": "one", "new_string": "two"}),
+    )
+    .await;
+    ctx.begin_turn(2);
+    run(
+        Tool::Edit,
+        serde_json::json!({"path": "a.txt", "old_string": "two", "new_string": "three"}),
+    )
+    .await;
+    run(
+        Tool::Edit,
+        serde_json::json!({"path": "a.txt", "old_string": "three", "new_string": "four"}),
+    )
+    .await;
+    run(
+        Tool::Write,
+        serde_json::json!({"path": "new.txt", "content": "x"}),
+    )
+    .await;
+    let restored = ctx.undo().unwrap();
+    assert_eq!(restored.len(), 2);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("a.txt")).unwrap(),
+        "two\n"
+    );
+    assert!(!dir.path().join("new.txt").exists());
+    ctx.undo().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("a.txt")).unwrap(),
+        "one\n"
+    );
+    assert!(ctx.undo().unwrap().is_empty());
+}

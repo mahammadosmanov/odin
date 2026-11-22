@@ -220,6 +220,10 @@ pub enum Event {
     Usage {
         usage: Usage,
     },
+    /// Information for the user, not part of a turn.
+    Notice {
+        message: String,
+    },
     /// The turn waits for an [`Op::Approve`] with this call id.
     ApprovalRequested {
         request: ApprovalRequest,
@@ -272,6 +276,9 @@ pub enum Op {
     SetMode { mode: String },
     /// Starts a new thread (only between turns).
     NewThread,
+    /// Restores files that write and edit changed in the latest turn that
+    /// changed any (only between turns). Shell commands are not undone.
+    Undo,
 }
 
 #[cfg(test)]

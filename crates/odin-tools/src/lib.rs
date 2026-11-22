@@ -40,7 +40,22 @@ pub struct Context {
     /// out with `outside_sandbox`, which the guard sends for approval.
     pub sandbox: bool,
     seen: Mutex<HashMap<PathBuf, Stamp>>,
+    /// File contents before write/edit changed them, per turn, for undo.
+    journal: Mutex<Vec<Change>>,
+    turn: std::sync::atomic::AtomicU64,
 }
+
+/// A file as it was before the first change in a turn (`None`: it did not
+/// exist).
+#[derive(Debug)]
+struct Change {
+    turn: u64,
+    path: PathBuf,
+    before: Option<Vec<u8>>,
+}
+
+/// Files larger than this are not kept for undo.
+const UNDO_LIMIT: u64 = 10 * 1024 * 1024;
 
 /// Directories inside a workspace that hold history or agent settings.
 /// Changes to them always need approval; the sandbox blocks writes there.
@@ -111,7 +126,72 @@ impl Context {
             scrub_env: Vec::new(),
             sandbox: false,
             seen: Mutex::default(),
+            journal: Mutex::default(),
+            turn: Default::default(),
         }
+    }
+
+    /// Starts a new undo step; write and edit record files under it.
+    pub fn begin_turn(&self, turn: u64) {
+        self.turn.store(turn, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Keeps a file's content before its first change in this turn.
+    fn record(&self, path: &Path) {
+        let turn = self.turn.load(std::sync::atomic::Ordering::Relaxed);
+        let mut journal = self
+            .journal
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if journal
+            .iter()
+            .any(|change| change.turn == turn && change.path == path)
+        {
+            return;
+        }
+        let before = match std::fs::metadata(path) {
+            Ok(meta) if meta.len() > UNDO_LIMIT => return,
+            Ok(_) => std::fs::read(path).ok(),
+            Err(_) => None,
+        };
+        journal.push(Change {
+            turn,
+            path: path.to_owned(),
+            before,
+        });
+    }
+
+    /// Restores the files that write and edit changed in the latest turn
+    /// that changed any, and returns their paths. Shell commands are not
+    /// covered.
+    pub fn undo(&self) -> std::io::Result<Vec<PathBuf>> {
+        let mut journal = self
+            .journal
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let Some(turn) = journal.last().map(|change| change.turn) else {
+            return Ok(Vec::new());
+        };
+        let mut restored = Vec::new();
+        while journal.last().is_some_and(|change| change.turn == turn) {
+            let change = journal.pop().expect("checked");
+            match &change.before {
+                Some(bytes) => std::fs::write(&change.path, bytes)?,
+                None => match std::fs::remove_file(&change.path) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(error);
+                    }
+                    _ => {}
+                },
+            }
+            self.seen
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remove(&change.path);
+            restored.push(change.path);
+        }
+        restored.reverse();
+        Ok(restored)
     }
 
     fn remember(&self, path: &Path) {
@@ -509,6 +589,7 @@ async fn write(input: WriteInput, ctx: &Context) -> Output {
     {
         return Output::error(format!("Cannot create {}: {error}", parent.display()));
     }
+    ctx.record(&path);
     if let Err(error) = tokio::fs::write(&path, &input.content).await {
         return Output::error(format!("Cannot write {}: {error}", input.path));
     }
@@ -561,6 +642,7 @@ async fn edit(input: EditInput, ctx: &Context) -> Output {
             ));
         }
     };
+    ctx.record(&path);
     if let Err(error) = tokio::fs::write(&path, &updated).await {
         return Output::error(format!("Cannot write {}: {error}", input.path));
     }

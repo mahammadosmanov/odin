@@ -21,6 +21,8 @@ pub async fn serve(
 ) {
     let shared = Arc::new(Mutex::new(Shared::default()));
     let mut queue: VecDeque<String> = VecDeque::new();
+    // Told to the model with the next message (after an undo).
+    let mut note: Option<String> = None;
     let say = |event| {
         let _ = events.send(event);
     };
@@ -53,11 +55,48 @@ pub async fn serve(
                     set_mode(engine, &mode, &say);
                     continue;
                 }
+                Some(Op::Undo) => {
+                    match thread.undo() {
+                        Ok(paths) if paths.is_empty() => say(Event::Notice {
+                            message: "Nothing to undo.".into(),
+                        }),
+                        Ok(paths) => {
+                            let list: Vec<String> = paths
+                                .iter()
+                                .map(|path| {
+                                    path.strip_prefix(&thread.cwd)
+                                        .unwrap_or(path)
+                                        .display()
+                                        .to_string()
+                                })
+                                .collect();
+                            say(Event::Notice {
+                                message: format!("Restored {}.", list.join(", ")),
+                            });
+                            let line = format!(
+                                "[The user undid your last file changes; these files are back to their earlier content: {}.]",
+                                list.join(", ")
+                            );
+                            note = Some(match note.take() {
+                                Some(earlier) => format!("{earlier}\n{line}"),
+                                None => line,
+                            });
+                        }
+                        Err(error) => say(Event::Error {
+                            message: format!("undo failed: {error}"),
+                        }),
+                    }
+                    continue;
+                }
                 // Nothing to stop or answer between turns.
                 Some(Op::Interrupt | Op::Approve { .. }) => continue,
             },
         };
 
+        let text = match note.take() {
+            Some(note) => format!("{note}\n\n{text}"),
+            None => text,
+        };
         let (stop, stopped) = oneshot::channel::<()>();
         let mut stop = Some(stop);
         let interrupt = async {
@@ -91,7 +130,7 @@ pub async fn serve(
                         }
                     }
                     Some(Op::SetMode { mode }) => set_mode(engine, &mode, &say),
-                    Some(Op::NewThread) => say(Event::Error {
+                    Some(Op::NewThread | Op::Undo) => say(Event::Error {
                         message: "a turn is running; interrupt it first".into(),
                     }),
                 },
