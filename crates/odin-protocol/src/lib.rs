@@ -317,6 +317,9 @@ pub enum Op {
     Aside { question: String },
     /// Report what the next request holds, by part (a notice).
     Context,
+    /// Write the conversation as plain text to `path` (relative paths are
+    /// in the thread's directory; an existing file is not replaced).
+    Export { path: String },
     /// Removes the last turn from the conversation and restores the files
     /// it changed with write and edit (only between turns).
     Rewind,

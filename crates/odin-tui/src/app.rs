@@ -62,7 +62,7 @@ const SPINNER: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧
 const PREVIEW_LINES: usize = 12;
 /// Slash commands, for completion while typing `/name`.
 const COMMANDS: &[&str] = &[
-    "help", "mode", "new", "undo", "rewind", "context", "btw", "mimir", "compact", "quit",
+    "help", "mode", "new", "undo", "rewind", "context", "export", "btw", "mimir", "compact", "quit",
 ];
 /// Two Esc presses this close together rewind the last turn.
 const DOUBLE_ESC: std::time::Duration = std::time::Duration::from_millis(800);
@@ -99,7 +99,7 @@ const HELP: &[&str] = &[
     "shift+tab cycle mode (ask → accept-edits → read-only) · ctrl+c clear, then quit",
     "!command runs your own shell command; the agent sees its output with your next message",
     "approvals: y allow once · a allow this exact action for the session · n deny",
-    "/mode [name] · /new (new session) · /undo (restore files from the last change) · /rewind (drop the last turn and its file changes) · /context (what fills the context) · /btw <question> (side question; the answer is not kept) · /mimir <question> (second opinion from --oracle-model) · /compact (continue from a summary) · /help · /quit",
+    "/mode [name] · /new (new session) · /undo (restore files from the last change) · /rewind (drop the last turn and its file changes) · /context (what fills the context) · /export [file] (conversation as text) · /btw <question> (side question; the answer is not kept) · /mimir <question> (second opinion from --oracle-model) · /compact (continue from a summary) · /help · /quit",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -719,6 +719,14 @@ impl App {
                 });
             }
             "context" => self.ops.push(Op::Context),
+            "export" => {
+                let path = if argument.is_empty() {
+                    format!("odin-{}.txt", self.thread_id)
+                } else {
+                    argument.to_owned()
+                };
+                self.ops.push(Op::Export { path });
+            }
             "btw" if argument.is_empty() => self.note(WARN, "Usage: /btw <question>"),
             "btw" if self.running() => self.note(WARN, "A turn is running. Press esc first."),
             "btw" => {

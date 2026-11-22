@@ -110,6 +110,28 @@ pub async fn serve(
                     });
                     continue;
                 }
+                Some(Op::Export { path }) => {
+                    let path = thread.cwd.join(path);
+                    let written = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&path)
+                        .and_then(|mut file| {
+                            std::io::Write::write_all(
+                                &mut file,
+                                crate::mimir::transcript(&thread.messages).as_bytes(),
+                            )
+                        });
+                    say(match written {
+                        Ok(()) => Event::Notice {
+                            message: format!("Wrote the conversation to {}.", path.display()),
+                        },
+                        Err(error) => Event::Error {
+                            message: format!("export {}: {error}", path.display()),
+                        },
+                    });
+                    continue;
+                }
                 Some(Op::Context) => {
                     say(Event::Notice {
                         message: engine.context_report(&thread),
@@ -268,6 +290,7 @@ pub async fn serve(
                             | Op::Consult { .. }
                             | Op::Aside { .. }
                             | Op::Context
+                            | Op::Export { .. }
                             | Op::Shell { .. },
                         ) => say(Event::Error {
                             message: "a turn is running; interrupt it first".into(),

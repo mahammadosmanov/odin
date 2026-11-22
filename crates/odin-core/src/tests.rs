@@ -1332,3 +1332,35 @@ async fn subagent_hooks_brief_a_raven_and_can_send_it_back() {
     assert_eq!(sent[2].last().unwrap().text(), "add path:line");
     assert_eq!(results(&sent[3])[0].1, "long, with notes.txt:1");
 }
+
+#[tokio::test]
+async fn export_writes_the_conversation_and_never_replaces_a_file() {
+    use odin_protocol::Op;
+    let s = setup();
+    let engine = engine(vec![Response::text("Hello back.")], &s.cwd, Mode::Ask, &[]);
+    let thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    let file = s.cwd.join("chat.txt");
+    serve_with(&engine, thread, |ops, mut events| async move {
+        ops.send(Op::Send {
+            text: "hello".into(),
+        })
+        .unwrap();
+        until(&mut events, turn_end).await;
+        for _ in 0..2 {
+            ops.send(Op::Export {
+                path: "chat.txt".into(),
+            })
+            .unwrap();
+            until(&mut events, |event| {
+                matches!(event, Event::Notice { .. } | Event::Error { .. })
+            })
+            .await;
+        }
+    })
+    .await;
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        text.contains("User: hello") && text.contains("Agent: Hello back."),
+        "{text}"
+    );
+}

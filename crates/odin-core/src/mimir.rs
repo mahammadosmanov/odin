@@ -39,7 +39,7 @@ impl Engine {
 }
 
 /// The conversation as text: messages, tool calls, and cut tool results.
-fn transcript(messages: &[Message]) -> String {
+pub(crate) fn transcript(messages: &[Message]) -> String {
     let mut out = String::new();
     for message in messages {
         let who = match message.role {
