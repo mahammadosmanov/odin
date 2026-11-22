@@ -18,6 +18,10 @@ ANTHROPIC_API_KEY=... target/release/odin
 
 - `odin` starts the terminal UI in the current directory.
 - `odin exec "prompt"` runs one turn without a UI (`--json` for events).
+- `odin serve` runs the engine for another program: one JSON op per line
+  on stdin (`{"op": "send", "text": "..."}`, `interrupt`, `approve`
+  with `call_id` and `answer`, `set_mode`, `new_thread`, `compact`, `undo`),
+  one JSON event per line on stdout. Types: `crates/odin-protocol/src/lib.rs`.
 - `odin --continue` resumes the newest session in this directory;
   `odin --resume <id>` resumes a given one; `odin --resume` alone shows a
   numbered list to pick from; `odin sessions` lists them.

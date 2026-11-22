@@ -515,3 +515,52 @@ fn web_tools_are_offered_and_paused_turns_resume() {
     );
     assert_eq!(last["content"][1]["type"], "web_search_tool_result");
 }
+
+#[test]
+fn serve_speaks_the_protocol_over_stdio() {
+    let (url, _) = serve(vec![message(
+        &[("text", "Hello there.".into())],
+        "end_turn",
+    )]);
+    let work = tempfile::tempdir().unwrap();
+    let mut child = odin()
+        .args([
+            "serve",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "-C",
+        ])
+        .arg(work.path())
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut next = |kind: &str| -> serde_json::Value {
+        loop {
+            let line = lines.next().expect("an event").unwrap();
+            let event: serde_json::Value = serde_json::from_str(&line).unwrap();
+            if event["event"] == kind {
+                return event;
+            }
+        }
+    };
+    next("thread_started");
+    writeln!(stdin, r#"{{"op": "send", "text": "hi"}}"#).unwrap();
+    let done = next("turn_completed");
+    assert_eq!(done["stop"], "end_turn");
+    writeln!(stdin, "not json").unwrap();
+    assert!(
+        next("error")["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("bad op")
+    );
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}

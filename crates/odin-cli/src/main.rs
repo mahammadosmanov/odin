@@ -36,6 +36,10 @@ enum Command {
     /// Run eval tasks several times and report pass rates. A task is a
     /// folder with task.json ({"prompt", "check"}) and an optional repo/.
     Eval(Box<EvalArgs>),
+    /// Serve the engine protocol over stdio for another program: one JSON
+    /// op per line on stdin, one JSON event per line on stdout. Closing
+    /// stdin interrupts a running turn and ends the session.
+    Serve(Box<Common>),
     /// List recent sessions.
     Sessions {
         /// How many to show.
@@ -292,6 +296,7 @@ fn main() -> ExitCode {
         None => runtime.block_on(tui(cli.common)),
         Some(Command::Exec(args)) => runtime.block_on(exec(*args)),
         Some(Command::Eval(args)) => runtime.block_on(eval_command(*args)),
+        Some(Command::Serve(common)) => runtime.block_on(serve_stdio(*common)),
         Some(Command::Sessions { limit }) => sessions(limit),
     };
     match result {
@@ -301,6 +306,82 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Makes the threads for `/new` and compaction, set up like the first.
+fn thread_maker(
+    cwd: PathBuf,
+    model: String,
+    data: Option<PathBuf>,
+    secret_vars: Vec<String>,
+    sandbox: bool,
+    proxy: Option<u16>,
+) -> impl FnMut(Option<(&str, &str)>) -> Result<Thread, odin_core::Error> {
+    move |handoff| {
+        let mut thread = match handoff {
+            Some((from, summary)) => {
+                Thread::handoff(cwd.clone(), &model, data.as_deref(), from, summary)?
+            }
+            None => Thread::new(cwd.clone(), &model, data.as_deref())?,
+        };
+        thread.scrub_env(secret_vars.clone());
+        thread.set_sandbox(sandbox);
+        thread.set_proxy(proxy);
+        Ok(thread)
+    }
+}
+
+/// `odin serve`: the protocol server on stdin and stdout.
+async fn serve_stdio(common: Common) -> Result<ExitCode, String> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let Setup {
+        sandbox,
+        proxy,
+        engine,
+        thread,
+        cwd,
+        data,
+        secret_vars,
+    } = common.setup().await?;
+    let model = engine.provider().model().to_owned();
+    let new_thread = thread_maker(cwd, model, data, secret_vars, sandbox, proxy);
+    let (ops_tx, ops_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
+    let errors = events_tx.clone();
+    let read = async move {
+        let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            if line.trim().is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<odin_protocol::Op>(&line) {
+                Ok(op) => {
+                    let _ = ops_tx.send(op);
+                }
+                Err(error) => {
+                    let _ = errors.send(Event::Error {
+                        message: format!("bad op: {error}"),
+                    });
+                }
+            }
+        }
+        // Dropping the sender (and this clone) ends the session.
+        drop(errors);
+    };
+    let write = async move {
+        let mut stdout = tokio::io::stdout();
+        while let Some(event) = events_rx.recv().await {
+            let mut line = serde_json::to_string(&event).expect("serializes");
+            line.push('\n');
+            if stdout.write_all(line.as_bytes()).await.is_err() {
+                break;
+            }
+            let _ = stdout.flush().await;
+        }
+    };
+    let server = odin_core::serve(&engine, thread, new_thread, ops_rx, events_tx);
+    tokio::join!(server, read, write);
+    Ok(ExitCode::SUCCESS)
 }
 
 /// The terminal UI: the engine and the UI run on one thread and talk
@@ -335,25 +416,15 @@ async fn tui(common: Common) -> Result<ExitCode, String> {
         root: cwd.clone(),
         sandbox,
     };
-    let new_thread = |handoff: Option<(&str, &str)>| {
-        let mut thread = match handoff {
-            Some((from, summary)) => {
-                Thread::handoff(cwd.clone(), &model, data.as_deref(), from, summary)?
-            }
-            None => Thread::new(cwd.clone(), &model, data.as_deref())?,
-        };
-        thread.scrub_env(secret_vars.clone());
-        thread.set_sandbox(sandbox);
-        thread.set_proxy(proxy);
-        Ok(thread)
-    };
+    let logging = data.is_some();
+    let new_thread = thread_maker(cwd, model, data, secret_vars, sandbox, proxy);
     let (ops_tx, ops_rx) = tokio::sync::mpsc::unbounded_channel();
     let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
     let server = odin_core::serve(&engine, thread, new_thread, ops_rx, events_tx);
     let ui = odin_tui::run(config, ops_tx, events_rx);
     let ((), result) = tokio::join!(server, ui);
     let exit = result.map_err(|error| format!("terminal: {error}"))?;
-    if data.is_some() && !exit.thread_id.is_empty() {
+    if logging && !exit.thread_id.is_empty() {
         println!("Resume this session: odin --resume {}", exit.thread_id);
     }
     Ok(ExitCode::SUCCESS)
