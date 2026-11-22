@@ -17,10 +17,13 @@ model call and no cost.
 
 Every check here fails on the untouched repo and passes with a correct
 solution (checked 2026-11-22 with reference solutions; for
-`find-unused-function` a wrong answer also fails). These ten tasks are a
+`find-unused-function` a wrong answer also fails; for `follow-folder-rules`
+a solution that ignores `shop/AGENTS.md` also fails). These eleven tasks are a
 smoke baseline, not a benchmark: bug fixes in one or several files
 (`fix-fizzbuzz`, `fix-pagination`, `fix-shared-helper`), new behavior
 (`add-slugify`, `add-cli-flag`, `add-validation`), renames
 (`rename-function`, `rename-config-key`), a shell script
-(`fix-shell-script`), and a read-only question (`find-unused-function`).
+(`fix-shell-script`), a read-only question (`find-unused-function`), and
+rules from a subfolder `AGENTS.md` that only reach the model through tool
+results (`follow-folder-rules`).
 Real runs call the model and cost money.
