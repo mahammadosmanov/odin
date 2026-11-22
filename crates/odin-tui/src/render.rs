@@ -299,7 +299,10 @@ pub fn width_of(text: &str) -> usize {
 /// removes terminal escape sequences and control characters, which could
 /// otherwise move the cursor, change the title, or write the clipboard, and
 /// shows bidirectional-override characters, which can make a command look
-/// different from what runs. Tabs become spaces (4-column stops).
+/// different from what runs, and invisible characters (zero-width spaces,
+/// word joiners, byte-order marks, Unicode tag characters) that can hide
+/// text from you but not from a model. Zero-width joiners stay: emoji and
+/// some scripts need them. Tabs become spaces (4-column stops).
 pub fn clean(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut column = 0;
@@ -334,9 +337,17 @@ pub fn clean(text: &str) -> String {
                 }
                 _ => {}
             },
-            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' => {
-                out.push_str(&format!("<U+{:04X}>", u32::from(c)));
-                column += 8;
+            '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{200b}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{feff}'
+            | '\u{e0000}'..='\u{e007f}' => {
+                let shown = format!("<U+{:04X}>", u32::from(c));
+                column += shown.len();
+                out.push_str(&shown);
             }
             c if c.is_control() => {}
             c => {
@@ -473,6 +484,9 @@ mod tests {
         assert_eq!(clean("x\r\ny\u{7}"), "x\ny");
         assert_eq!(clean("\tab\tc"), "    ab  c");
         assert_eq!(clean("ls \u{202e}txt.exe"), "ls <U+202E>txt.exe");
+        assert_eq!(clean("a\u{200b}b\u{feff}"), "a<U+200B>b<U+FEFF>");
+        assert_eq!(clean("hi\u{e0041}"), "hi<U+E0041>");
+        assert_eq!(clean("👩\u{200d}💻"), "👩\u{200d}💻");
     }
 
     #[test]
