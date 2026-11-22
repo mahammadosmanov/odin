@@ -64,12 +64,14 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 - Code layout (2026-11-22): odin-cli split into ui.rs, text.rs,
   diagnostics.rs; odin-core Thread in thread.rs; TUI slash commands in
   app/commands.rs. Up takes back queued text (`Op::Unqueue`).
+  `odin run` recipes; after a turn with shell commands in a git repo, a
+  notice lists changed files (snapshot before the first shell command).
 - Workspace: `main`, local only. Crates: odin-protocol, odin-llm,
   odin-tools, odin-core, odin-mcp, odin-tui, odin-cli.
 
 ## Verification evidence
 
-- 2026-11-22, after commit 0e66fb4: `cargo fmt --check` OK; `cargo clippy
+- 2026-11-22, after commit b88b194: `cargo fmt --check` OK; `cargo clippy
   --all-targets -- -D warnings` OK; `cargo test` 178 passed. macOS arm64.
   Budgets (2026-11-22, commit f6f6065): binary 12.0 MB, `--version`
   3.9 ms best of 10, peak memory 7.5 MB (budgets 30 MB, 10 ms, 10 MB). Under load average 8 earlier the
