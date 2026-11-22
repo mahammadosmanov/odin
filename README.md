@@ -196,6 +196,11 @@ and dim stay), per no-color.org.
 | y / a / n | approve once / approve this exact action for the session / deny |
 | Ctrl+C | stop, then clear the input (Up brings it back), then quit |
 
+`edit` needs an exact match; when there is none, it accepts the one place
+where the lines match apart from trailing spaces and one shared extra
+indent, and indents the new text the same way (Aider's tolerant matching,
+narrowed; the tool result says so).
+
 Edit format: `--hashline` makes `read` and `grep` show each line as `N#tag|text` and
 replaces `edit` with `hashline_edit`, which changes lines by tag and writes
 nothing if a tagged line changed since. In one author's benchmark it

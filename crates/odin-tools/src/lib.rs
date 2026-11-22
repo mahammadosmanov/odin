@@ -928,7 +928,14 @@ async fn edit(input: EditInput, ctx: &Context) -> Output {
         Err(error) => return Output::error(format!("Cannot read {}: {error}", input.path)),
     };
     let count = text.matches(&input.old_string).count();
+    let mut loose = false;
     let updated = match count {
+        0 if !input.replace_all
+            && let Some(updated) = loose_replace(&text, &input.old_string, &input.new_string) =>
+        {
+            loose = true;
+            updated
+        }
         0 => {
             return Output::error(format!(
                 "old_string was not found in {}. Check whitespace and indentation, or read the file again.",
@@ -949,11 +956,88 @@ async fn edit(input: EditInput, ctx: &Context) -> Output {
         return Output::error(format!("Cannot write {}: {error}", input.path));
     }
     ctx.remember(&path);
+    if loose {
+        return Output::ok(format!(
+            "Edited {} (1 replacement; old_string matched only after ignoring trailing spaces and a shared indent, which new_string was given too).",
+            display(&ctx.cwd, &path)
+        ));
+    }
     Output::ok(format!(
         "Edited {} ({count} replacement{}).",
         display(&ctx.cwd, &path),
         if count == 1 { "" } else { "s" }
     ))
+}
+
+/// Aider's flexible matching, narrowly (notes
+/// `harness_engineering_principles.md` §3.2: without it, 9x more edit
+/// errors): when `old` is not in `text` exactly, finds the one place where
+/// its lines match apart from trailing spaces and one extra indent shared by
+/// every non-blank line, and replaces it with `new` indented the same way.
+/// `None` if there is no such place or more than one.
+fn loose_replace(text: &str, old: &str, new: &str) -> Option<String> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let want: Vec<&str> = old.trim_end_matches('\n').split('\n').collect();
+    if want.iter().all(|line| line.trim().is_empty()) || want.len() > lines.len() {
+        return None;
+    }
+    let mut found = None;
+    for start in 0..=lines.len() - want.len() {
+        if let Some(extra) = shared_indent(&lines[start..start + want.len()], &want) {
+            if found.is_some() {
+                return None; // Ambiguous: keep the exact-match error.
+            }
+            found = Some((start, extra));
+        }
+    }
+    let (start, extra) = found?;
+    let crlf = if lines[start].ends_with('\r') {
+        "\r"
+    } else {
+        ""
+    };
+    let mut out: Vec<String> = lines[..start]
+        .iter()
+        .map(|line| (*line).to_owned())
+        .collect();
+    for line in new.trim_end_matches('\n').split('\n') {
+        let line = line.trim_end_matches('\r');
+        out.push(if line.trim().is_empty() {
+            format!("{line}{crlf}")
+        } else {
+            format!("{extra}{line}{crlf}")
+        });
+    }
+    out.extend(
+        lines[start + want.len()..]
+            .iter()
+            .map(|line| (*line).to_owned()),
+    );
+    Some(out.join("\n"))
+}
+
+/// The indent that `have` adds to every non-blank line of `want`, if their
+/// text (without trailing spaces) is the same.
+fn shared_indent(have: &[&str], want: &[&str]) -> Option<String> {
+    let mut extra: Option<&str> = None;
+    for (have, want) in have.iter().zip(want) {
+        let (have, want) = (have.trim_end(), want.trim_end());
+        if have.trim().is_empty() && want.trim().is_empty() {
+            continue;
+        }
+        if have.trim_start() != want.trim_start() {
+            return None;
+        }
+        let have_indent = &have[..have.len() - have.trim_start().len()];
+        let want_indent = &want[..want.len() - want.trim_start().len()];
+        let this = have_indent.strip_suffix(want_indent)?;
+        match extra {
+            None => extra = Some(this),
+            Some(earlier) if earlier == this => {}
+            Some(_) => return None,
+        }
+    }
+    Some(extra.unwrap_or_default().to_owned())
 }
 
 #[derive(Deserialize)]

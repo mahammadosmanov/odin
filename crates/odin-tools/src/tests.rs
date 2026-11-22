@@ -480,3 +480,31 @@ fn bwrap_arguments_isolate_the_network_and_keep_protected_folders_read_only() {
     assert!(git > at("--bind"));
     assert_eq!(args.last().unwrap(), "--");
 }
+
+#[test]
+fn loose_replace_handles_indent_and_trailing_spaces_only() {
+    // The model dropped the file's 4-space indent and a trailing space.
+    let text = "fn main() {\n    let x = 1; \n    if x > 0 {\n        go();\n    }\n}\n";
+    let updated = loose_replace(
+        text,
+        "let x = 1;\nif x > 0 {\n    go();\n}",
+        "let x = 2;\nif x > 1 {\n    go();\n}",
+    )
+    .unwrap();
+    assert_eq!(
+        updated,
+        "fn main() {\n    let x = 2;\n    if x > 1 {\n        go();\n    }\n}\n"
+    );
+    // CRLF files keep CRLF.
+    let crlf = "a\r\n  b\r\nc\r\n";
+    assert_eq!(
+        loose_replace(crlf, "b", "B\nB2").unwrap(),
+        "a\r\n  B\r\n  B2\r\nc\r\n"
+    );
+    // Different text, uneven indent shifts, or two places: no match.
+    assert_eq!(loose_replace(text, "let x = 3;", "y"), None);
+    assert_eq!(loose_replace("  a\n    b\n", "a\nb", "z"), None);
+    assert_eq!(loose_replace("  a\n  a\n", "a", "z"), None);
+    // A fragment of a line is never matched loosely.
+    assert_eq!(loose_replace("    let x = 1;\n", "x =  1", "x = 2"), None);
+}
