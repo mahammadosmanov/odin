@@ -18,6 +18,8 @@ ANTHROPIC_API_KEY=... target/release/odin
 
 - `odin` starts the terminal UI in the current directory.
 - `odin exec "prompt"` runs one turn without a UI (`--json` for events).
+  Exit codes: 0 answered, 1 error, 3 stopped before a final answer (for
+  example a step or token limit), 130 interrupted.
 - `odin doctor` checks the setup (provider, sandbox, settings, hooks, MCP
   servers, skills, instruction files, data directory, git) without calling a
   model; run it first.
