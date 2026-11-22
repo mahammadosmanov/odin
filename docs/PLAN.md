@@ -277,7 +277,11 @@ model call used 85% of the context window: the model writes a handoff
 summary (the request extends the old thread, so it reads from the cache),
 and a new thread starts with the preamble plus the summary. No log is
 edited. Steps 1–2 wait for the provider rules on edited history
-(preserved thinking) to be tested with a real key.
+(preserved thinking) to be tested with a real key. Anthropic's on-demand
+server compaction (beta `compact-2026-09-04`) is researched and planned as
+an opt-in step 2 with handoff as the fallback [Notes:
+anthropic_api_constraints, server-side compaction]; not built, because the
+streaming payload and failure paths need one real run to verify.
 
 ### 4.8 Heimdall — permissions and sandbox
 

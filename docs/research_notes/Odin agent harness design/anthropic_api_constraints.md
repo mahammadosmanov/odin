@@ -94,3 +94,18 @@ Cite as "claude-api skill: <file>".
 - Model metadata (context window, output cap) should come from the provider's
   models endpoint or a pinned registry, not hard-coded constants.
 - Tool scheduler: parallel-safe tools run concurrently; results return in one message.
+
+## Server-side compaction (fetched 2026-11-22)
+
+Sources: https://platform.claude.com/docs/en/build-with-claude/compaction.md (overview),
+https://platform.claude.com/docs/en/build-with-claude/compaction-on-demand.md (verbatim to about 39,900 of 49,379 characters),
+https://platform.claude.com/docs/en/build-with-claude/compaction-threshold.md (verbatim to about 39,900 of 126,439 characters). [doc]
+
+- Two APIs. On-demand: beta `compact-2026-09-04`, top-level `"compaction": {"type": "summarize"}` (optional `instructions`, up to 16,384 characters, replaces the prompt). Threshold: beta `compact-2026-01-12`, `context_management.edits: [{"type": "compact_20260112", "trigger": {"type": "input_tokens", "value": 150000}, "pause_after_compaction": false, "instructions": null}]`; trigger minimum 50,000. The two cannot be combined on one request.
+- On-demand response: content is one block `{"type": "compaction", "content": "...", "signature": "..."}`, `stop_reason: "compaction"`, top-level usage 0, real usage in `usage.iterations` (`{"type": "compaction", ...}`).
+- On-demand streaming (verbatim): the block arrives whole in one `content_block_start`, then `content_block_stop`; no deltas. Raw SSE text: not on the read part.
+- Sending back (on-demand, verbatim): keep the block unchanged (signature); put it first (its own assistant message, or first block of the first message); remove exactly the summarized messages (else 400 `compaction_block_misplaced`); send exactly one block on every later request, with the beta header. Compact again: send `compaction` again; send only the newest block.
+- Failures: HTTP 200 with empty content and stop reasons `max_tokens`, `model_context_window_exceeded`, `tool_use`, `refusal`, `end_turn`; errors 529 `compaction_unavailable` (retry), 400 `compaction_signature_invalid`/`compaction_content_mismatch`, 400 when the last assistant turn ends in a tool call with no result. Rejected on a compaction request: `stop_sequences`, `tool_choice` any/tool, structured output. Send the same system and tools.
+- Models (on-demand list): claude-fable-5-2, claude-fable-5-1, claude-fable-5, claude-opus-5-5, claude-opus-5, claude-sonnet-5-5, claude-sonnet-5, claude-haiku-5-5, claude-opus-4-8, claude-opus-4-7, claude-opus-4-6, claude-sonnet-4-6 (and Mythos models). Per-model check: Models API `capabilities.compaction`.
+- Threshold-mode streaming, usage, and caching details came only from a model summary of the page: unverified.
+- Lesson for Odin (analysis): on-demand compaction maps onto `/compact` and the 85% auto trigger. Plan: Anthropic only, opt-in until the owner runs it once with a real key; send `compaction` with the thread's exact system and tools (Odin's replay of unknown blocks as `Opaque` already keeps the block byte-exact); new history = the block, then the user's next message, all later requests with the beta header; on any failure stop reason or error, fall back to the current handoff summary. Open questions to check on the first real run: whether the project instructions survive the summary well enough, and the raw SSE payload.
