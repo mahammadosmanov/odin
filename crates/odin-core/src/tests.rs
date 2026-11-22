@@ -945,3 +945,32 @@ async fn a_raven_researches_read_only_and_reports_back() {
         Event::ItemStarted { item: Item::ToolCall { subject, .. }, .. } if subject == "Find the answer."
     )));
 }
+
+#[tokio::test]
+async fn ravens_in_one_step_fly_together() {
+    let s = setup();
+    let engine = engine(
+        vec![
+            calls(&[
+                ("c1", "raven", json!({"task": "one"})),
+                ("c2", "raven", json!({"task": "two"})),
+            ]),
+            Response::text("report one"),
+            Response::text("report two"),
+            Response::text("done"),
+        ],
+        &s.cwd,
+        Mode::Full,
+        &[],
+    );
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    run(&engine, &mut thread, "go", &mut Recorder::default())
+        .await
+        .unwrap();
+    let sent = requests(&engine);
+    let results = results(&sent[3]);
+    assert_eq!(
+        results.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(),
+        ["report one", "report two"]
+    );
+}

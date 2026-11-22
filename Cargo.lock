@@ -1059,6 +1059,7 @@ dependencies = [
 name = "odin-core"
 version = "0.0.1"
 dependencies = [
+ "futures-util",
  "globset",
  "odin-llm",
  "odin-mcp",

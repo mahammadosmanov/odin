@@ -637,26 +637,39 @@ impl Engine {
         let mut subagent_usage = Usage::default();
         let mut position = 0;
         while position < allowed.len() && !interrupted {
-            let read_only = allowed[position].1.read_only();
-            let end = if read_only {
-                allowed[position..]
-                    .iter()
-                    .position(|(_, tool)| !tool.read_only())
-                    .map_or(allowed.len(), |offset| position + offset)
-            } else {
-                position + 1
+            let first = allowed[position].1;
+            // Groups that run at the same time: consecutive ravens, or
+            // consecutive read-only tools. Anything else runs alone.
+            let same = |tool: Runner| match first {
+                Runner::Raven => tool == Runner::Raven,
+                _ => first.read_only() && tool.read_only(),
             };
+            let end = allowed[position..]
+                .iter()
+                .position(|(_, tool)| !same(*tool))
+                .map_or(allowed.len(), |offset| position + offset)
+                .max(position + 1);
             let batch = &allowed[position..end];
-            // A raven runs here, not as a spawned task: it uses the engine.
-            if let [(index, Runner::Raven)] = *batch {
-                let (id, name, input) = &calls[index];
-                report(client, id, name, input, None);
+            // Ravens run here, not as spawned tasks: they use the engine.
+            if first == Runner::Raven {
+                for &(index, _) in batch {
+                    let (id, name, input) = &calls[index];
+                    report(client, id, name, input, None);
+                }
+                let flights = futures_util::future::join_all(
+                    batch
+                        .iter()
+                        .map(|&(index, _)| self.raven(thread, &calls[index].2)),
+                );
                 tokio::select! {
-                    (output, used) = self.raven(thread, input) => {
-                        client.event(Event::SubagentUsage { usage: used });
-                        subagent_usage += used;
-                        report(client, id, name, input, Some(&output));
-                        outputs[index] = Some(output);
+                    done = flights => {
+                        for (&(index, _), (output, used)) in batch.iter().zip(done) {
+                            let (id, name, input) = &calls[index];
+                            client.event(Event::SubagentUsage { usage: used });
+                            subagent_usage += used;
+                            report(client, id, name, input, Some(&output));
+                            outputs[index] = Some(output);
+                        }
                     }
                     () = &mut *interrupt => interrupted = true,
                 }
