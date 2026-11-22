@@ -631,3 +631,29 @@ fn long_pastes_show_as_a_chip_and_are_sent_whole() {
         }]
     );
 }
+
+#[test]
+fn a_plan_in_read_only_mode_ends_with_how_to_start() {
+    let mut app = app();
+    app.on_event(Event::ModeChanged {
+        mode: "read-only".into(),
+    });
+    app.take_history();
+    app.on_event(Event::ItemStarted {
+        item_id: "p1".into(),
+        item: Item::ToolCall {
+            name: "plan".into(),
+            subject: String::new(),
+            input: "{}".into(),
+            output: None,
+            is_error: false,
+        },
+    });
+    app.on_event(Event::TurnCompleted {
+        turn_id: "1".into(),
+        stop: StopReason::EndTurn,
+        usage: Usage::default(),
+    });
+    let text: String = app.take_history().iter().map(|line| plain(line)).collect();
+    assert!(text.contains("Plan ready."), "{text}");
+}

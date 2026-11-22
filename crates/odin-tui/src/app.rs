@@ -201,6 +201,8 @@ pub struct App {
     pub status: Vec<String>,
     /// Something the status line shows changed.
     pub status_due: bool,
+    /// The running turn called the plan tool.
+    planned: bool,
     /// `/fullscreen` asked to switch between inline and fullscreen.
     pub toggle_screen: bool,
     /// Long pasted texts, shown as `[Pasted text #N]` chips until sent.
@@ -251,6 +253,7 @@ impl App {
             status_due: true,
             pastes: Vec::new(),
             toggle_screen: false,
+            planned: false,
             last_prompt: None,
             last_esc: None,
         }
@@ -359,6 +362,7 @@ impl App {
                 item_id,
                 item: Item::ToolCall { name, subject, .. },
             } => {
+                self.planned |= name == "plan";
                 let label = format!("{name} {}", first_line(&clean(&subject)));
                 self.tools.push(Running {
                     id: item_id,
@@ -435,8 +439,17 @@ impl App {
                     StopReason::RoundLimit => {
                         self.note(WARN, "Stopped: too many tool rounds in one turn.");
                     }
+                    // A plan made in read-only mode: say how to go on
+                    // (Claude Code ends plan mode with a choice).
+                    StopReason::EndTurn if self.planned && self.mode == "read-only" => {
+                        self.note(
+                            ACCENT,
+                            "Plan ready. Shift+Tab or /mode ask to start the work; or keep planning.",
+                        );
+                    }
                     _ => {}
                 }
+                self.planned = false;
             }
             Event::Error { message } => self.note(ERROR, &format!("✗ {message}")),
             Event::ModeChanged { mode } => {
