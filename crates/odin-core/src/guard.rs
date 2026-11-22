@@ -243,6 +243,18 @@ impl Guard {
         if self.mode == Mode::ReadOnly && !tool.read_only() {
             return Decision::Deny("read-only mode allows only read, grep, and glob".into());
         }
+        // Before allow rules and full mode: Claude Code 2.1.330 makes `rm`
+        // aimed at the root, home, a top-level folder or the working folder
+        // ask, and refuses it where nobody can answer (notes
+        // `claude_code_and_codex.md`). The sandbox allows workspace writes,
+        // so it does not stop `rm -rf .`.
+        if let Subject::Command(command) = &subject
+            && wide_rm(command, &self.workspace)
+        {
+            return Decision::Ask(
+                "removes the root, home, a top-level folder, or the working folder".into(),
+            );
+        }
         if self.allow.iter().any(|rule| rule.allows(tool, &subject)) {
             return Decision::Allow;
         }
@@ -314,6 +326,48 @@ fn is_protected(relative: &Path) -> bool {
         .next()
         .and_then(|first| first.as_os_str().to_str())
         .is_some_and(|first| PROTECTED.contains(&first))
+}
+
+/// A recursive `rm` whose target is `/`, a top-level folder, home, `..`,
+/// the working folder, or all of its contents. ponytail: a word-level
+/// heuristic, not a shell parser (variables other than HOME, `find
+/// -delete`, and scripts are not seen); the OS sandbox is the boundary.
+fn wide_rm(command: &str, workspace: &Path) -> bool {
+    let workspace = workspace.to_string_lossy();
+    let workspace = workspace.trim_end_matches('/');
+    command
+        .split([';', '&', '|', '\n', '(', ')'])
+        .any(|segment| {
+            let words: Vec<String> = segment
+                .split_whitespace()
+                .map(|word| word.trim_matches(|c| c == '"' || c == '\'').to_owned())
+                .collect();
+            let Some(at) = words
+                .iter()
+                .position(|word| word == "rm" || word.ends_with("/rm"))
+            else {
+                return false;
+            };
+            let args = &words[at + 1..];
+            let recursive = args.iter().any(|arg| {
+                arg == "--recursive"
+                    || (arg.starts_with('-') && !arg.starts_with("--") && arg.contains(['r', 'R']))
+            });
+            recursive
+                && args
+                    .iter()
+                    .filter(|arg| !arg.starts_with('-'))
+                    .any(|target| {
+                        let target = target.trim_end_matches('/');
+                        let target = target.strip_suffix("/*").unwrap_or(target);
+                        let home = ["~", "$HOME", "${HOME}"];
+                        target.is_empty()
+                            || home.contains(&target)
+                            || [".", "..", "*", workspace].contains(&target)
+                            || (target.starts_with('/') && target[1..].split('/').count() == 1)
+                            || home.iter().any(|h| target.strip_prefix(h) == Some("/*"))
+                    })
+        })
 }
 
 #[cfg(test)]
@@ -393,6 +447,46 @@ mod tests {
             full.check(Tool::Bash, &input("command", "rm -rf /")),
             Decision::Deny(_)
         ));
+    }
+
+    #[test]
+    fn wide_rm_asks_in_every_mode() {
+        let full = guard(Mode::Full, &["bash(rm *)"], &[]);
+        let workspace = full.workspace.to_string_lossy().into_owned();
+        for command in [
+            "rm -rf /",
+            "rm -rf /*",
+            "sudo rm -fr ~",
+            "rm -r \"$HOME\"",
+            "rm -rf ~/",
+            "rm -R .",
+            "rm -rf ./*",
+            "rm -rf *",
+            "cd x && rm -rf ..",
+            "rm --recursive /usr",
+            &format!("rm -rf {workspace}"),
+        ] {
+            assert!(
+                matches!(
+                    full.check(Tool::Bash, &input("command", command)),
+                    Decision::Ask(_)
+                ),
+                "{command}"
+            );
+        }
+        for command in [
+            "rm -rf target",
+            "rm -f ./a.txt",
+            "rm -rf /tmp/x",
+            "rm ~/.cache/x",
+            "echo rm -rf",
+        ] {
+            assert_eq!(
+                full.check(Tool::Bash, &input("command", command)),
+                Decision::Allow,
+                "{command}"
+            );
+        }
     }
 
     #[test]

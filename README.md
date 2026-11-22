@@ -239,6 +239,11 @@ outside it, or with `--allow-domain`; an MCP tool not marked read-only.
 (`exec` cannot ask, so it refuses them.) A page or tool result could carry
 instructions to leak your files; this keeps a person in that loop.
 
+A recursive `rm` aimed at `/`, a top-level folder, your home, `..`, or the
+working folder (or all of its contents) always asks, in every mode and
+despite allow rules; `odin exec` refuses it (Claude Code 2.1.330 rule). Deny
+rules still win.
+
 On macOS, shell commands run in the OS sandbox (Seatbelt) by default: no
 network, and writes only inside the working directory (not `.git`) and temp
 directories. Sandboxed commands run without asking. A command the sandbox
