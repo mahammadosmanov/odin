@@ -518,3 +518,57 @@ mod tests {
         assert!(text(screen.draw(&[], &frame)).contains("line 9"));
     }
 }
+
+/// Removes color from SGR sequences (ESC [ ... m) and keeps other styling,
+/// for `NO_COLOR` (no-color.org: color only; bold, underline, and italic
+/// stay). Other escape sequences pass unchanged.
+pub fn strip_color(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("\x1b[") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let end = after.find(|c: char| !(c.is_ascii_digit() || c == ';'));
+        match end.map(|end| (end, &after[end..end + 1])) {
+            Some((end, "m")) => {
+                let mut kept = Vec::new();
+                let mut params = after[..end].split(';').peekable();
+                while let Some(param) = params.next() {
+                    match param.parse::<u16>().unwrap_or(0) {
+                        // Extended color: 38/48;5;n or 38/48;2;r;g;b.
+                        38 | 48 => {
+                            let skip = if params.next() == Some("5") { 1 } else { 3 };
+                            for _ in 0..skip {
+                                params.next();
+                            }
+                        }
+                        30..=37 | 39 | 40..=47 | 49 | 90..=97 | 100..=107 => {}
+                        _ => kept.push(param),
+                    }
+                }
+                if !kept.is_empty() || after[..end].is_empty() {
+                    out.push_str(&format!("\x1b[{}m", kept.join(";")));
+                }
+                rest = &after[end + 1..];
+            }
+            _ => {
+                out.push_str("\x1b[");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod color_tests {
+    #[test]
+    fn strip_color_keeps_other_styling() {
+        let strip = super::strip_color;
+        assert_eq!(strip("\x1b[36mhi\x1b[0m"), "hi\x1b[0m");
+        assert_eq!(strip("\x1b[1;36mB\x1b[2mD"), "\x1b[1mB\x1b[2mD");
+        assert_eq!(strip("\x1b[38;5;200mx\x1b[48;2;1;2;3;1my"), "x\x1b[1my");
+        assert_eq!(strip("\x1b[2K\x1b[m"), "\x1b[2K\x1b[m");
+    }
+}

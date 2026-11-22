@@ -98,6 +98,8 @@ pub async fn run(
         .status_refresh()
         .map(|every| tokio::time::interval_at(tokio::time::Instant::now() + every, every));
 
+    // no-color.org: a non-empty NO_COLOR turns off color (not other styling).
+    let no_color = std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty());
     let mut stdout = std::io::stdout();
     loop {
         if app.status_due && status_command.is_some() {
@@ -109,6 +111,9 @@ pub async fn run(
         if let Some(text) = app.notify.take() {
             // OSC 9 desktop notification, then a bell for terminals without it.
             bytes.extend_from_slice(format!("\x1b]9;{text}\x07\x07").as_bytes());
+        }
+        if no_color {
+            bytes = render::strip_color(&String::from_utf8_lossy(&bytes)).into_bytes();
         }
         if !bytes.is_empty() {
             stdout.write_all(&bytes)?;

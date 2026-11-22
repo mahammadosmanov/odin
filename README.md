@@ -131,7 +131,8 @@ hooks are off (with a warning) until you check it and run with
 The UI is inline by default: output goes into your terminal's scrollback.
 `--fullscreen` uses the alternate screen instead, with the transcript in a
 view you scroll with PgUp/PgDn; it is gone from the terminal when Odin quits
-(the session log keeps it).
+(the session log keeps it). A non-empty `NO_COLOR` turns off color (bold
+and dim stay), per no-color.org.
 
 | Key | Action |
 |---|---|
