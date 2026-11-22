@@ -58,6 +58,10 @@ fn load_history(path: Option<&std::path::Path>) -> Vec<String> {
 const MODES: &[&str] = &["ask", "accept-edits", "read-only"];
 const SPINNER: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 const PREVIEW_LINES: usize = 12;
+/// Slash commands, for completion while typing `/name`.
+const COMMANDS: &[&str] = &[
+    "help", "mode", "new", "undo", "rewind", "context", "btw", "mimir", "compact", "quit",
+];
 /// Two Esc presses this close together rewind the last turn.
 const DOUBLE_ESC: std::time::Duration = std::time::Duration::from_millis(800);
 /// File suggestions shown for an `@mention`, and files listed at most.
@@ -479,6 +483,21 @@ impl App {
         self.suggestions = self.matches();
     }
 
+    /// Commands that start with the `/name` being typed (no argument yet).
+    fn commands(&self) -> Vec<&'static str> {
+        let Some(typed) = self.editor.text().strip_prefix('/') else {
+            return Vec::new();
+        };
+        if typed.contains(char::is_whitespace) {
+            return Vec::new();
+        }
+        COMMANDS
+            .iter()
+            .copied()
+            .filter(|name| name.starts_with(typed) && *name != typed)
+            .collect()
+    }
+
     fn key(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if let Some(request) = &self.approval {
@@ -540,6 +559,10 @@ impl App {
                 self.set_mode(next);
             }
             KeyCode::Enter if key.modifiers.is_empty() => self.submit(false),
+            KeyCode::Tab if !self.commands().is_empty() => {
+                let name = self.commands()[0];
+                self.editor.set(format!("/{name} "));
+            }
             KeyCode::Tab if self.editor.mention().is_some() => {
                 if let Some(path) = self.matches().into_iter().next() {
                     self.editor.complete_mention(&path);
@@ -741,6 +764,11 @@ impl App {
             for (index, path) in self.suggestions.iter().enumerate() {
                 let mark = if index == 0 { "tab" } else { "   " };
                 lines.push(format!("{DIM}{mark}{RESET} @{}", fit(path, width - 6)));
+            }
+            let commands = self.commands();
+            if !commands.is_empty() {
+                let list = format!("/{}", commands.join("  /"));
+                lines.push(format!("{DIM}tab{RESET} {}", fit(&list, width - 5)));
             }
             lines.push(format!("{DIM}{}{RESET}", "─".repeat(width - 1)));
             let placeholder = if self.running() {

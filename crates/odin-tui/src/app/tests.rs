@@ -574,3 +574,16 @@ fn double_esc_rewinds_and_puts_the_prompt_back() {
     assert_eq!(app.ops, [Op::Rewind]);
     assert_eq!(app.editor.text(), "fix the bug");
 }
+
+#[test]
+fn slash_commands_are_suggested_and_tab_completes() {
+    let mut app = app();
+    app.on_paste("/re");
+    let rows: Vec<String> = app.frame().lines.iter().map(|line| plain(line)).collect();
+    assert!(rows.iter().any(|row| row == "tab /rewind"), "{rows:?}");
+    app.on_key(key(KeyCode::Tab));
+    assert_eq!(app.editor.text(), "/rewind ");
+    assert!(app.ops.is_empty(), "completing does not send");
+    let rows: Vec<String> = app.frame().lines.iter().map(|line| plain(line)).collect();
+    assert!(!rows.iter().any(|row| row.starts_with("tab /")));
+}

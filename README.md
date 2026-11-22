@@ -122,7 +122,7 @@ view you scroll with PgUp/PgDn; it is gone from the terminal when Odin quits
 | Key | Action |
 |---|---|
 | Enter | send; while a turn runs, the text joins it at the next tool boundary |
-| Tab | queue the text for after the current turn; after `@name`, complete a file path |
+| Tab | queue the text for after the current turn; after `@name`, complete a file path; after `/na`, complete a command |
 | Esc | stop the turn (finished tool results are kept) |
 | Esc Esc | on an empty input between turns: `/rewind`, and the last prompt comes back for editing |
 | Ctrl+J (also Shift+Enter or Alt+Enter where the terminal sends them) | new line |
