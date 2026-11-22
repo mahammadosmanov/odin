@@ -724,3 +724,15 @@ fn enter_answers_the_models_question() {
         ]
     );
 }
+
+#[test]
+fn esc_esc_clears_typed_text_and_up_brings_it_back() {
+    let mut app = app();
+    typed(&mut app, "draft");
+    app.on_key(key(KeyCode::Esc));
+    assert_eq!(app.editor.text(), "draft", "one Esc keeps it");
+    app.on_key(key(KeyCode::Esc));
+    assert!(app.editor.is_empty() && app.ops.is_empty(), "no rewind");
+    app.on_key(key(KeyCode::Up));
+    assert_eq!(app.editor.text(), "draft");
+}

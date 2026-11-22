@@ -627,6 +627,18 @@ impl App {
                     self.last_esc = Some(Instant::now());
                 }
             }
+            // Claude Code's Esc Esc on typed text: clear it, keep it for Up.
+            KeyCode::Esc => {
+                if self
+                    .last_esc
+                    .take()
+                    .is_some_and(|at| at.elapsed() < DOUBLE_ESC)
+                {
+                    self.editor.take();
+                } else {
+                    self.last_esc = Some(Instant::now());
+                }
+            }
             KeyCode::BackTab => {
                 let next = MODES
                     .iter()

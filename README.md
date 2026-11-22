@@ -175,7 +175,7 @@ and dim stay), per no-color.org.
 | Enter | send; while a turn runs, the text joins it at the next tool boundary |
 | Tab | queue the text for after the current turn; after `@name`, complete a file path; after `/na`, complete a command |
 | Esc | stop the turn (finished tool results are kept) |
-| Esc Esc | on an empty input between turns: `/rewind`, and the last prompt comes back for editing |
+| Esc Esc | on an empty input between turns: `/rewind`, and the last prompt comes back for editing; on typed text: clear it (Up brings it back) |
 | Ctrl+J (also Shift+Enter or Alt+Enter where the terminal sends them) | new line |
 | paste | a paste over 800 characters or 3 lines shows as `[Pasted text #N +L lines]` and is sent whole; invisible characters are dropped |
 | PgUp / PgDn | with `--fullscreen`: scroll the transcript |
@@ -186,7 +186,7 @@ and dim stay), per no-color.org.
 | Ctrl+A / E / B / F, Alt+B / F | line start / end, char back / forward, word back / forward |
 | Ctrl+W / U / K / D / H | delete word back / to line start / to line end / char forward / char back |
 | Ctrl+S | put the input aside and clear it; on an empty input, bring it back; with text and a stash, swap them |
-| Ctrl+Y | paste back the text Ctrl+W, Ctrl+U, or Ctrl+K deleted last |
+| Ctrl+Y, then Alt+Y | paste back the text Ctrl+W, Ctrl+U, or Ctrl+K deleted last; Alt+Y swaps it for older deletions (last 10) |
 | Ctrl+R | replace the input with the newest older prompt that contains it; again for older |
 | Shift+Tab | approval mode: ask → accept-edits → read-only (your next message tells the model the new mode) |
 | Enter (after `? question`) | answer the model's question; a number picks a suggested answer. The turn waits for you with no time limit |

@@ -18,8 +18,12 @@ pub struct Editor {
     draft: String,
     /// Ctrl+R search: the query and the history index of the last match.
     search: Option<(String, usize)>,
-    /// The last text Ctrl+W, Ctrl+U, or Ctrl+K deleted, for Ctrl+Y.
-    killed: String,
+    /// Text Ctrl+W, Ctrl+U, or Ctrl+K deleted, newest last (at most 10),
+    /// for Ctrl+Y and Alt+Y.
+    killed: Vec<String>,
+    /// The last paste from `killed`: where it starts and which entry, so
+    /// Alt+Y can replace it with an older one.
+    yanked: Option<(usize, usize)>,
     /// Ctrl+S: text and cursor put aside, restored by Ctrl+S on an empty input.
     stash: Option<(String, usize)>,
 }
@@ -98,6 +102,28 @@ impl Editor {
         }
         // Any other key ends a search and keeps the text it found.
         self.search = None;
+        let yanked = self.yanked.take();
+        // Claude Code's Ctrl+Y and Alt+Y (notes `ui_ux_patterns.md`).
+        match key.code {
+            KeyCode::Char('y') if ctrl => {
+                if let Some(text) = self.killed.last().cloned() {
+                    self.yanked = Some((self.cursor, self.killed.len() - 1));
+                    self.insert(&text);
+                }
+                return true;
+            }
+            KeyCode::Char('y') if alt => {
+                if let Some((start, index)) = yanked {
+                    let older = index.checked_sub(1).unwrap_or(self.killed.len() - 1);
+                    self.text
+                        .replace_range(start..self.cursor, &self.killed[older]);
+                    self.cursor = start + self.killed[older].len();
+                    self.yanked = Some((start, older));
+                }
+                return true;
+            }
+            _ => {}
+        }
         match key.code {
             KeyCode::Char('j') if ctrl => self.insert("\n"),
             KeyCode::Enter => self.insert("\n"),
@@ -124,7 +150,6 @@ impl Editor {
                 }
             }
             // Claude Code's Ctrl+Y (notes `ui_ux_patterns.md`).
-            KeyCode::Char('y') if ctrl => self.insert(&self.killed.clone()),
             KeyCode::Char('d') if ctrl => self.delete_to(self.next()),
             KeyCode::Char('h') if ctrl => self.delete_to(self.prev()),
             KeyCode::Char(c) if !ctrl && !alt && !c.is_control() => {
@@ -243,7 +268,10 @@ impl Editor {
     fn kill_to(&mut self, other: usize) {
         let (start, end) = (self.cursor.min(other), self.cursor.max(other));
         if start < end {
-            self.killed = self.text[start..end].to_owned();
+            if self.killed.len() == 10 {
+                self.killed.remove(0);
+            }
+            self.killed.push(self.text[start..end].to_owned());
         }
         self.delete_to(other);
     }
@@ -379,6 +407,24 @@ mod tests {
         editor.key(ctrl('d'));
         editor.key(ctrl('y'));
         assert_eq!(editor.text(), "worldworldello big ");
+    }
+
+    #[test]
+    fn alt_y_cycles_older_deletions() {
+        let mut editor = typed("one two three");
+        editor.key(ctrl('w'));
+        editor.key(ctrl('w'));
+        assert_eq!(editor.text(), "one ");
+        editor.key(ctrl('y'));
+        assert_eq!(editor.text(), "one two ");
+        let alt_y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::ALT);
+        editor.key(alt_y);
+        assert_eq!(editor.text(), "one three");
+        editor.key(alt_y);
+        assert_eq!(editor.text(), "one two ", "wraps to the newest");
+        editor.key(key(KeyCode::Char('!')));
+        editor.key(alt_y);
+        assert_eq!(editor.text(), "one two !", "Alt+Y only right after a paste");
     }
 
     #[test]
