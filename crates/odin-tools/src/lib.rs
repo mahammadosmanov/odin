@@ -158,7 +158,7 @@ pub const SANDBOX_EXEC: &str = if cfg!(target_os = "macos") {
 };
 
 /// Arguments for [`SANDBOX_EXEC`] (before the program to run). macOS:
-/// [`SEATBELT_POLICY`] with `workspace` as the writable directory.
+/// `SEATBELT_POLICY` with `workspace` as the writable directory.
 pub fn sandbox_args(workspace: &Path, proxy_port: Option<u16>) -> Vec<String> {
     if cfg!(target_os = "linux") {
         return bwrap_args(workspace);

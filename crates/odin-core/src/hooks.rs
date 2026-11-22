@@ -1,6 +1,6 @@
 //! Command hooks in Claude Code's format, so existing hook scripts can run
 //! unchanged. Source: Claude Code hooks reference,
-//! https://code.claude.com/docs/en/hooks.md (fetched 2026-11-22).
+//! <https://code.claude.com/docs/en/hooks.md> (fetched 2026-11-22).
 //!
 //! Config (`~/.config/odin/hooks.json`): event → matcher groups → handlers:
 //! `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type":

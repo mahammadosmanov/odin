@@ -4,7 +4,7 @@
 //!
 //! Rendering is inline: finished output goes into the terminal's own
 //! scrollback, and only the live area at the bottom is redrawn (see
-//! [`render`]). `Config::fullscreen` uses the alternate screen instead,
+//! `render`). `Config::fullscreen` uses the alternate screen instead,
 //! with the transcript in a scrollable viewport (PgUp/PgDn).
 
 mod app;

@@ -24,6 +24,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - name: Docs build without warnings (broken links)
+        run: RUSTDOCFLAGS="-D warnings" cargo doc -q --no-deps --workspace
       - name: Each crate builds alone (no features borrowed from the workspace)
         run: for crate in crates/*/; do cargo check -q --all-targets -p "$(basename "$crate")" || exit 1; done
       - name: Terminal UI smoke test (fake model, pseudo-terminal)
