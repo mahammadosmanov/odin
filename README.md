@@ -41,7 +41,9 @@ appear as `mcp__<server>__<tool>`. Tools marked read-only by the server run
 freely; others ask (allow-for-session covers that tool). Servers run with
 your environment and are not sandboxed unless their entry has
 `"sandbox": true` (macOS: no network, writes only to the workspace; a
-server that needs the network will fail). Odin records a hash of each
+server that needs the network will fail). A remote server (MCP streamable
+HTTP) uses `"url"` instead of `"command"`, with optional `"headers"` and
+`"bearer_token_env": "VAR"` (the token is read from that variable). Odin records a hash of each
 server's tool list; if the list changes later, its tools always ask until you
 check them and run with `--mcp-retrust`.
 

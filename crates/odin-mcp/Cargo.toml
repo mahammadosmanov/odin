@@ -12,7 +12,7 @@ workspace = true
 [dependencies]
 odin-protocol = { version = "0.0.1", path = "../odin-protocol" }
 odin-tools = { version = "0.0.1", path = "../odin-tools" }
-rmcp = { version = "=3.11.0", default-features = false, features = ["client", "transport-child-process"] }
+rmcp = { version = "=3.11.0", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 sha2 = "0.11"

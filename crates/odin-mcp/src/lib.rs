@@ -5,6 +5,10 @@
 //!
 //! Config, the common `mcpServers` shape:
 //! `{"mcpServers": {"name": {"command": "npx", "args": ["-y", "pkg"], "env": {}}}}`
+//! A remote server (MCP streamable HTTP) has `url` instead of `command`
+//! (Odin's own field names): `{"url": "https://host/mcp", "headers": {},
+//! "bearer_token_env": "VAR"}`; the token is read from that environment
+//! variable at start, so it need not sit in the file.
 //! A server with `"sandbox": true` runs in the same macOS Seatbelt sandbox
 //! as bash: no network, writes only to the workspace and temp dirs.
 
@@ -27,7 +31,14 @@ struct Config {
 
 #[derive(Debug, Deserialize)]
 struct ServerConfig {
-    command: String,
+    #[serde(default)]
+    command: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
+    #[serde(default)]
+    bearer_token_env: Option<String>,
     #[serde(default)]
     args: Vec<String>,
     #[serde(default)]
@@ -168,30 +179,81 @@ async fn connect(
     server: &ServerConfig,
     cwd: &Path,
 ) -> Result<(RunningService<RoleClient, ()>, Vec<rmcp::model::Tool>), String> {
+    let client = match (&server.command, &server.url) {
+        (Some(command), None) => {
+            let transport = child(server, command, cwd)?;
+            handshake(().serve(transport)).await?
+        }
+        (None, Some(_)) if server.sandbox => {
+            return Err("`sandbox` applies only to servers started with `command`".into());
+        }
+        (None, Some(url)) => {
+            let transport = rmcp::transport::StreamableHttpClientTransport::from_config(
+                http_config(server, url)?,
+            );
+            handshake(().serve(transport)).await?
+        }
+        _ => return Err("give either `command` or `url`".into()),
+    };
+    let tools = client
+        .list_all_tools()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok((client, tools))
+}
+
+async fn handshake<E: std::fmt::Display>(
+    serving: impl std::future::Future<Output = Result<RunningService<RoleClient, ()>, E>>,
+) -> Result<RunningService<RoleClient, ()>, String> {
+    tokio::time::timeout(std::time::Duration::from_secs(30), serving)
+        .await
+        .map_err(|_| "no answer within 30 s".to_owned())?
+        .map_err(|error| error.to_string())
+}
+
+fn http_config(
+    server: &ServerConfig,
+    url: &str,
+) -> Result<rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig, String> {
+    use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+    let mut headers = std::collections::HashMap::new();
+    for (name, value) in &server.headers {
+        headers.insert(
+            name.parse()
+                .map_err(|_| format!("bad header name `{name}`"))?,
+            value
+                .parse()
+                .map_err(|_| format!("bad value for header `{name}`"))?,
+        );
+    }
+    let mut config =
+        StreamableHttpClientTransportConfig::with_uri(url.to_owned()).custom_headers(headers);
+    if let Some(var) = &server.bearer_token_env {
+        let token = std::env::var(var)
+            .ok()
+            .filter(|token| !token.is_empty())
+            .ok_or_else(|| format!("environment variable {var} is not set"))?;
+        config = config.auth_header(token);
+    }
+    Ok(config)
+}
+
+fn child(server: &ServerConfig, program: &str, cwd: &Path) -> Result<TokioChildProcess, String> {
     let command = if server.sandbox {
         // Fail closed: a server meant to be sandboxed never runs without it.
         if !odin_tools::sandbox_available() {
             return Err("its config asks for the sandbox, which this machine does not have".into());
         }
         tokio::process::Command::new(odin_tools::SANDBOX_EXEC).configure(|cmd| {
-            cmd.args(odin_tools::sandbox_args(cwd)).arg(&server.command);
+            cmd.args(odin_tools::sandbox_args(cwd)).arg(program);
         })
     } else {
-        tokio::process::Command::new(&server.command)
+        tokio::process::Command::new(program)
     };
     let command = command.configure(|cmd| {
         cmd.args(&server.args).envs(&server.env).current_dir(cwd);
     });
-    let transport = TokioChildProcess::new(command).map_err(|error| error.to_string())?;
-    let client = tokio::time::timeout(std::time::Duration::from_secs(30), ().serve(transport))
-        .await
-        .map_err(|_| "no answer within 30 s".to_owned())?
-        .map_err(|error| error.to_string())?;
-    let tools = client
-        .list_all_tools()
-        .await
-        .map_err(|error| error.to_string())?;
-    Ok((client, tools))
+    TokioChildProcess::new(command).map_err(|error| error.to_string())
 }
 
 /// SHA-256 over each tool's name, description, and input schema, by name.
@@ -359,5 +421,47 @@ mod tests {
             started.problems
         );
         assert!(!outside.path().join("log").exists());
+    }
+
+    #[tokio::test]
+    async fn connects_to_a_streamable_http_server() {
+        use std::io::BufRead;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("auth.log");
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/http_server.py");
+        let mut server = std::process::Command::new("python3")
+            .arg(&script)
+            .arg(&log)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut port = String::new();
+        std::io::BufReader::new(server.stdout.take().unwrap())
+            .read_line(&mut port)
+            .unwrap();
+        let config = dir.path().join("mcp.json");
+        // HOME is always set; it stands in for a token variable.
+        std::fs::write(
+            &config,
+            serde_json::json!({"mcpServers": {"web": {
+                "url": format!("http://127.0.0.1:{}/mcp", port.trim()),
+                "bearer_token_env": "HOME"
+            }}})
+            .to_string(),
+        )
+        .unwrap();
+        let trust = dir.path().join("trust.json");
+        let started = start(&config, dir.path(), &trust, false).await.unwrap();
+        let (text, is_error) = started.mcp.call("mcp__web__echo", r#"{"text":"hi"}"#).await;
+        server.kill().unwrap();
+        server.wait().unwrap();
+        assert!(started.problems.is_empty(), "{:?}", started.problems);
+        assert_eq!((text.as_str(), is_error), ("http echo: hi", false));
+        let auth = std::fs::read_to_string(&log).unwrap();
+        let home = std::env::var("HOME").unwrap();
+        assert!(
+            auth.lines().all(|line| line == format!("Bearer {home}")),
+            "{auth}"
+        );
     }
 }

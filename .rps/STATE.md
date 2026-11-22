@@ -45,7 +45,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   pinning (`--mcp-retrust`), command hooks in Claude Code format (10 events,
   `updatedInput` re-checked by the guard, `updatedToolOutput`). `--web` server tools
   (pause_turn resumed), opt-in sandbox per MCP server. Open: Responses
-  API, `apply_patch`, MCP HTTP transport.
+  API, `apply_patch`. MCP streamable HTTP client done.
 - Workspace: `main`, local only. Crates: odin-protocol, odin-llm,
   odin-tools, odin-core, odin-mcp, odin-tui, odin-cli.
 
