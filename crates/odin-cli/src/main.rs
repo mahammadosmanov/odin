@@ -235,6 +235,11 @@ struct Common {
     /// The status line from settings.json (terminal UI only).
     #[arg(skip)]
     status_line: Option<StatusLine>,
+    /// Line-by-line chat instead of the terminal UI: no screen redraws,
+    /// numbered approval questions, a bell when Odin waits (for screen
+    /// readers and simple terminals; also when TERM=dumb).
+    #[arg(long, conflicts_with = "fullscreen")]
+    plain: bool,
     /// Terminal UI on the alternate screen, with the transcript in a
     /// scrollable view (PgUp/PgDn). Default: inline, in your scrollback.
     #[arg(long)]
@@ -683,6 +688,9 @@ async fn serve_stdio(common: Common) -> Result<ExitCode, String> {
 /// The terminal UI: the engine and the UI run on one thread and talk
 /// through protocol channels.
 async fn tui(common: Common) -> Result<ExitCode, String> {
+    if common.plain || std::env::var("TERM").is_ok_and(|term| term == "dumb") {
+        return plain(common).await;
+    }
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return Err("the terminal UI needs a terminal; for scripts use `odin exec`".into());
     }
@@ -1037,6 +1045,62 @@ async fn eval_command(args: EvalArgs) -> Result<ExitCode, String> {
     })
 }
 
+/// The plain chat: read a line, run a turn, print it as text; `/quit` or
+/// end of input ends it.
+async fn plain(common: Common) -> Result<ExitCode, String> {
+    use std::io::BufRead;
+    let Setup {
+        engine, mut thread, ..
+    } = common.setup().await?;
+    let mut client = ExecClient {
+        json: false,
+        ask: true,
+        reasoning: false,
+        styled: false,
+        line_open: false,
+        reasoning_items: Default::default(),
+        tool_items: Default::default(),
+    };
+    println!("Odin, plain mode. Type a message and press Enter; /quit ends.");
+    loop {
+        print!("> ");
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        if std::io::stdin()
+            .lock()
+            .read_line(&mut line)
+            .map_err(|error| error.to_string())?
+            == 0
+        {
+            break;
+        }
+        match line.trim() {
+            "" => continue,
+            "/quit" | "/exit" => break,
+            text => {
+                let ctrl_c = async {
+                    if tokio::signal::ctrl_c().await.is_err() {
+                        std::future::pending::<()>().await;
+                    }
+                };
+                let _ = engine
+                    .run_turn(&mut thread, text, &mut client, ctrl_c)
+                    .await;
+            }
+        }
+    }
+    engine.end_session(&thread, "other").await;
+    if let Some(path) = thread.log_path() {
+        println!(
+            "Resume this session: odin --resume {}",
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("?")
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
     let prompt = if args.prompt == "-" {
         let mut text = String::new();
@@ -1053,6 +1117,7 @@ async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
 
     let mut client = ExecClient {
         json: args.json,
+        ask: false,
         reasoning: args.reasoning,
         styled: std::io::stderr().is_terminal(),
         line_open: false,
@@ -1213,6 +1278,8 @@ fn provider(args: &Common) -> Result<(Provider, Vec<String>), String> {
 /// JSON lines. It never asks: actions that need approval are refused.
 struct ExecClient {
     json: bool,
+    /// Ask approval questions on the terminal (plain chat) instead of refusing.
+    ask: bool,
     reasoning: bool,
     styled: bool,
     /// The answer text on stdout does not end with a newline yet.
@@ -1317,6 +1384,21 @@ impl Client for ExecClient {
     }
 
     fn approve(&mut self, request: &ApprovalRequest) -> impl Future<Output = Answer> + Send {
+        if self.ask {
+            self.end_line();
+            println!("Odin asks to run {}: {}", request.tool, request.subject);
+            println!("Reason: {}", request.reason);
+            print!("Allow? 1 once, 2 always this session, 3 no: \x07");
+            let _ = std::io::stdout().flush();
+            let mut answer = String::new();
+            let _ = std::io::stdin().read_line(&mut answer);
+            let answer = match answer.trim() {
+                "1" | "y" => Answer::AllowOnce,
+                "2" | "a" => Answer::AllowSession,
+                _ => Answer::Deny,
+            };
+            return std::future::ready(answer);
+        }
         if !self.json {
             self.end_line();
             self.note(&format!(
@@ -1327,7 +1409,7 @@ impl Client for ExecClient {
                 first_line(&request.subject, 40)
             ));
         }
-        async { Answer::Deny }
+        std::future::ready(Answer::Deny)
     }
 }
 

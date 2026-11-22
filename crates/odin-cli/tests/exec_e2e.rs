@@ -1218,3 +1218,54 @@ fn check_prints_the_guard_decision() {
     let (text, code) = decide(&["bash", "rm -rf x", "--deny=bash(rm *)"]);
     assert!(text.starts_with("deny: ") && code == Some(1), "{text}");
 }
+
+#[test]
+fn plain_mode_chats_line_by_line_and_asks_with_numbers() {
+    use std::io::Write as _;
+    let work = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let (url, _) = serve(vec![
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_1", "name": "bash", "input": {"command": "touch made-by-odin"}}),
+            )],
+            "tool_use",
+        ),
+        message(&[("text", "Made it.".into())], "end_turn"),
+    ]);
+    let mut child = odin()
+        .env("XDG_DATA_HOME", data.path())
+        .args([
+            "--plain",
+            "--sandbox",
+            "off",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "-C",
+        ])
+        .arg(work.path())
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"make a file\n1\n/quit\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}");
+    assert!(
+        text.contains("Odin asks to run bash: touch made-by-odin"),
+        "{text}"
+    );
+    assert!(text.contains("Made it."), "{text}");
+    assert!(work.path().join("made-by-odin").exists());
+    assert!(text.contains("Resume this session: odin --resume "));
+}

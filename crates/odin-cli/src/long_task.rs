@@ -96,6 +96,7 @@ pub async fn run(common: Common, sessions: usize) -> Result<ExitCode, String> {
         let routine = std::fs::read_to_string(dir.join(routine_path))
             .map_err(|error| format!("{ROUTINE}: {error} (run `odin long-task init`)"))?;
         let mut client = ExecClient {
+            ask: false,
             json: false,
             reasoning: false,
             styled: false,

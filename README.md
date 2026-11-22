@@ -17,6 +17,9 @@ ANTHROPIC_API_KEY=... target/release/odin
 ```
 
 - `odin` starts the terminal UI in the current directory.
+- `odin --plain` (also when `TERM=dumb`) is a line-by-line chat for screen
+  readers and simple terminals: no redraws, approvals as numbered choices
+  with a bell, `/quit` to end.
 - `odin exec "prompt"` runs one turn without a UI (`--json` for events).
   Exit codes: 0 answered, 1 error, 3 stopped before a final answer (for
   example a step or token limit), 130 interrupted.
