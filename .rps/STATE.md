@@ -66,6 +66,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   reaches the command or the model request.
 - TUI smoke test in a real terminal emulator (earlier, commit 18923e9) and
   measured Q2 p95 4.9 ms, Q3 11.5 MB, Q4 7.5 MB, Q5 0 full clears.
+- 2026-11-22, commit 23f7843: PTY smoke test (fake server, 100x40): `!echo`
+  output shown and sent to the model; a turn ran; `/rewind` reported.
 - Not run: real provider calls (no keys by design); Linux; iTerm2/Ghostty/
   tmux/Zellij; real-terminal resize.
 
