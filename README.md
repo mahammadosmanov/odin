@@ -45,9 +45,11 @@ check them and run with `--mcp-retrust`.
 
 Hooks: `~/.config/odin/hooks.json` uses Claude Code's hook format (event →
 matcher → `{"type": "command", "command": ...}`), so existing scripts can be
-reused. Supported events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`,
-`PostToolUse`, `Stop`. Hooks see Claude-style tool names (`Bash`, `Edit`)
-and `file_path`. Not yet: `updatedInput`, `if`, project hook files.
+reused. Supported events: `SessionStart`, `SessionEnd`, `UserPromptSubmit`,
+`PreToolUse` (with `updatedInput`), `PostToolUse` (with `updatedToolOutput`),
+`PostToolUseFailure`, `Notification`, `PreCompact`, `PostCompact`, `Stop`.
+Hooks see Claude-style tool names (`Bash`, `Edit`) and `file_path`. Not yet:
+`defer`, `if`, project hook files.
 
 ## Terminal UI keys
 

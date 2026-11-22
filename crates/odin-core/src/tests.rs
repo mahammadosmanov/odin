@@ -830,3 +830,68 @@ async fn bash_only_rejects_other_tools() {
     );
     assert!(!results[1].2 && results[1].1.contains('x'), "{results:?}");
 }
+
+#[tokio::test]
+async fn lifecycle_hooks_see_failures_prompts_compaction_and_the_end() {
+    use odin_protocol::{Answer, Op};
+    let s = setup();
+    let log = s.cwd.join("hook.log");
+    let record = |what: &str| format!("cat > /dev/null; echo {what} >> {}", log.display());
+    let hooks: hooks::Hooks = serde_json::from_value(json!({"hooks": {
+        "PostToolUseFailure": [{"matcher": "Read", "hooks": [{"type": "command",
+            "command": "echo '{\"hookSpecificOutput\":{\"additionalContext\":\"file is optional\"}}'"}]}],
+        "Notification": [{"matcher": "permission_prompt", "hooks": [{"type": "command", "command": record("notified")}]}],
+        "PreCompact": [{"matcher": "manual", "hooks": [{"type": "command", "command": "cat > /dev/null; echo 'keep the file list'"}]}],
+        "PostCompact": [{"hooks": [{"type": "command", "command": format!("grep -q SUMMARY && echo compacted >> {}", log.display())}]}],
+        "SessionEnd": [{"matcher": "other", "hooks": [{"type": "command", "command": record("ended")}]}]
+    }}))
+    .unwrap();
+    let engine = engine(
+        vec![
+            calls(&[
+                ("c1", "read", json!({"path": "missing.txt"})),
+                ("c2", "write", json!({"path": "x.txt", "content": "x"})),
+            ]),
+            Response::text("done"),
+            Response::text("SUMMARY: x"),
+        ],
+        &s.cwd,
+        Mode::Ask,
+        &[],
+    )
+    .with_hooks(hooks);
+    let thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    serve_with(&engine, thread, |ops, mut events| async move {
+        ops.send(Op::Send { text: "go".into() }).unwrap();
+        until(&mut events, approval).await;
+        ops.send(Op::Approve {
+            call_id: "c2".into(),
+            answer: Answer::Deny,
+        })
+        .unwrap();
+        until(&mut events, turn_end).await;
+        ops.send(Op::Compact).unwrap();
+        until(&mut events, |event| {
+            matches!(event, Event::ThreadStarted { .. })
+        })
+        .await;
+        drop(ops);
+        while events.recv().await.is_some() {}
+    })
+    .await;
+    let sent = requests(&engine);
+    let results = results(&sent[1]);
+    assert!(
+        results[0].1.ends_with("[Hook] file is optional"),
+        "{results:?}"
+    );
+    assert!(
+        sent[2]
+            .last()
+            .unwrap()
+            .text()
+            .ends_with("keep the file list")
+    );
+    let log = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(log, "notified\ncompacted\nended\n");
+}

@@ -7,7 +7,9 @@
 //! "command", "command": "~/bin/check.sh"}]}]}}`. The hook gets JSON on
 //! stdin; exit code 2 blocks (stderr is the reason); JSON on stdout can
 //! decide too. Odin supports `command` handlers and the events
-//! `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`.
+//! `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`,
+//! `PostToolUse`, `PostToolUseFailure`, `Notification`, `PreCompact`,
+//! `PostCompact`, `Stop`.
 //! PreToolUse `updatedInput` replaces the whole tool input; PostToolUse
 //! `updatedToolOutput` replaces the result. Not supported yet: `defer`, `if`
 //! conditions, project hook files.
@@ -101,7 +103,9 @@ impl Hooks {
                 .iter()
                 .filter(|handler| handler.kind == "command")
             {
-                let (code, stdout, stderr) = run_command(handler, &stdin, cwd).await;
+                // The reference's SessionEnd default is 1.5 s; others 600 s.
+                let default = if event == "SessionEnd" { 1.5 } else { 600.0 };
+                let (code, stdout, stderr) = run_command(handler, &stdin, cwd, default).await;
                 apply(event, code, &stdout, &stderr, &mut outcome);
             }
         }
@@ -115,6 +119,20 @@ fn apply(event: &str, code: Option<i32>, stdout: &str, stderr: &str, outcome: &m
     let json: Option<Value> = serde_json::from_str(stdout.trim())
         .ok()
         .filter(Value::is_object);
+    // Exit 2 blocks only where the event can block (reference: exit code 2
+    // table); elsewhere it is a non-blocking error.
+    let can_block = matches!(
+        event,
+        "PreToolUse"
+            | "PostToolUse"
+            | "PostToolUseFailure"
+            | "UserPromptSubmit"
+            | "Stop"
+            | "PreCompact"
+    );
+    if code == Some(2) && !can_block {
+        return;
+    }
     if code == Some(2) {
         let reason = if stderr.trim().is_empty() {
             "blocked by a hook".to_owned()
@@ -169,7 +187,9 @@ fn apply(event: &str, code: Option<i32>, stdout: &str, stderr: &str, outcome: &m
                 outcome.block.get_or_insert_with(|| cut(reason));
             }
         }
-        None if matches!(event, "UserPromptSubmit" | "SessionStart")
+        // Plain stdout is model context for these; for PreCompact it is
+        // instructions for the summary.
+        None if matches!(event, "UserPromptSubmit" | "SessionStart" | "PreCompact")
             && !stdout.trim().is_empty() =>
         {
             outcome.context.push(cut(stdout.trim()));
@@ -203,7 +223,12 @@ fn matches(matcher: Option<&str>, target: &str) -> bool {
     }
 }
 
-async fn run_command(handler: &Handler, stdin: &str, cwd: &Path) -> (Option<i32>, String, String) {
+async fn run_command(
+    handler: &Handler,
+    stdin: &str,
+    cwd: &Path,
+    default_timeout: f64,
+) -> (Option<i32>, String, String) {
     use tokio::io::AsyncWriteExt;
     let mut command = match &handler.args {
         Some(args) => {
@@ -231,7 +256,10 @@ async fn run_command(handler: &Handler, stdin: &str, cwd: &Path) -> (Option<i32>
     if let Some(mut pipe) = child.stdin.take() {
         let _ = pipe.write_all(stdin.as_bytes()).await;
     }
-    let timeout = Duration::from_secs(handler.timeout.unwrap_or(600));
+    let timeout = handler.timeout.map_or(
+        Duration::from_secs_f64(default_timeout),
+        Duration::from_secs,
+    );
     match tokio::time::timeout(timeout, child.wait_with_output()).await {
         Ok(Ok(output)) => (
             output.status.code(),

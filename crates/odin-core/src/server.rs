@@ -39,10 +39,15 @@ pub async fn serve(
         let text = match queue.pop_front() {
             Some(text) => text,
             None => match ops.recv().await {
-                None => return,
+                None => {
+                    engine.end_session(&thread, "other").await;
+                    return;
+                }
                 Some(Op::Send { text } | Op::Queue { text }) => text,
                 Some(Op::Compact) => {
-                    if let Some(next) = compact(engine, &thread, &mut new_thread, &say).await {
+                    if let Some(next) =
+                        compact(engine, &thread, &mut new_thread, &say, "manual").await
+                    {
                         thread = next;
                     }
                     continue;
@@ -50,6 +55,7 @@ pub async fn serve(
                 Some(Op::NewThread) => {
                     match new_thread(None) {
                         Ok(next) => {
+                            engine.end_session(&thread, "clear").await;
                             thread = next;
                             say(Event::ThreadStarted {
                                 thread_id: thread.id.clone(),
@@ -150,6 +156,7 @@ pub async fn serve(
             }
         };
         if hung_up {
+            engine.end_session(&thread, "other").await;
             return;
         }
         let window =
@@ -162,7 +169,7 @@ pub async fn serve(
             say(Event::Notice {
                 message: format!("Context is {}% full; compacting.", used * 100 / window),
             });
-            if let Some(next) = compact(engine, &thread, &mut new_thread, &say).await {
+            if let Some(next) = compact(engine, &thread, &mut new_thread, &say, "auto").await {
                 thread = next;
             }
         }
@@ -189,6 +196,7 @@ async fn compact(
     thread: &Thread,
     new_thread: &mut impl FnMut(Option<(&str, &str)>) -> Result<Thread, Error>,
     say: &impl Fn(Event),
+    trigger: &str,
 ) -> Option<Thread> {
     if thread.messages.is_empty() {
         say(Event::Notice {
@@ -196,7 +204,22 @@ async fn compact(
         });
         return None;
     }
-    let result = match engine.summarize(thread).await {
+    let pre = engine
+        .hook(
+            thread,
+            "PreCompact",
+            trigger,
+            serde_json::json!({"trigger": trigger, "custom_instructions": null}),
+        )
+        .await;
+    if let Some(reason) = pre.block {
+        say(Event::Notice {
+            message: format!("A hook blocked compaction: {reason}"),
+        });
+        return None;
+    }
+    let instructions = (!pre.context.is_empty()).then(|| pre.context.join("\n"));
+    let result = match engine.summarize(thread, instructions.as_deref()).await {
         Ok((summary, usage)) => {
             say(Event::Usage { usage });
             new_thread(Some((&thread.id, &summary))).map(|next| (next, summary))
@@ -205,6 +228,14 @@ async fn compact(
     };
     match result {
         Ok((next, summary)) => {
+            engine
+                .hook(
+                    &next,
+                    "PostCompact",
+                    trigger,
+                    serde_json::json!({"trigger": trigger, "compact_summary": summary}),
+                )
+                .await;
             say(Event::Notice {
                 message: format!("Compacted into a new session. Summary:\n{summary}"),
             });

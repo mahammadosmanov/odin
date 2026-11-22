@@ -140,6 +140,18 @@ impl Engine {
         hooks.run(event, target, input, &thread.cwd).await
     }
 
+    /// Runs SessionEnd hooks (`reason`: `clear` or `other`); they cannot
+    /// block (hooks reference).
+    pub async fn end_session(&self, thread: &Thread, reason: &str) {
+        self.hook(
+            thread,
+            "SessionEnd",
+            reason,
+            serde_json::json!({"reason": reason}),
+        )
+        .await;
+    }
+
     /// The permission decision for an MCP tool. Deny-first rules for MCP
     /// tools are not supported yet.
     fn mcp_decision(&self, tool: &odin_mcp::McpTool) -> Decision {
@@ -185,7 +197,12 @@ impl Engine {
 
     /// Asks the model for a handoff summary of `thread` (no tools run). The
     /// request reuses the thread's prompt prefix, so it reads from the cache.
-    pub async fn summarize(&self, thread: &Thread) -> Result<(String, Usage), Error> {
+    /// `instructions` (from PreCompact hooks) are added to the request.
+    pub async fn summarize(
+        &self,
+        thread: &Thread,
+        instructions: Option<&str>,
+    ) -> Result<(String, Usage), Error> {
         let mut messages = thread.messages.clone();
         if let Some(last) = messages.last()
             && last.role == Role::Assistant
@@ -207,7 +224,12 @@ impl Engine {
             }
         }
         let ask = Part::Text {
-            text: SUMMARY_PROMPT.into(),
+            text: match instructions {
+                Some(extra) => {
+                    format!("{SUMMARY_PROMPT}\n\nInstructions for this summary:\n{extra}")
+                }
+                None => SUMMARY_PROMPT.into(),
+            },
         };
         match messages.last_mut() {
             Some(last) if last.role == Role::User => last.content.push(ask),
@@ -546,6 +568,16 @@ impl Engine {
                 }
                 Decision::Ask(reason) => {
                     let asked = format!("ask ({reason})");
+                    if self.hooks.is_some() {
+                        let message = format!("Odin needs your permission to use {name}");
+                        self.hook(
+                            thread,
+                            "Notification",
+                            "permission_prompt",
+                            serde_json::json!({"message": message, "notification_type": "permission_prompt"}),
+                        )
+                        .await;
+                    }
                     let request = ApprovalRequest {
                         call_id: id.clone(),
                         tool: name.clone(),
@@ -689,19 +721,38 @@ impl Engine {
             })
             .collect();
         if self.hooks.is_some() && !interrupted {
-            for (index, (id, name, input)) in calls.iter().enumerate() {
+            // Only calls that ran: the reference fires neither event for a
+            // call rejected before it ran.
+            for &(index, _) in &allowed {
+                let (id, name, input) = &calls[index];
                 let claude_name = hooks::claude_tool_name(name);
-                let hook_input = serde_json::json!({
-                    "tool_name": claude_name,
-                    "tool_input": hooks::claude_tool_input(input),
-                    "tool_response": {"content": outputs[index].content, "is_error": outputs[index].is_error},
-                    "tool_use_id": id,
-                });
-                let outcome = self
-                    .hook(thread, "PostToolUse", &claude_name, hook_input)
-                    .await;
+                let output = &outputs[index];
+                let (event, hook_input) = if output.is_error {
+                    (
+                        "PostToolUseFailure",
+                        serde_json::json!({
+                            "tool_name": claude_name,
+                            "tool_input": hooks::claude_tool_input(input),
+                            "tool_use_id": id,
+                            "error": output.content,
+                            "is_interrupt": false,
+                        }),
+                    )
+                } else {
+                    (
+                        "PostToolUse",
+                        serde_json::json!({
+                            "tool_name": claude_name,
+                            "tool_input": hooks::claude_tool_input(input),
+                            "tool_response": {"content": output.content, "is_error": false},
+                            "tool_use_id": id,
+                        }),
+                    )
+                };
+                let outcome = self.hook(thread, event, &claude_name, hook_input).await;
                 hook_context[index].extend(outcome.context);
-                if let Some(text) = outcome.updated_output {
+                // A failure cannot be rewritten (reference).
+                if let Some(text) = outcome.updated_output.filter(|_| event == "PostToolUse") {
                     outputs[index].content = text;
                 }
                 if let Some(reason) = outcome.block {

@@ -390,6 +390,7 @@ async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
     let stop = engine
         .run_turn(&mut thread, &prompt, &mut client, ctrl_c)
         .await;
+    engine.end_session(&thread, "other").await;
     if !args.json
         && let Some(path) = thread.log_path()
     {
