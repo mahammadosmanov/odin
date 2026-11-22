@@ -37,7 +37,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   user `settings.json` (allow, deny, allowDomains, statusLine), `--plain`
   chat, `/export`, `/fullscreen` toggle, Esc Esc, `/` completion, paste
   chips with `<pasted_text>`, invisible-Unicode handling, `NO_COLOR`.
-- M3: `odin eval` (pass@k, pass^k), 6 starter tasks in `evals/`,
+- M3: `odin eval` (pass@k, pass^k), 10 starter tasks in `evals/`,
   `scripts/check-budgets.sh`. `--bash-only` control run, `--replay SESSION` (logged answers, no
   model call; eval trials log sessions).
 - M4: macOS Seatbelt for bash, secret-env scrubbing, `/undo`, audit

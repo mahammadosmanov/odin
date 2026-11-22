@@ -1,0 +1,1 @@
+{"prompt": "count.sh should print the number of non-empty lines in its file argument, but it counts empty lines too. Fix count.sh. Do not change data.txt.", "check": "test \"$(sh count.sh data.txt)\" = 3 && test \"$(printf 'x\\n\\n' > t.txt && sh count.sh t.txt)\" = 1 && test \"$(wc -l < data.txt | tr -d ' ')\" = 6", "timeout_s": 300}

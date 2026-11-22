@@ -16,5 +16,11 @@ runs that trial's logged model answers again against current tools, with no
 model call and no cost.
 
 Every check here fails on the untouched repo and passes with a correct
-solution (checked 2026-11-22 with reference solutions). These six tasks are
-a smoke baseline, not a benchmark. Real runs call the model and cost money.
+solution (checked 2026-11-22 with reference solutions; for
+`find-unused-function` a wrong answer also fails). These ten tasks are a
+smoke baseline, not a benchmark: bug fixes in one or several files
+(`fix-fizzbuzz`, `fix-pagination`, `fix-shared-helper`), new behavior
+(`add-slugify`, `add-cli-flag`, `add-validation`), renames
+(`rename-function`, `rename-config-key`), a shell script
+(`fix-shell-script`), and a read-only question (`find-unused-function`).
+Real runs call the model and cost money.

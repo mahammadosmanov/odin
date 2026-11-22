@@ -1,0 +1,1 @@
+{"prompt": "test_all.py fails. Find the cause and fix it in one place. Do not change the tests.", "check": "python3 test_all.py && grep -q 'line(\"tea\", \"0.5\") == \"tea: 50 cents\"' test_all.py", "timeout_s": 300}

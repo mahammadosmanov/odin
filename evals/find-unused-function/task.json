@@ -1,0 +1,1 @@
+{"prompt": "Which function in shapes.py is never used anywhere in this project? Write only its name to answer.txt. Do not change any other file.", "check": "test \"$(tr -d ' \\n' < answer.txt)\" = diagonal && grep -q 'def diagonal' shapes.py && test $(ls | wc -l | tr -d ' ') -le 5", "timeout_s": 300}
