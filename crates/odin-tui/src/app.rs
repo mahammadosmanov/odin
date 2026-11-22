@@ -62,7 +62,18 @@ const SPINNER: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧
 const PREVIEW_LINES: usize = 12;
 /// Slash commands, for completion while typing `/name`.
 const COMMANDS: &[&str] = &[
-    "help", "mode", "new", "undo", "rewind", "context", "export", "btw", "mimir", "compact", "quit",
+    "help",
+    "mode",
+    "new",
+    "undo",
+    "rewind",
+    "context",
+    "export",
+    "fullscreen",
+    "btw",
+    "mimir",
+    "compact",
+    "quit",
 ];
 /// Pastes longer than this (characters or lines) collapse to a chip.
 const PASTE_CHARS: usize = 800;
@@ -102,7 +113,7 @@ const HELP: &[&str] = &[
     "shift+tab cycle mode (ask → accept-edits → read-only) · ctrl+c clear, then quit",
     "!command runs your own shell command; the agent sees its output with your next message",
     "approvals: y allow once · a allow this exact action for the session · n deny",
-    "/mode [name] · /new (new session) · /undo (restore files from the last change) · /rewind (drop the last turn and its file changes) · /context (what fills the context) · /export [file] (conversation as text) · /btw <question> (side question; the answer is not kept) · /mimir <question> (second opinion from --oracle-model) · /compact (continue from a summary) · /help · /quit",
+    "/mode [name] · /new (new session) · /undo (restore files from the last change) · /rewind (drop the last turn and its file changes) · /context (what fills the context) · /export [file] (conversation as text) · /fullscreen (switch inline ↔ fullscreen) · /btw <question> (side question; the answer is not kept) · /mimir <question> (second opinion from --oracle-model) · /compact (continue from a summary) · /help · /quit",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,6 +201,8 @@ pub struct App {
     pub status: Vec<String>,
     /// Something the status line shows changed.
     pub status_due: bool,
+    /// `/fullscreen` asked to switch between inline and fullscreen.
+    pub toggle_screen: bool,
     /// Long pasted texts, shown as `[Pasted text #N]` chips until sent.
     pastes: Vec<String>,
     /// The prompt that started the last turn, for Esc Esc.
@@ -237,6 +250,7 @@ impl App {
             status: Vec::new(),
             status_due: true,
             pastes: Vec::new(),
+            toggle_screen: false,
             last_prompt: None,
             last_esc: None,
         }
@@ -757,6 +771,7 @@ impl App {
                 });
             }
             "context" => self.ops.push(Op::Context),
+            "fullscreen" => self.toggle_screen = true,
             "export" => {
                 let path = if argument.is_empty() {
                     format!("odin-{}.txt", self.thread_id)

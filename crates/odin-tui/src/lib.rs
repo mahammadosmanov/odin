@@ -14,6 +14,7 @@ mod status;
 mod style;
 
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crossterm::event::{
@@ -101,12 +102,37 @@ pub async fn run(
     // no-color.org: a non-empty NO_COLOR turns off color (not other styling).
     let no_color = std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty());
     let mut stdout = std::io::stdout();
+    // Every transcript line so far, for switching renderers mid-session.
+    let mut all: Vec<String> = Vec::new();
+    let mut full_from = 0;
     loop {
         if app.status_due && status_command.is_some() {
             status_at = Some(tokio::time::Instant::now() + Duration::from_millis(300));
         }
         app.status_due = false;
-        let history = app.take_history();
+        let mut history = app.take_history();
+        all.extend(history.iter().cloned());
+        if std::mem::take(&mut app.toggle_screen) {
+            let (width, height) = terminal::size()?;
+            screen = match screen {
+                Renderer::Inline(mut inline) => {
+                    stdout.write_all(&inline.clear())?;
+                    execute!(stdout, terminal::EnterAlternateScreen)?;
+                    FULLSCREEN.store(true, Ordering::Relaxed);
+                    // The full view starts with the whole transcript.
+                    history.clone_from(&all);
+                    full_from = all.len();
+                    Renderer::Full(FullScreen::new(width, height))
+                }
+                Renderer::Full(_) => {
+                    execute!(stdout, terminal::LeaveAlternateScreen)?;
+                    FULLSCREEN.store(false, Ordering::Relaxed);
+                    // Scrollback gets what was shown only in the full view.
+                    history = all[full_from.min(all.len())..].to_vec();
+                    Renderer::Inline(Screen::new(width, height))
+                }
+            };
+        }
         let mut bytes = screen.draw(&history, &app.frame());
         if let Some(text) = app.notify.take() {
             // OSC 9 desktop notification, then a bell for terminals without it.
@@ -194,8 +220,11 @@ async fn sleep_until(at: Option<tokio::time::Instant>) {
 /// undone on drop and on panic.
 struct Terminal {
     keyboard: bool,
-    fullscreen: bool,
 }
+
+/// The alternate screen is on; `/fullscreen` changes it at runtime, so the
+/// panic hook and drop read it here.
+static FULLSCREEN: AtomicBool = AtomicBool::new(false);
 
 impl Terminal {
     fn enter(fullscreen: bool) -> std::io::Result<Self> {
@@ -203,6 +232,7 @@ impl Terminal {
         if fullscreen {
             execute!(std::io::stdout(), terminal::EnterAlternateScreen)?;
         }
+        FULLSCREEN.store(fullscreen, Ordering::Relaxed);
         // Shift+Enter and a lone Esc are only distinct with this protocol.
         let keyboard = terminal::supports_keyboard_enhancement().unwrap_or(false);
         let mut stdout = std::io::stdout();
@@ -215,25 +245,22 @@ impl Terminal {
         }
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            restore(keyboard, fullscreen);
+            restore(keyboard);
             previous(info);
         }));
-        Ok(Self {
-            keyboard,
-            fullscreen,
-        })
+        Ok(Self { keyboard })
     }
 }
 
 impl Drop for Terminal {
     fn drop(&mut self) {
-        restore(self.keyboard, self.fullscreen);
+        restore(self.keyboard);
     }
 }
 
-fn restore(keyboard: bool, fullscreen: bool) {
+fn restore(keyboard: bool) {
     let mut stdout = std::io::stdout();
-    if fullscreen {
+    if FULLSCREEN.load(Ordering::Relaxed) {
         let _ = execute!(stdout, terminal::LeaveAlternateScreen);
     }
     if keyboard {

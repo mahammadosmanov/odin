@@ -130,7 +130,8 @@ hooks are off (with a warning) until you check it and run with
 
 The UI is inline by default: output goes into your terminal's scrollback.
 `--fullscreen` uses the alternate screen instead, with the transcript in a
-view you scroll with PgUp/PgDn; it is gone from the terminal when Odin quits
+view you scroll with PgUp/PgDn (`/fullscreen` switches either way during a
+session, keeping the transcript); it is gone from the terminal when Odin quits
 (the session log keeps it). A non-empty `NO_COLOR` turns off color (bold
 and dim stay), per no-color.org.
 
@@ -157,7 +158,7 @@ get images; other providers are told an image was left out.
 approval and no sandbox: you typed it; secret-named variables are still
 removed). The agent sees its output with your next message.
 
-Commands: `/help`, `/mode [name]`, `/new`, `/undo` (restore files that write/edit changed in the last turn that changed any; shell commands are not undone), `/rewind` (remove the last turn from the conversation and restore its write/edit changes; the session log keeps the cut), `/export [file]` (the conversation as plain text, default `odin-<id>.txt` in the working directory; never replaces a file), `/context` (what the next request holds: system prompt, tools, environment and instructions, conversation; estimated as bytes / 4), `/btw <question>` (a side question: the same model answers from the session so far, on the same cached prompt prefix; the answer is shown, not kept in the conversation), `/mimir <question>` (a second opinion from `--oracle-model`, another model of the same provider; it reads a text transcript, and its answer goes to the agent with your next message), `/compact` (continue in a new session that starts from a summary; also automatic at 85% of the context window), `/quit`.
+Commands: `/help`, `/fullscreen`, `/mode [name]`, `/new`, `/undo` (restore files that write/edit changed in the last turn that changed any; shell commands are not undone), `/rewind` (remove the last turn from the conversation and restore its write/edit changes; the session log keeps the cut), `/export [file]` (the conversation as plain text, default `odin-<id>.txt` in the working directory; never replaces a file), `/context` (what the next request holds: system prompt, tools, environment and instructions, conversation; estimated as bytes / 4), `/btw <question>` (a side question: the same model answers from the session so far, on the same cached prompt prefix; the answer is shown, not kept in the conversation), `/mimir <question>` (a second opinion from `--oracle-model`, another model of the same provider; it reads a text transcript, and its answer goes to the agent with your next message), `/compact` (continue in a new session that starts from a summary; also automatic at 85% of the context window), `/quit`.
 
 ## Safety defaults
 
