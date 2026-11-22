@@ -1,8 +1,8 @@
-//! `odin`: entry point for every Odin surface.
-//!
-//! `odin` starts the terminal UI, `odin exec` runs one headless turn, and
-//! `odin sessions` lists sessions. Protocol servers come later; see
-//! `docs/PLAN.md` §8.
+//! `odin`: entry point for every Odin surface. This file holds the command
+//! line, settings, and engine setup; the surfaces live in their modules:
+//! `ui` (terminal UI, attach), `text` (exec output, plain chat), `shared`
+//! (serve), `acp`, `eval`, `long_task`, `diagnostics` (doctor, check,
+//! sandbox).
 
 use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
