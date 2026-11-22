@@ -627,7 +627,7 @@ fn long_pastes_show_as_a_chip_and_are_sent_whole() {
     assert_eq!(
         app.ops,
         [Op::Send {
-            text: format!("look: {long}")
+            text: format!("look: <pasted_text>\n{long}\n</pasted_text>")
         }]
     );
 }

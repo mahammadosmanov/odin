@@ -509,7 +509,7 @@ impl App {
         for (index, paste) in self.pastes.iter().enumerate() {
             let lines = paste.lines().count();
             let chip = format!("[Pasted text #{} +{lines} lines]", index + 1);
-            text = text.replace(&chip, paste);
+            text = text.replace(&chip, &format!("<pasted_text>\n{paste}\n</pasted_text>"));
         }
         text
     }
