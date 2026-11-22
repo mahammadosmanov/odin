@@ -193,6 +193,25 @@ impl FullScreen {
         self.scroll = self.scroll.saturating_add_signed(lines).min(max);
     }
 
+    /// Scrolls so the nearest line above the bottom one that contains
+    /// `query` (any case) is the bottom line; false if none. Empty `query`:
+    /// back to the end.
+    pub fn search(&mut self, query: &str) -> bool {
+        if query.is_empty() {
+            self.scroll = 0;
+            return true;
+        }
+        let query = query.to_lowercase();
+        let bottom = self.log.len().saturating_sub(self.scroll + 1);
+        let found = self.log[..bottom]
+            .iter()
+            .rposition(|line| strip_color(line).to_lowercase().contains(&query));
+        if let Some(index) = found {
+            self.scroll = self.log.len() - 1 - index;
+        }
+        found.is_some()
+    }
+
     pub fn draw(&mut self, history: &[String], frame: &Frame) -> Vec<u8> {
         self.log.extend_from_slice(history);
         if !history.is_empty() && self.scroll > 0 {
@@ -486,6 +505,26 @@ mod tests {
     fn fit_cuts_with_an_ellipsis() {
         assert_eq!(fit("abcdef", 4), "abc…");
         assert_eq!(fit("abc", 4), "abc");
+    }
+
+    #[test]
+    fn fullscreen_search_scrolls_to_older_matches() {
+        let mut screen = FullScreen::new(20, 6);
+        let history: Vec<String> = ["\x1b[1mError\x1b[0m a", "ok", "error b", "ok", "end"]
+            .map(str::to_owned)
+            .to_vec();
+        let frame = Frame {
+            lines: vec!["footer".into()],
+            cursor: None,
+        };
+        screen.draw(&history, &frame);
+        assert!(screen.search("ERROR"));
+        assert_eq!(screen.scroll, 2, "error b is the bottom line");
+        assert!(screen.search("error"));
+        assert_eq!(screen.scroll, 4, "then the older one, through styling");
+        assert!(!screen.search("error"), "nothing older");
+        assert!(screen.search(""));
+        assert_eq!(screen.scroll, 0);
     }
 
     #[test]

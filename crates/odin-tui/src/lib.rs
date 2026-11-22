@@ -202,6 +202,15 @@ pub async fn run(
                     (Renderer::Full(full), crossterm::event::KeyCode::PageDown) => {
                         full.scroll(-PAGE);
                     }
+                    // In-app search (Claude Code's transcript search; notes
+                    // `ui_ux_patterns.md`): the input text, older on repeat.
+                    (Renderer::Full(full), crossterm::event::KeyCode::Char('o'))
+                        if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) =>
+                    {
+                        if !full.search(app.editor.text()) {
+                            app.warn(&format!("Not found above: {}", app.editor.text()));
+                        }
+                    }
                     _ => app.on_key(key),
                 },
                 Some(Input::Paste(text)) => app.on_paste(&text),
