@@ -261,10 +261,82 @@ fn child(server: &ServerConfig, program: &str, cwd: &Path) -> Result<TokioChildP
     } else {
         tokio::process::Command::new(program)
     };
+    let mut env = BTreeMap::new();
+    for (name, value) in &server.env {
+        env.insert(name, expand(value, |var| std::env::var(var).ok())?);
+    }
     let command = command.configure(|cmd| {
-        cmd.args(&server.args).envs(&server.env).current_dir(cwd);
+        cmd.env_clear()
+            .envs(inherited_env(std::env::vars_os()))
+            .args(&server.args)
+            .envs(&env)
+            .current_dir(cwd);
     });
     TokioChildProcess::new(command).map_err(|error| error.to_string())
+}
+
+/// Expands `${VAR}` and `${VAR:-default}` (Claude Code's `.mcp.json` forms),
+/// so keys stay out of the config file. An unset variable with no default
+/// is an error; Claude Code instead keeps the text (inference: failing is clearer).
+fn expand(value: &str, get: impl Fn(&str) -> Option<String>) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some(start) = rest.find("${") {
+        let Some(len) = rest[start..].find('}') else {
+            break;
+        };
+        out.push_str(&rest[..start]);
+        let inner = &rest[start + 2..start + len];
+        let (name, default) = match inner.split_once(":-") {
+            Some((name, default)) => (name, Some(default)),
+            None => (inner, None),
+        };
+        match get(name).or(default.map(str::to_owned)) {
+            Some(text) => out.push_str(&text),
+            None => return Err(format!("environment variable {name} is not set")),
+        }
+        rest = &rest[start + len + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+#[test]
+fn expands_variable_references() {
+    let get = |name: &str| (name == "KEY").then(|| "k1".to_owned());
+    assert_eq!(expand("Bearer ${KEY}", get).unwrap(), "Bearer k1");
+    assert_eq!(expand("${NO:-d}/${KEY}", get).unwrap(), "d/k1");
+    assert_eq!(expand("plain $HOME {x}", get).unwrap(), "plain $HOME {x}");
+    assert!(expand("${NO}", get).unwrap_err().contains("NO"));
+}
+
+/// The variables a stdio server inherits; others (API keys) need its `env`.
+/// Hermes Agent's list (notes `general_agents_and_security.md`).
+fn inherited_env(
+    vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)> {
+    const KEEP: &[&str] = &[
+        "PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "SHELL", "TMPDIR",
+    ];
+    vars.filter(|(name, _)| {
+        name.to_str()
+            .is_some_and(|name| KEEP.contains(&name) || name.starts_with("XDG_"))
+    })
+}
+
+#[test]
+fn stdio_servers_inherit_only_safe_variables() {
+    let vars = [
+        ("PATH", "/bin"),
+        ("XDG_DATA_HOME", "/d"),
+        ("ANTHROPIC_API_KEY", "k"),
+        ("FOO", "x"),
+    ]
+    .map(|(name, value)| (name.into(), value.into()));
+    let kept: Vec<_> = inherited_env(vars.into_iter())
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(kept, ["PATH", "XDG_DATA_HOME"]);
 }
 
 /// SHA-256 over each tool's name, description, and input schema, by name.

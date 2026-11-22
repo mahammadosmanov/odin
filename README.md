@@ -109,8 +109,12 @@ send your data out in a URL. Off by default; searches are billed by Anthropic.
 MCP servers: put `{"mcpServers": {"name": {"command": "...", "args": [],
 "env": {}}}}` in `~/.config/odin/mcp.json` (or pass `--mcp FILE`). Their tools
 appear as `mcp__<server>__<tool>`. Tools marked read-only by the server run
-freely; others ask (allow-for-session covers that tool). Servers run with
-your environment and are not sandboxed unless their entry has
+freely; others ask (allow-for-session covers that tool). Stdio servers get
+only `PATH`, `HOME`, `USER`, `LANG`, `LC_ALL`, `TERM`, `SHELL`, `TMPDIR` and
+`XDG_*` from your environment (Hermes Agent's list), plus their `env`, where
+`"${VAR}"` or `"${VAR:-default}"` reads a variable (so `"GITHUB_TOKEN":
+"${GITHUB_TOKEN}"` passes a key without writing it in the file; an unset
+variable stops that server). They are not sandboxed unless their entry has
 `"sandbox": true` (macOS: no network, writes only to the workspace; a
 server that needs the network will fail). A remote server (MCP streamable
 HTTP) uses `"url"` instead of `"command"`, with optional `"headers"` and

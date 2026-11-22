@@ -279,3 +279,4 @@ Claude Code feeds LSP diagnostics into context after each edit and offers a read
 - Whether OpenCode V2 changed LSP defaults or added an LSP tool: No source, cannot verify.
 - Crush LSP configuration details and whether diagnostics are injected: No source, cannot verify.
 - `lsp-types` crate status: not checked; No source, cannot verify.
+- Claude Code `.mcp.json` expands `${VAR}` and `${VAR:-default}` in a server's `command`, `args`, `env`, `url`, `headers`; an unset variable with no default leaves the text unexpanded with a warning. — [Claude Code MCP docs](https://code.claude.com/docs/en/mcp), section "Environment variable expansion in `.mcp.json`" (fetched 2026-11-22; this section came back as a tool summary, not verbatim; the warning sentences are verbatim from "Configuration warnings")

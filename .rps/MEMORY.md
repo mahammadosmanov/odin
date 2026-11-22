@@ -33,3 +33,5 @@
   ptrace, drop LD_PRELOAD/DYLD_*; notes `claude_code_and_codex.md` §1). It
   needs `unsafe` system calls and the workspace forbids `unsafe_code`.
   Revisit only with an owner decision to allow one small audited module.
+
+- 2026-11-22: MCP stdio servers no longer inherit the full environment. A server that needed an inherited variable (API key, proxy) must name it in `env` as `"${VAR}"`. Unset variable → server fails to start (chosen over Claude Code's keep-the-text behavior; inference).
