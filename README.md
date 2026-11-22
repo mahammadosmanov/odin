@@ -44,7 +44,9 @@ ANTHROPIC_API_KEY=... target/release/odin
 - `odin --continue` resumes the newest session in this directory;
   `odin --resume <id>` resumes a given one; `odin --resume` alone shows a
   numbered list to pick from; `odin sessions` lists them
-  (`--search TEXT` keeps sessions whose messages contain it).
+  (`--search TEXT` keeps sessions whose messages contain it; a session that
+  an Odin process has open shows `running`). A running session cannot be
+  resumed by a second process (its log is locked).
 - `odin eval evals -k 3` runs the eval tasks in `evals/` three times each
   and prints pass@1, pass@k, and pass^k (calls the model; costs money).
 - Providers: `--provider anthropic` (default when `ANTHROPIC_API_KEY` is

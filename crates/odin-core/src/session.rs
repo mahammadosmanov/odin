@@ -61,46 +61,38 @@ impl SessionLog {
             .create_new(true)
             .append(true)
             .open(&path)?;
+        lock(&file, &path)?;
         let mut log = Self { file, path };
         log.append(header)?;
         Ok(log)
     }
 
-    /// Opens an existing log for appending and returns its entries.
+    /// Opens an existing log for appending and returns its entries. Fails
+    /// while another process has the log open, so two writers never mix.
     pub fn open(path: PathBuf) -> std::io::Result<(Self, Vec<Entry>)> {
-        let text = std::fs::read_to_string(&path)?;
-        let segments: Vec<&str> = text.split_inclusive('\n').collect();
-        let mut entries = Vec::new();
-        let mut valid_len = 0;
-        for (number, segment) in segments.iter().enumerate() {
-            if segment.trim().is_empty() {
-                valid_len += segment.len();
-                continue;
-            }
-            let entry = serde_json::from_str::<Entry>(segment.trim_end())
-                .ok()
-                .filter(|_| segment.ends_with('\n'));
-            match entry {
-                Some(entry) => {
-                    entries.push(entry);
-                    valid_len += segment.len();
-                }
-                // A torn last line (crash while writing) is cut off below;
-                // damage anywhere else is an error, never silently skipped.
-                None if number + 1 == segments.len() => break,
-                None => {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        format!("{}:{}: not a valid entry", path.display(), number + 1),
-                    ));
-                }
-            }
-        }
         let file = OpenOptions::new().append(true).open(&path)?;
+        lock(&file, &path)?;
+        let text = std::fs::read_to_string(&path)?;
+        let (entries, valid_len) = parse(&path, &text)?;
         if valid_len < text.len() {
             file.set_len(valid_len as u64)?;
         }
         Ok((Self { file, path }, entries))
+    }
+
+    /// Reads a log without changing it; a torn last line is left out.
+    pub fn read(path: &Path) -> std::io::Result<Vec<Entry>> {
+        Ok(parse(path, &std::fs::read_to_string(path)?)?.0)
+    }
+
+    /// Whether a running Odin process has this log open.
+    pub fn in_use(path: &Path) -> bool {
+        File::open(path).is_ok_and(|file| {
+            matches!(
+                file.try_lock_shared(),
+                Err(std::fs::TryLockError::WouldBlock)
+            )
+        })
     }
 
     pub fn append(&mut self, entry: &Entry) -> std::io::Result<()> {
@@ -183,6 +175,58 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (year, month, day)
 }
 
+/// Takes the log's exclusive lock; the OS drops it when the process ends,
+/// even after a crash.
+fn lock(file: &File, path: &Path) -> std::io::Result<()> {
+    // A child process forked by another thread holds a copy of the lock
+    // until it execs, so a just-released log can look busy for a moment.
+    for _ in 0..20 {
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(std::fs::TryLockError::Error(error)) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::ResourceBusy,
+        format!("{} is in use by another Odin process", path.display()),
+    ))
+}
+
+/// Parses a log's text; returns the entries and the length of the valid part.
+fn parse(path: &Path, text: &str) -> std::io::Result<(Vec<Entry>, usize)> {
+    let segments: Vec<&str> = text.split_inclusive('\n').collect();
+    let mut entries = Vec::new();
+    let mut valid_len = 0;
+    for (number, segment) in segments.iter().enumerate() {
+        if segment.trim().is_empty() {
+            valid_len += segment.len();
+            continue;
+        }
+        let entry = serde_json::from_str::<Entry>(segment.trim_end())
+            .ok()
+            .filter(|_| segment.ends_with('\n'));
+        match entry {
+            Some(entry) => {
+                entries.push(entry);
+                valid_len += segment.len();
+            }
+            // A torn last line (crash while writing) is cut off below;
+            // damage anywhere else is an error, never silently skipped.
+            None if number + 1 == segments.len() => break,
+            None => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("{}:{}: not a valid entry", path.display(), number + 1),
+                ));
+            }
+        }
+    }
+    Ok((entries, valid_len))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,7 +264,14 @@ mod tests {
         let (mut log, entries) = SessionLog::open(path.clone()).unwrap();
         assert_eq!(entries, vec![header.clone(), message.clone()]);
         log.append(&message).unwrap();
-        assert_eq!(SessionLog::open(path.clone()).unwrap().1.len(), 3);
+        assert_eq!(SessionLog::read(&path).unwrap().len(), 3);
+        assert!(SessionLog::in_use(&path));
+        assert!(
+            SessionLog::open(path.clone()).is_err(),
+            "one writer at a time"
+        );
+        drop(log);
+        assert!(!SessionLog::in_use(&path));
         assert!(
             SessionLog::create(path.clone(), &header).is_err(),
             "never overwrites"
@@ -236,7 +287,8 @@ mod tests {
         let (mut log, entries) = SessionLog::open(path.clone()).unwrap();
         assert_eq!(entries.len(), 3);
         log.append(&message).unwrap();
-        assert_eq!(SessionLog::open(path.clone()).unwrap().1.len(), 4);
+        assert_eq!(SessionLog::read(&path).unwrap().len(), 4);
+        drop(log);
 
         // Damage in the middle is an error.
         let text = std::fs::read_to_string(&path).unwrap();

@@ -505,7 +505,7 @@ async fn interrupt_during_approval_ends_the_turn_cleanly() {
         )
     );
     assert_eq!(last.text(), "next");
-    let (_, entries) = session::SessionLog::open(log).unwrap();
+    let entries = session::SessionLog::read(&log).unwrap();
     assert!(entries.iter().any(|entry| matches!(
         entry,
         session::Entry::Turn {
@@ -783,7 +783,7 @@ async fn every_decision_goes_to_the_audit_log() {
     run(&engine, &mut thread, "go", &mut Recorder::default())
         .await
         .unwrap();
-    let (_, entries) = session::SessionLog::open(thread.log_path().unwrap().to_owned()).unwrap();
+    let entries = session::SessionLog::read(thread.log_path().unwrap()).unwrap();
     let decisions: Vec<(&str, &str)> = entries
         .iter()
         .filter_map(|entry| match entry {
@@ -799,7 +799,9 @@ async fn every_decision_goes_to_the_audit_log() {
         "{decisions:?}"
     );
     // A log with audit entries still resumes.
-    Thread::resume(thread.log_path().unwrap().to_owned(), Some(&data)).unwrap();
+    let path = thread.log_path().unwrap().to_owned();
+    drop(thread);
+    Thread::resume(path, Some(&data)).unwrap();
 }
 
 #[tokio::test]
@@ -1007,13 +1009,15 @@ async fn rewind_drops_the_last_turn_and_its_file_changes() {
     assert_eq!(restored, [s.cwd.join("new.txt")]);
     assert!(!s.cwd.join("new.txt").exists());
     assert_eq!(thread.messages, after_first);
-    // The log keeps the cut: a resumed thread sees the same history.
-    let resumed = Thread::resume(thread.log_path().unwrap().to_owned(), Some(&data)).unwrap();
-    assert_eq!(resumed.messages, after_first);
     // Rewinding the first turn leaves an empty conversation.
     assert!(thread.rewind().unwrap().is_some());
     assert!(thread.messages.is_empty());
     assert!(thread.rewind().unwrap().is_none());
+    // The log keeps the cuts: a resumed thread sees the same history.
+    let path = thread.log_path().unwrap().to_owned();
+    drop(thread);
+    let resumed = Thread::resume(path, Some(&data)).unwrap();
+    assert!(resumed.messages.is_empty());
 }
 
 #[tokio::test]

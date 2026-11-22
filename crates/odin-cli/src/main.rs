@@ -711,8 +711,8 @@ fn session_path(target: &str) -> PathBuf {
 /// order. Per-call usage is not logged, so replayed calls report none.
 fn replay_provider(target: &str) -> Result<Provider, String> {
     let path = session_path(target);
-    let (_, entries) =
-        SessionLog::open(path.clone()).map_err(|error| format!("{}: {error}", path.display()))?;
+    let entries =
+        SessionLog::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     let responses: Vec<odin_llm::Response> = entries
         .into_iter()
         .filter_map(|entry| match entry {
@@ -1027,7 +1027,7 @@ fn recent_sessions(limit: usize, search: Option<&str>) -> Vec<(PathBuf, String)>
         if found.len() >= limit {
             break;
         }
-        let Ok((_, entries)) = SessionLog::open(path.clone()) else {
+        let Ok(entries) = SessionLog::read(path) else {
             continue;
         };
         if let Some(search) = &search {
@@ -1072,6 +1072,11 @@ fn recent_sessions(limit: usize, search: Option<&str>) -> Vec<(PathBuf, String)>
                     .unwrap_or_default()
             ),
             None => "no turns".into(),
+        };
+        let status = if SessionLog::in_use(path) {
+            format!("{status} · running")
+        } else {
+            status
         };
         let id = path
             .file_stem()
