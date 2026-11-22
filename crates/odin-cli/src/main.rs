@@ -4,7 +4,7 @@
 //! `odin sessions` lists sessions. Protocol servers come later; see
 //! `docs/PLAN.md` §8.
 
-use std::io::{IsTerminal, Read, Write};
+use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -15,10 +15,12 @@ mod diagnostics;
 mod eval;
 mod long_task;
 mod shared;
+mod text;
 use odin_core::session::{Entry, SessionLog, data_dir};
-use odin_core::{Answer, ApprovalRequest, Client, Engine, Guard, Mode, Rule, Thread};
+use odin_core::{Engine, Guard, Mode, Rule, Thread};
 use odin_llm::{Anthropic, OpenAiChat, Provider};
-use odin_protocol::{Event, Item, StopReason};
+use odin_protocol::{Event, StopReason};
+use text::ExecClient;
 
 #[derive(Parser)]
 #[command(
@@ -690,7 +692,7 @@ async fn serve_stdio(common: Common) -> Result<ExitCode, String> {
 /// through protocol channels.
 async fn tui(common: Common) -> Result<ExitCode, String> {
     if common.plain || std::env::var("TERM").is_ok_and(|term| term == "dumb") {
-        return plain(common).await;
+        return text::plain(common).await;
     }
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return Err("the terminal UI needs a terminal; for scripts use `odin exec`".into());
@@ -872,62 +874,6 @@ async fn eval_command(args: EvalArgs) -> Result<ExitCode, String> {
     })
 }
 
-/// The plain chat: read a line, run a turn, print it as text; `/quit` or
-/// end of input ends it.
-async fn plain(common: Common) -> Result<ExitCode, String> {
-    use std::io::BufRead;
-    let Setup {
-        engine, mut thread, ..
-    } = common.setup().await?;
-    let mut client = ExecClient {
-        json: false,
-        ask: true,
-        reasoning: false,
-        styled: false,
-        line_open: false,
-        reasoning_items: Default::default(),
-        tool_items: Default::default(),
-    };
-    println!("Odin, plain mode. Type a message and press Enter; /quit ends.");
-    loop {
-        print!("> ");
-        let _ = std::io::stdout().flush();
-        let mut line = String::new();
-        if std::io::stdin()
-            .lock()
-            .read_line(&mut line)
-            .map_err(|error| error.to_string())?
-            == 0
-        {
-            break;
-        }
-        match line.trim() {
-            "" => continue,
-            "/quit" | "/exit" => break,
-            text => {
-                let ctrl_c = async {
-                    if tokio::signal::ctrl_c().await.is_err() {
-                        std::future::pending::<()>().await;
-                    }
-                };
-                let _ = engine
-                    .run_turn(&mut thread, text, &mut client, ctrl_c)
-                    .await;
-            }
-        }
-    }
-    engine.end_session(&thread, "other").await;
-    if let Some(path) = thread.log_path() {
-        println!(
-            "Resume this session: odin --resume {}",
-            path.file_stem()
-                .and_then(|stem| stem.to_str())
-                .unwrap_or("?")
-        );
-    }
-    Ok(ExitCode::SUCCESS)
-}
-
 async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
     let prompt = if args.prompt == "-" {
         let mut text = String::new();
@@ -1098,145 +1044,6 @@ fn provider(args: &Common) -> Result<(Provider, Vec<String>), String> {
         other => Err(format!(
             "unknown provider `{other}` (use anthropic, openai, openai-responses, or ollama)"
         )),
-    }
-}
-
-/// Prints a turn for humans (stdout: the answer; stderr: activity) or as
-/// JSON lines. It never asks: actions that need approval are refused.
-struct ExecClient {
-    json: bool,
-    /// Ask approval questions on the terminal (plain chat) instead of refusing.
-    ask: bool,
-    reasoning: bool,
-    styled: bool,
-    /// The answer text on stdout does not end with a newline yet.
-    line_open: bool,
-    reasoning_items: std::collections::HashSet<String>,
-    tool_items: std::collections::HashSet<String>,
-}
-
-impl ExecClient {
-    fn note(&mut self, text: &str) {
-        if self.styled {
-            eprintln!("\x1b[2m{text}\x1b[0m");
-        } else {
-            eprintln!("{text}");
-        }
-    }
-
-    fn end_line(&mut self) {
-        if self.line_open {
-            println!();
-            self.line_open = false;
-        }
-    }
-}
-
-impl Client for ExecClient {
-    fn event(&mut self, event: Event) {
-        if self.json {
-            println!(
-                "{}",
-                serde_json::to_string(&event).expect("events serialize")
-            );
-            return;
-        }
-        match event {
-            Event::ItemStarted {
-                item_id,
-                item: Item::ToolCall { name, subject, .. },
-            } => {
-                self.tool_items.insert(item_id);
-                self.end_line();
-                self.note(&format!("› {name} {}", first_line(&subject, 100)));
-            }
-            Event::ItemCompleted {
-                item:
-                    Item::ToolCall {
-                        output: Some(output),
-                        is_error: true,
-                        ..
-                    },
-                ..
-            } => self.note(&format!("  ✗ {}", first_line(&output, 160))),
-            Event::ItemStarted {
-                item_id,
-                item: Item::Reasoning { .. },
-            } => {
-                self.reasoning_items.insert(item_id);
-            }
-            Event::ItemDelta { item_id, delta } if self.reasoning_items.contains(&item_id) => {
-                if self.reasoning {
-                    eprint!(
-                        "{}",
-                        if self.styled {
-                            format!("\x1b[2m{delta}\x1b[0m")
-                        } else {
-                            delta
-                        }
-                    );
-                }
-            }
-            // Live tool output; the result line comes with the completed item.
-            Event::ItemDelta { item_id, .. } if self.tool_items.contains(&item_id) => {}
-            Event::ItemDelta { delta, .. } => {
-                print!("{delta}");
-                let _ = std::io::stdout().flush();
-                self.line_open = !delta.ends_with('\n');
-            }
-            Event::ItemCompleted {
-                item: Item::Reasoning { .. },
-                ..
-            } if self.reasoning => eprintln!(),
-            Event::ItemCompleted {
-                item: Item::AgentMessage { .. },
-                ..
-            } => self.end_line(),
-            Event::TurnCompleted { stop, usage, .. } => {
-                self.end_line();
-                self.note(&format!(
-                    "[{} · input {} · cached {} · output {}]",
-                    stop_label(&stop),
-                    usage.input_tokens + usage.cache_write_tokens,
-                    usage.cache_read_tokens,
-                    usage.output_tokens
-                ));
-            }
-            Event::Error { message } => {
-                self.end_line();
-                eprintln!("error: {message}");
-            }
-            _ => {}
-        }
-    }
-
-    fn approve(&mut self, request: &ApprovalRequest) -> impl Future<Output = Answer> + Send {
-        if self.ask {
-            self.end_line();
-            println!("Odin asks to run {}: {}", request.tool, request.subject);
-            println!("Reason: {}", request.reason);
-            print!("Allow? 1 once, 2 always this session, 3 no: \x07");
-            let _ = std::io::stdout().flush();
-            let mut answer = String::new();
-            let _ = std::io::stdin().read_line(&mut answer);
-            let answer = match answer.trim() {
-                "1" | "y" => Answer::AllowOnce,
-                "2" | "a" => Answer::AllowSession,
-                _ => Answer::Deny,
-            };
-            return std::future::ready(answer);
-        }
-        if !self.json {
-            self.end_line();
-            self.note(&format!(
-                "  ✗ not run: {} needs approval ({}). Allow it with --allow '{}({}*)' or --mode.",
-                request.tool,
-                request.reason,
-                request.tool,
-                first_line(&request.subject, 40)
-            ));
-        }
-        std::future::ready(Answer::Deny)
     }
 }
 
