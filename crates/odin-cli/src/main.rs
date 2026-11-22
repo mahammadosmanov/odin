@@ -536,9 +536,23 @@ async fn serve_socket(common: Common, path: PathBuf) -> Result<ExitCode, String>
     let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel::<Event>();
     let (fanout, _) = tokio::sync::broadcast::channel::<String>(4096);
     let send_all = fanout.clone();
+    // The session so far for clients that attach later: every event except
+    // deltas (finished items repeat their full text), since the last
+    // thread start. The lock makes snapshot plus subscribe gap-free.
+    let past = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let record = std::sync::Arc::clone(&past);
     let forward = async move {
         while let Some(event) = events_rx.recv().await {
-            let _ = send_all.send(serde_json::to_string(&event).expect("serializes"));
+            let line = serde_json::to_string(&event).expect("serializes");
+            let mut past = record
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match &event {
+                Event::ThreadStarted { .. } => *past = vec![line.clone()],
+                Event::ItemDelta { .. } => {}
+                _ => past.push(line.clone()),
+            }
+            let _ = send_all.send(line);
         }
     };
     eprintln!("odin: serving on {}", path.display());
@@ -552,9 +566,17 @@ async fn serve_socket(common: Common, path: PathBuf) -> Result<ExitCode, String>
                 accepted = listener.accept() => {
                     let Ok((stream, _)) = accepted else { continue };
                     let ops = ops_tx.clone();
-                    let mut events = fanout.subscribe();
+                    let (snapshot, mut events) = {
+                        let past = past.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        (past.clone(), fanout.subscribe())
+                    };
                     clients.spawn(async move {
                         let (read, mut write) = stream.into_split();
+                        for line in snapshot {
+                            if write.write_all(format!("{line}\n").as_bytes()).await.is_err() {
+                                return;
+                            }
+                        }
                         let mut lines = tokio::io::BufReader::new(read).lines();
                         loop {
                             tokio::select! {

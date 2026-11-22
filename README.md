@@ -32,8 +32,8 @@ ANTHROPIC_API_KEY=... target/release/odin
   one JSON event per line on stdout. Types: `crates/odin-protocol/src/lib.rs`;
   `odin schema` prints their JSON Schema for generating client types.
   `odin serve --socket PATH` serves on a Unix socket (mode 0600) instead:
-  several clients can attach to the same session and detach; each gets
-  the events from when it attached. Ctrl+C ends it.
+  several clients can attach to the same session and detach; a client that
+  attaches later first gets the session so far (every event but deltas). Ctrl+C ends it.
 - `odin acp` runs Odin as an Agent Client Protocol agent on stdio, for
   editors such as Zed (several sessions per process). The editor's MCP servers
   (stdio and HTTP) join Odin's own; Odin's config wins on a name clash.

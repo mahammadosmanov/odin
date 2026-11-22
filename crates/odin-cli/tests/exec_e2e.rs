@@ -924,6 +924,21 @@ fn serve_socket_lets_two_clients_share_a_session() {
         };
         assert_eq!(done["stop"], "end_turn");
     }
+    // A client that attaches later first gets the session so far.
+    let late = UnixStream::connect(&socket).unwrap();
+    late.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .unwrap();
+    let mut lines = BufReader::new(&late).lines();
+    let first: serde_json::Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+    assert_eq!(first["event"], "thread_started");
+    let answer = loop {
+        let event: serde_json::Value =
+            serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        if event["event"] == "item_completed" && event["item"]["kind"] == "agent_message" {
+            break event;
+        }
+    };
+    assert_eq!(answer["item"]["text"], "Shared.");
     Command::new("kill")
         .args(["-INT", &child.id().to_string()])
         .status()
