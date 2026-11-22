@@ -24,7 +24,15 @@ pub async fn start(allow: Vec<String>) -> std::io::Result<u16> {
     let port = listener.local_addr()?.port();
     let allow: Vec<String> = allow
         .into_iter()
-        .map(|domain| domain.trim().trim_start_matches("*.").to_ascii_lowercase())
+        .map(|domain| {
+            domain
+                .trim()
+                .trim_start_matches("*.")
+                .trim_end_matches('.')
+                .to_ascii_lowercase()
+        })
+        // An empty entry would match every name that ends with a dot.
+        .filter(|domain| !domain.is_empty())
         .collect();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
@@ -109,9 +117,11 @@ async fn refuse(client: &mut TcpStream, status: &str, reason: &str) -> std::io::
 
 /// `host` is an allowlisted domain or one of its subdomains.
 pub fn allowed(host: &str, allow: &[String]) -> bool {
-    allow
-        .iter()
-        .any(|domain| host == domain || host.ends_with(&format!(".{domain}")))
+    !host.is_empty()
+        && allow
+            .iter()
+            .filter(|domain| !domain.is_empty())
+            .any(|domain| host == domain || host.ends_with(&format!(".{domain}")))
 }
 
 /// Not loopback, private, link-local, or otherwise special.
@@ -150,6 +160,7 @@ mod tests {
         let allow = vec!["crates.io".to_owned()];
         assert!(allowed("crates.io", &allow) && allowed("static.crates.io", &allow));
         assert!(!allowed("evilcrates.io", &allow) && !allowed("crates.io.evil.com", &allow));
+        assert!(!allowed("", &[String::new()]) && !allowed("any.", &[String::new()]));
         for private in [
             "127.0.0.1",
             "10.1.2.3",
