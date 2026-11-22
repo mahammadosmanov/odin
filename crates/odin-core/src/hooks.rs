@@ -8,7 +8,9 @@
 //! stdin; exit code 2 blocks (stderr is the reason); JSON on stdout can
 //! decide too. Odin supports `command` handlers and the events
 //! `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`.
-//! Not supported yet: `updatedInput`, `if` conditions, project hook files.
+//! PreToolUse `updatedInput` replaces the whole tool input; PostToolUse
+//! `updatedToolOutput` replaces the result. Not supported yet: `defer`, `if`
+//! conditions, project hook files.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -54,6 +56,10 @@ pub struct Outcome {
     /// Text for the model (plain stdout where the event allows it, or
     /// `additionalContext`).
     pub context: Vec<String>,
+    /// PreToolUse `updatedInput`: the new whole tool input.
+    pub updated_input: Option<Value>,
+    /// PostToolUse `updatedToolOutput`: the new tool result.
+    pub updated_output: Option<String>,
 }
 
 /// Plain stdout and hook strings are capped at this many characters, as in
@@ -131,6 +137,14 @@ fn apply(event: &str, code: Option<i32>, stdout: &str, stderr: &str, outcome: &m
                 let reason = specific["permissionDecisionReason"]
                     .as_str()
                     .unwrap_or("denied by a hook");
+                // The reference: `updatedInput` is ignored with "defer". The
+                // first hook's rewrite wins (the reference does not say).
+                if specific["updatedInput"].is_object() && specific["permissionDecision"] != "defer"
+                {
+                    outcome
+                        .updated_input
+                        .get_or_insert_with(|| specific["updatedInput"].clone());
+                }
                 match specific["permissionDecision"].as_str() {
                     Some("deny") => {
                         outcome.block.get_or_insert_with(|| cut(reason));
@@ -142,6 +156,13 @@ fn apply(event: &str, code: Option<i32>, stdout: &str, stderr: &str, outcome: &m
                     }
                     _ => {}
                 }
+            }
+            if event == "PostToolUse" && outcome.updated_output.is_none() {
+                outcome.updated_output = match &specific["updatedToolOutput"] {
+                    Value::Null => None,
+                    Value::String(text) => Some(text.clone()),
+                    other => Some(other.to_string()),
+                };
             }
             if value["decision"] == "block" {
                 let reason = value["reason"].as_str().unwrap_or("blocked by a hook");
@@ -245,6 +266,18 @@ pub fn claude_tool_input(input: &str) -> Value {
     value
 }
 
+/// The reverse of `claude_tool_input`: a hook's `updatedInput` back as an
+/// Odin tool input (`file_path` is read as `path`).
+pub fn odin_tool_input(mut value: Value) -> String {
+    if let Some(path) = value
+        .as_object_mut()
+        .and_then(|map| map.remove("file_path"))
+    {
+        value["path"] = path;
+    }
+    value.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,6 +325,25 @@ mod tests {
             .run("UserPromptSubmit", "", json!({"prompt": "hi"}), dir.path())
             .await;
         assert_eq!(prompt.context, ["today is Monday"]);
+        let mut rewrite = Outcome::default();
+        apply(
+            "PreToolUse",
+            Some(0),
+            r#"{"hookSpecificOutput":{"permissionDecision":"ask","updatedInput":{"command":"ls -a"}}}"#,
+            "",
+            &mut rewrite,
+        );
+        assert_eq!(rewrite.updated_input, Some(json!({"command": "ls -a"})));
+        assert_eq!(rewrite.permission.as_deref(), Some("ask"));
+        let mut post = Outcome::default();
+        apply(
+            "PostToolUse",
+            Some(0),
+            r#"{"hookSpecificOutput":{"updatedToolOutput":"redacted"}}"#,
+            "",
+            &mut post,
+        );
+        assert_eq!(post.updated_output.as_deref(), Some("redacted"));
         let stop = hooks.run("Stop", "", json!({}), dir.path()).await;
         assert_eq!(stop.block.as_deref(), Some("run the tests"));
     }
@@ -300,6 +352,8 @@ mod tests {
     fn claude_names() {
         assert_eq!(claude_tool_name("bash"), "Bash");
         assert_eq!(claude_tool_name("mcp__a__b"), "mcp__a__b");
-        assert_eq!(claude_tool_input(r#"{"path":"a"}"#)["file_path"], "a");
+        let input = claude_tool_input(r#"{"path":"a"}"#);
+        assert_eq!(input["file_path"], "a");
+        assert_eq!(odin_tool_input(input), r#"{"path":"a"}"#);
     }
 }

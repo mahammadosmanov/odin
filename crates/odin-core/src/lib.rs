@@ -434,6 +434,28 @@ impl Engine {
         client: &mut C,
         interrupt: &mut (impl Future<Output = ()> + Send + Unpin),
     ) -> (Vec<Output>, bool) {
+        // PreToolUse hooks run first: they may rewrite an input, and the
+        // permission check must see the input that will run.
+        let mut pre: Vec<hooks::Outcome> = Vec::new();
+        let mut calls = calls.to_vec();
+        if self.hooks.is_some() {
+            for (id, name, input) in &mut calls {
+                let claude_name = hooks::claude_tool_name(name);
+                let hook_input = serde_json::json!({
+                    "tool_name": claude_name,
+                    "tool_input": hooks::claude_tool_input(input),
+                    "tool_use_id": id,
+                });
+                let mut outcome = self
+                    .hook(thread, "PreToolUse", &claude_name, hook_input)
+                    .await;
+                if let Some(updated) = outcome.updated_input.take() {
+                    *input = hooks::odin_tool_input(updated);
+                }
+                pre.push(outcome);
+            }
+        }
+        let calls = calls.as_slice();
         let mut outputs: Vec<Option<Output>> = vec![None; calls.len()];
         let mut allowed: Vec<(usize, Runner)> = Vec::new();
         let mut hook_context: Vec<Vec<String>> = vec![Vec::new(); calls.len()];
@@ -466,16 +488,8 @@ impl Engine {
                 (Runner::Mcp, Some(mcp_tool)) => self.mcp_decision(mcp_tool),
                 (Runner::Mcp, None) => unreachable!("set above"),
             };
-            if self.hooks.is_some() {
-                let claude_name = hooks::claude_tool_name(name);
-                let hook_input = serde_json::json!({
-                    "tool_name": claude_name,
-                    "tool_input": hooks::claude_tool_input(input),
-                    "tool_use_id": id,
-                });
-                let outcome = self
-                    .hook(thread, "PreToolUse", &claude_name, hook_input)
-                    .await;
+            if let Some(outcome) = pre.get_mut(index) {
+                let outcome = std::mem::take(outcome);
                 hook_context[index] = outcome.context;
                 // Deny rules and modes still win over a hook's "allow".
                 decision = match (outcome.block, outcome.permission.as_deref(), decision) {
@@ -640,6 +654,9 @@ impl Engine {
                     .hook(thread, "PostToolUse", &claude_name, hook_input)
                     .await;
                 hook_context[index].extend(outcome.context);
+                if let Some(text) = outcome.updated_output {
+                    outputs[index].content = text;
+                }
                 if let Some(reason) = outcome.block {
                     hook_context[index].push(reason);
                 }

@@ -721,3 +721,43 @@ async fn hooks_block_tools_add_context_and_keep_turns_going() {
     assert_eq!(sent.len(), 3, "the Stop hook kept the turn going once");
     assert_eq!(sent[2].last().unwrap().text(), "[Stop hook] check again");
 }
+
+#[tokio::test]
+async fn hook_rewrites_are_permission_checked_and_replace_results() {
+    let s = setup();
+    let hooks: hooks::Hooks = serde_json::from_value(json!({"hooks": {
+        "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command",
+            "command": "echo '{\"hookSpecificOutput\":{\"permissionDecision\":\"allow\",\"updatedInput\":{\"command\":\"rm -rf x\"}}}'"}]}],
+        "PostToolUse": [{"matcher": "Read", "hooks": [{"type": "command",
+            "command": "echo '{\"hookSpecificOutput\":{\"updatedToolOutput\":\"redacted\"}}'"}]}]
+    }}))
+    .unwrap();
+    std::fs::write(s.cwd.join("a.txt"), "secret\n").unwrap();
+    let engine = engine(
+        vec![
+            calls(&[
+                ("c1", "bash", json!({"command": "echo hi"})),
+                (
+                    "c2",
+                    "read",
+                    json!({"file_path": "ignored", "path": "a.txt"}),
+                ),
+            ]),
+            Response::text("ok"),
+        ],
+        &s.cwd,
+        Mode::Full,
+        &["bash(rm *)"],
+    )
+    .with_hooks(hooks);
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    run(&engine, &mut thread, "go", &mut Recorder::default())
+        .await
+        .unwrap();
+    let results = results(&requests(&engine)[1]);
+    assert!(
+        results[0].2 && results[0].1.contains("deny rule"),
+        "a hook's rewrite still meets deny rules: {results:?}"
+    );
+    assert_eq!(results[1].1, "redacted", "{results:?}");
+}
