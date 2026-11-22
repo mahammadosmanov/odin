@@ -115,7 +115,10 @@ reused. Supported events: `SessionStart`, `SessionEnd`, `UserPromptSubmit`,
 question), `SubagentStart` (`additionalContext` goes to the raven) and
 `SubagentStop` (block with a reason to send the raven back; agent type
 `raven`), `Notification`, `PreCompact`, `PostCompact`, `Stop`.
-Hooks see Claude-style tool names (`Bash`, `Edit`) and `file_path`. Not yet:
+Hooks see Claude-style tool names (`Bash`, `Edit`) and `file_path`. Odin
+records a hash of hooks.json on first use; if the file changes later, its
+hooks are off (with a warning) until you check it and run with
+`--hooks-retrust`. Not yet:
 `defer`, `if`, project hook files.
 
 ## Terminal UI keys

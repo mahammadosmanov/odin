@@ -174,6 +174,9 @@ struct Common {
     /// ~/.config/odin/mcp.json when it exists.
     #[arg(long, value_name = "FILE")]
     mcp: Option<PathBuf>,
+    /// Trust the current hooks.json again (after it changed and you checked it).
+    #[arg(long)]
+    hooks_retrust: bool,
     /// Trust the current tool lists of all MCP servers again (after a
     /// server changed its tools and you checked them).
     #[arg(long)]
@@ -349,8 +352,14 @@ impl Common {
             parse(&self.deny)?,
         );
         guard.sandbox = sandbox;
-        let hooks =
-            odin_core::hooks::Hooks::load(&odin_core::session::config_dir().join("hooks.json"))?;
+        let (hooks, warning) = odin_core::hooks::Hooks::load_trusted(
+            &odin_core::session::config_dir().join("hooks.json"),
+            &data_dir().join("hook-trust.json"),
+            self.hooks_retrust,
+        )?;
+        if let Some(warning) = warning {
+            eprintln!("odin: {warning}");
+        }
         let mut engine = Engine::new(provider, guard).with_hooks(hooks);
         if let Some(model) = &self.oracle_model {
             let mut oracle = self.clone();
@@ -841,7 +850,15 @@ async fn doctor(common: Common) -> Result<ExitCode, String> {
     );
     check(
         "hooks",
-        odin_core::hooks::Hooks::load(&config.join("hooks.json")).map(|_| "loaded".to_owned()),
+        odin_core::hooks::Hooks::load_trusted(
+            &config.join("hooks.json"),
+            &data_dir().join("hook-trust.json"),
+            false,
+        )
+        .and_then(|(_, warning)| match warning {
+            Some(warning) => Err(warning),
+            None => Ok("loaded".to_owned()),
+        }),
     );
     let cwd = match &common.cd {
         Some(dir) => dir.clone(),

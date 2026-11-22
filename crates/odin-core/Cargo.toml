@@ -20,6 +20,7 @@ odin-tools = { version = "0.0.1", path = "../odin-tools" }
 regex = "1.13"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
+sha2 = "0.11"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt", "macros", "sync", "time", "process", "io-util"] }
 

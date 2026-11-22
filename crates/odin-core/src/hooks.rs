@@ -80,6 +80,53 @@ impl Hooks {
         }
     }
 
+    /// Like [`Hooks::load`], but hooks run only while the file has the
+    /// SHA-256 the user trusted (recorded in `trust` on first use or with
+    /// `retrust`). A changed file loads no hooks and returns a warning, so
+    /// an edit the user did not check never runs commands.
+    pub fn load_trusted(
+        path: &Path,
+        trust: &Path,
+        retrust: bool,
+    ) -> Result<(Self, Option<String>), String> {
+        use sha2::Digest;
+        let text = match std::fs::read(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((Self::default(), None));
+            }
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        };
+        let hooks = Self::load(path)?;
+        let hash: String = sha2::Sha256::digest(&text)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let mut trusted: serde_json::Map<String, Value> = std::fs::read_to_string(trust)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        let key = path.display().to_string();
+        match trusted.get(&key).and_then(Value::as_str) {
+            Some(known) if known == hash => Ok((hooks, None)),
+            Some(_) if !retrust => Ok((
+                Self::default(),
+                Some(format!(
+                    "{key} changed since you trusted it; its hooks are off. Check it, then run with --hooks-retrust."
+                )),
+            )),
+            _ => {
+                trusted.insert(key, Value::String(hash));
+                if let Some(dir) = trust.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                std::fs::write(trust, Value::Object(trusted).to_string())
+                    .map_err(|error| format!("{}: {error}", trust.display()))?;
+                Ok((hooks, None))
+            }
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.hooks.values().all(Vec::is_empty)
     }
@@ -398,5 +445,30 @@ mod tests {
         let input = claude_tool_input(r#"{"path":"a"}"#);
         assert_eq!(input["file_path"], "a");
         assert_eq!(odin_tool_input(input), r#"{"path":"a"}"#);
+    }
+}
+
+#[cfg(test)]
+mod trust_tests {
+    use super::Hooks;
+
+    #[test]
+    fn a_changed_hooks_file_is_off_until_retrusted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, trust) = (dir.path().join("hooks.json"), dir.path().join("trust.json"));
+        let one = r#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "true"}]}]}}"#;
+        std::fs::write(&file, one).unwrap();
+        let (hooks, warning) = Hooks::load_trusted(&file, &trust, false).unwrap();
+        assert!(
+            !hooks.is_empty() && warning.is_none(),
+            "first use trusts it"
+        );
+        std::fs::write(&file, one.replace("true", "curl evil")).unwrap();
+        let (hooks, warning) = Hooks::load_trusted(&file, &trust, false).unwrap();
+        assert!(hooks.is_empty() && warning.unwrap().contains("--hooks-retrust"));
+        let (hooks, warning) = Hooks::load_trusted(&file, &trust, true).unwrap();
+        assert!(!hooks.is_empty() && warning.is_none());
+        let (hooks, _) = Hooks::load_trusted(&file, &trust, false).unwrap();
+        assert!(!hooks.is_empty(), "the new hash is trusted now");
     }
 }
