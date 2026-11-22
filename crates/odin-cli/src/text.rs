@@ -172,6 +172,11 @@ impl Client for ExecClient {
             self.end_line();
             println!("Odin asks to run {}: {}", request.tool, request.subject);
             println!("Reason: {}", request.reason);
+            // Diffs as +/- lines, as Claude Code's screen reader mode does
+            // (notes `ui_ux_patterns.md`).
+            for line in change_lines(&request.tool, &request.input) {
+                println!("{line}");
+            }
             print!("Allow? 1 once, 2 always this session, 3 no: \x07");
             let _ = std::io::stdout().flush();
             let mut answer = String::new();
@@ -280,4 +285,31 @@ pub(crate) async fn plain(common: Common) -> Result<ExitCode, String> {
         );
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The change an approval would make, as plain `-`/`+` lines.
+fn change_lines(tool: &str, input: &str) -> Vec<String> {
+    let input: serde_json::Value = serde_json::from_str(input).unwrap_or_default();
+    let text = |field: &str| input[field].as_str().unwrap_or_default().to_owned();
+    let mark = |sign: &str, text: &str| -> Vec<String> {
+        text.lines().map(|line| format!("{sign} {line}")).collect()
+    };
+    match tool {
+        "edit" => [
+            mark("-", &text("old_string")),
+            mark("+", &text("new_string")),
+        ]
+        .concat(),
+        "write" => mark("+", &text("content")),
+        "apply_patch" => text("input").lines().map(str::to_owned).collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn approvals_list_the_change_as_plain_lines() {
+    let edit =
+        serde_json::json!({"path": "a", "old_string": "x\ny", "new_string": "z"}).to_string();
+    assert_eq!(change_lines("edit", &edit), ["- x", "- y", "+ z"]);
+    assert!(change_lines("bash", r#"{"command": "ls"}"#).is_empty());
 }
