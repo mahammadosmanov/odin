@@ -7,6 +7,7 @@ fn app() -> App {
             mode: "ask".into(),
             cwd: "/work".into(),
             context_window: Some(1_000_000),
+            root: std::path::PathBuf::from("/nonexistent"),
             price: Some([4.0, 20.0, 0.2]),
         },
         60,
@@ -436,4 +437,40 @@ fn running_tools_show_their_latest_output() {
         app.take_history().is_empty(),
         "nothing goes to scrollback yet"
     );
+}
+
+#[test]
+fn at_mentions_complete_file_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/main.rs"), "").unwrap();
+    std::fs::write(dir.path().join("src/many_matches.rs"), "").unwrap();
+    std::fs::write(dir.path().join("README.md"), "").unwrap();
+    let mut app = app();
+    app.config.root = dir.path().to_owned();
+    for c in "look at @mai".chars() {
+        app.on_key(key(KeyCode::Char(c)));
+    }
+    let shown: Vec<String> = app.frame().lines.iter().map(|line| plain(line)).collect();
+    assert!(shown.contains(&"tab @src/main.rs".to_owned()), "{shown:?}");
+    app.on_key(key(KeyCode::Tab));
+    assert_eq!(app.editor.text(), "look at @src/main.rs ");
+    assert!(app.ops.is_empty(), "tab completed instead of queueing");
+    let shown: Vec<String> = app.frame().lines.iter().map(|line| plain(line)).collect();
+    assert!(!shown.iter().any(|line| line.starts_with("tab @")));
+}
+
+#[test]
+fn notifications_only_when_unfocused() {
+    let mut app = app();
+    let done = Event::TurnCompleted {
+        turn_id: "1".into(),
+        stop: StopReason::EndTurn,
+        usage: Usage::default(),
+    };
+    app.on_event(done.clone());
+    assert_eq!(app.notify, None);
+    app.focused = false;
+    app.on_event(done);
+    assert_eq!(app.notify.as_deref(), Some("Odin finished the turn"));
 }

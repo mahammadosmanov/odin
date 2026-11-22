@@ -27,7 +27,7 @@ ANTHROPIC_API_KEY=... target/release/odin
 | Key | Action |
 |---|---|
 | Enter | send; while a turn runs, the text joins it at the next tool boundary |
-| Tab | queue the text for after the current turn |
+| Tab | queue the text for after the current turn; after `@name`, complete a file path |
 | Esc | stop the turn (finished tool results are kept) |
 | Ctrl+J (also Shift+Enter or Alt+Enter where the terminal sends them) | new line |
 | Shift+Tab | approval mode: ask → accept-edits → read-only |

@@ -939,8 +939,10 @@ name = "odin-tui"
 version = "0.0.1"
 dependencies = [
  "crossterm",
+ "ignore",
  "odin-protocol",
  "serde_json",
+ "tempfile",
  "tokio",
  "unicode-width",
 ]

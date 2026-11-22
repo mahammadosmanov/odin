@@ -226,6 +226,7 @@ async fn tui(common: Common) -> Result<ExitCode, String> {
         model: model.clone(),
         mode: engine.mode().name().to_owned(),
         cwd: shown_cwd,
+        root: cwd.clone(),
     };
     let new_thread = || {
         let mut thread = Thread::new(cwd.clone(), &model, data.as_deref())?;

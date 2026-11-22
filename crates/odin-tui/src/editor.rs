@@ -38,6 +38,29 @@ impl Editor {
         text
     }
 
+    /// The `@mention` being typed at the cursor, without the `@`.
+    pub fn mention(&self) -> Option<&str> {
+        let start = self.word_start();
+        let word = &self.text[start..self.cursor];
+        word.strip_prefix('@')
+    }
+
+    /// Replaces the `@mention` at the cursor with `@path `.
+    pub fn complete_mention(&mut self, path: &str) {
+        let start = self.word_start();
+        self.text
+            .replace_range(start..self.cursor, &format!("@{path} "));
+        self.cursor = start + path.len() + 2;
+    }
+
+    fn word_start(&self) -> usize {
+        self.text[..self.cursor]
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_whitespace())
+            .map_or(0, |(index, c)| index + c.len_utf8())
+    }
+
     /// Replaces the text; the cursor goes to the end.
     pub fn set(&mut self, text: String) {
         self.cursor = text.len();

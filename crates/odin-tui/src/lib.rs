@@ -15,8 +15,9 @@ use std::io::Write;
 use std::time::Duration;
 
 use crossterm::event::{
-    DisableBracketedPaste, EnableBracketedPaste, Event as Input, KeyboardEnhancementFlags,
-    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange,
+    Event as Input, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
 };
 use crossterm::{execute, terminal};
 use odin_protocol::{Event, Op};
@@ -59,7 +60,11 @@ pub async fn run(
     let mut stdout = std::io::stdout();
     loop {
         let history = app.take_history();
-        let bytes = screen.draw(&history, &app.frame());
+        let mut bytes = screen.draw(&history, &app.frame());
+        if let Some(text) = app.notify.take() {
+            // OSC 9 desktop notification, then a bell for terminals without it.
+            bytes.extend_from_slice(format!("\x1b]9;{text}\x07\x07").as_bytes());
+        }
         if !bytes.is_empty() {
             stdout.write_all(&bytes)?;
             stdout.flush()?;
@@ -76,6 +81,8 @@ pub async fn run(
             input = keys.recv() => match input {
                 Some(Input::Key(key)) => app.on_key(key),
                 Some(Input::Paste(text)) => app.on_paste(&text),
+                Some(Input::FocusGained) => app.focused = true,
+                Some(Input::FocusLost) => app.focused = false,
                 Some(Input::Resize(width, height)) => {
                     screen.resize(width, height);
                     app.width = usize::from(width);
@@ -116,7 +123,7 @@ impl Terminal {
         // Shift+Enter and a lone Esc are only distinct with this protocol.
         let keyboard = terminal::supports_keyboard_enhancement().unwrap_or(false);
         let mut stdout = std::io::stdout();
-        execute!(stdout, EnableBracketedPaste)?;
+        execute!(stdout, EnableBracketedPaste, EnableFocusChange)?;
         if keyboard {
             execute!(
                 stdout,
@@ -143,7 +150,7 @@ fn restore(keyboard: bool) {
     if keyboard {
         let _ = execute!(stdout, PopKeyboardEnhancementFlags);
     }
-    let _ = execute!(stdout, DisableBracketedPaste);
+    let _ = execute!(stdout, DisableBracketedPaste, DisableFocusChange);
     let _ = terminal::disable_raw_mode();
     let _ = stdout.write_all(b"\x1b[?25h");
     let _ = stdout.flush();

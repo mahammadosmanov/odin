@@ -19,6 +19,8 @@ pub struct Config {
     pub cwd: String,
     /// Context window of the model in tokens, when known.
     pub context_window: Option<u64>,
+    /// The working directory, for `@` file mentions.
+    pub root: std::path::PathBuf,
     /// Dollars per million tokens: input, output, cache read. Cache writes
     /// cost 1.25 × input.
     pub price: Option<[f64; 3]>,
@@ -27,6 +29,27 @@ pub struct Config {
 const MODES: &[&str] = &["ask", "accept-edits", "read-only"];
 const SPINNER: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 const PREVIEW_LINES: usize = 12;
+/// File suggestions shown for an `@mention`, and files listed at most.
+const MENTION_ROWS: usize = 5;
+const MAX_FILES: usize = 20_000;
+
+/// Files under `root`, honoring `.gitignore`, as relative paths.
+fn list_files(root: &std::path::Path) -> Vec<String> {
+    ignore::WalkBuilder::new(root)
+        .build()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
+        .filter_map(|entry| {
+            entry
+                .path()
+                .strip_prefix(root)
+                .ok()
+                .map(|path| path.to_string_lossy().into_owned())
+        })
+        .take(MAX_FILES)
+        .collect()
+}
+
 /// Items of a resumed conversation shown at start.
 const RESUME_ITEMS: usize = 30;
 /// Live output kept per running tool, and lines of it shown.
@@ -114,6 +137,14 @@ pub struct App {
     pub ops: Vec<Op>,
     pub quit: bool,
     pub tick: usize,
+    /// Files under `root`, listed on the first `@`.
+    files: Option<Vec<String>>,
+    /// The terminal has focus (only known where it reports focus changes).
+    pub focused: bool,
+    /// A desktop notification for the event loop to send.
+    pub notify: Option<String>,
+    /// Files suggested for the `@mention` being typed.
+    suggestions: Vec<String>,
 }
 
 impl App {
@@ -141,6 +172,10 @@ impl App {
             ops: Vec::new(),
             quit: false,
             tick: 0,
+            files: None,
+            focused: true,
+            notify: None,
+            suggestions: Vec::new(),
         }
     }
 
@@ -277,8 +312,16 @@ impl App {
                     + usage.cache_write_tokens
                     + usage.output_tokens;
             }
-            Event::ApprovalRequested { request } => self.approval = Some(request),
+            Event::ApprovalRequested { request } => {
+                if !self.focused {
+                    self.notify = Some(format!("Odin asks: allow {}?", request.tool));
+                }
+                self.approval = Some(request);
+            }
             Event::TurnCompleted { stop, .. } => {
+                if !self.focused {
+                    self.notify = Some("Odin finished the turn".into());
+                }
                 self.finish_stream();
                 self.running = None;
                 self.tools.clear();
@@ -363,6 +406,11 @@ impl App {
         if key.kind == KeyEventKind::Release {
             return;
         }
+        self.key(key);
+        self.suggestions = self.matches();
+    }
+
+    fn key(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if let Some(request) = &self.approval {
             let answer = match key.code {
@@ -408,11 +456,35 @@ impl App {
                 self.set_mode(next);
             }
             KeyCode::Enter if key.modifiers.is_empty() => self.submit(false),
+            KeyCode::Tab if self.editor.mention().is_some() => {
+                if let Some(path) = self.matches().into_iter().next() {
+                    self.editor.complete_mention(&path);
+                }
+            }
             KeyCode::Tab => self.submit(true),
             _ => {
                 self.editor.key(key);
             }
         }
+    }
+
+    /// Files that match the `@mention` at the cursor, best first: every
+    /// typed character in order, shorter paths first.
+    fn matches(&mut self) -> Vec<String> {
+        let Some(query) = self.editor.mention().map(str::to_lowercase) else {
+            return Vec::new();
+        };
+        let root = self.config.root.clone();
+        let files = self.files.get_or_insert_with(|| list_files(&root));
+        let mut found: Vec<&String> = files
+            .iter()
+            .filter(|path| {
+                let mut chars = path.chars().flat_map(char::to_lowercase);
+                query.chars().all(|wanted| chars.any(|c| c == wanted))
+            })
+            .collect();
+        found.sort_by_key(|path| (!path.to_lowercase().contains(&query), path.len()));
+        found.into_iter().take(MENTION_ROWS).cloned().collect()
     }
 
     fn set_mode(&mut self, mode: &str) {
@@ -529,6 +601,10 @@ impl App {
             lines.extend(approval_lines(request, width, self.height));
             cursor = None;
         } else {
+            for (index, path) in self.suggestions.iter().enumerate() {
+                let mark = if index == 0 { "tab" } else { "   " };
+                lines.push(format!("{DIM}{mark}{RESET} @{}", fit(path, width - 6)));
+            }
             lines.push(format!("{DIM}{}{RESET}", "─".repeat(width - 1)));
             let placeholder = if self.running() {
                 "steer: type to add to the running turn"
