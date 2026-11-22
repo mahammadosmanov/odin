@@ -287,10 +287,9 @@ message and is replayed unchanged with the header on every later request;
 the next prompt gets the environment and instructions again; any failure
 (no block, other stop reason, HTTP error) or PreCompact instructions use the
 handoff. E2E tests with a fake server cover the request, the replay, and the
-fallback. Not yet run against the real API; compaction usage is read only
-from top-level fields (the docs put it in `usage.iterations`, whose
-streamed form is not documented on the read part), so its cost is not
-counted.
+fallback. Not yet run against the real API. Usage: when a usage object has
+`usage.iterations`, Odin counts their sum (the documented total); whether
+the stream carries that field is not on the read part of the docs.
 
 ### 4.8 Heimdall — permissions and sandbox
 

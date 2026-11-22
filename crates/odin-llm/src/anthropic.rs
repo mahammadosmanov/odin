@@ -550,8 +550,18 @@ impl Decoder {
                 &mut self.usage.cache_write_tokens,
             ),
         ];
+        // Compaction calls report their real usage per iteration (top-level
+        // counts are 0 or leave compaction out); the total is the sum of all
+        // iterations (platform docs, compaction pages, fetched 2026-11-22).
+        let iterations = usage["iterations"]
+            .as_array()
+            .filter(|list| !list.is_empty());
         for (name, slot) in fields {
-            if let Some(value) = usage[name].as_u64() {
+            let value = match iterations {
+                Some(list) => Some(list.iter().filter_map(|entry| entry[name].as_u64()).sum()),
+                None => usage[name].as_u64(),
+            };
+            if let Some(value) = value {
                 *slot = value;
             }
         }
@@ -795,6 +805,23 @@ data: {"type":"message_stop"}
                 input_schema: serde_json::json!({"type": "object", "properties": {"path": {"type": "string"}}}),
             })
             .collect()
+    }
+
+    #[test]
+    fn compaction_usage_is_the_sum_of_iterations() {
+        let mut decoder = Decoder::default();
+        decoder.read_usage(&serde_json::json!({"input_tokens": 0, "output_tokens": 0,
+            "iterations": [{"type": "compaction", "input_tokens": 144, "output_tokens": 276},
+                           {"type": "message", "input_tokens": 10, "output_tokens": 5}]}));
+        assert_eq!(
+            (decoder.usage.input_tokens, decoder.usage.output_tokens),
+            (154, 281)
+        );
+        decoder.read_usage(&serde_json::json!({"output_tokens": 7}));
+        assert_eq!(
+            decoder.usage.output_tokens, 7,
+            "plain usage still reads as before"
+        );
     }
 
     #[test]
