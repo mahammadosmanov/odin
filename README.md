@@ -176,7 +176,10 @@ On macOS, shell commands run in the OS sandbox (Seatbelt) by default: no
 network, and writes only inside the working directory (not `.git`) and temp
 directories. Sandboxed commands run without asking. A command the sandbox
 blocks can be retried outside it, which always asks. `--sandbox off`
-turns this off. Linux has no sandbox yet.
+turns this off. Linux: `--sandbox on` uses bubblewrap (`/usr/bin/bwrap`):
+no network, read-only root, private `/tmp`, writable working directory
+except `.git` and the agent folders. It has not been tested on Linux yet, so
+it is never on by default there, and `--allow-domain` does not work with it.
 
 ## Docs
 

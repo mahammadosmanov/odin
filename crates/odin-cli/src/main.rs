@@ -249,10 +249,14 @@ struct Setup {
 impl Common {
     fn sandbox(&self) -> Result<bool, String> {
         match self.sandbox.as_str() {
-            "auto" => Ok(odin_tools::sandbox_available()),
+            // The Linux (bubblewrap) sandbox is not tested yet: opt-in only.
+            "auto" => Ok(cfg!(target_os = "macos") && odin_tools::sandbox_available()),
             "off" => Ok(false),
             "on" if odin_tools::sandbox_available() => Ok(true),
-            "on" => Err("no OS sandbox on this machine (macOS only for now)".into()),
+            "on" => Err(
+                "no OS sandbox on this machine (macOS sandbox-exec, or Linux /usr/bin/bwrap)"
+                    .into(),
+            ),
             other => Err(format!(
                 "unknown --sandbox `{other}` (use auto, on, or off)"
             )),
@@ -271,6 +275,9 @@ impl Common {
                 "odin: allowed domains are ignored without the sandbox (commands have the whole network)"
             );
             return Ok(None);
+        }
+        if cfg!(target_os = "linux") {
+            return Err("--allow-domain is not supported with the Linux sandbox yet".into());
         }
         let port = odin_tools::proxy::start(
             self.allow_domain.clone(),
@@ -807,7 +814,9 @@ async fn doctor(common: Common) -> Result<ExitCode, String> {
     check(
         "sandbox",
         common.sandbox().map(|on| {
-            if on {
+            if on && cfg!(target_os = "linux") {
+                "on (bubblewrap; not tested on Linux yet)"
+            } else if on {
                 "on (Seatbelt)"
             } else {
                 "off: shell commands ask before they run"

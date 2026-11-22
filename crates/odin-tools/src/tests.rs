@@ -458,3 +458,24 @@ async fn plan_checks_the_list() {
         Some("1/2 done: b".into())
     );
 }
+
+#[test]
+fn bwrap_arguments_isolate_the_network_and_keep_protected_folders_read_only() {
+    let args = crate::bwrap_args(std::path::Path::new("/work/app"));
+    let at = |flag: &str| args.iter().position(|arg| arg == flag).unwrap();
+    assert!(
+        args.contains(&"--unshare-all".to_owned()) && !args.contains(&"--share-net".to_owned())
+    );
+    assert!(args.contains(&"--new-session".to_owned()));
+    assert_eq!(
+        args[at("--ro-bind")..at("--ro-bind") + 3],
+        ["--ro-bind", "/", "/"]
+    );
+    // Later mounts win: the workspace bind comes after the read-only root
+    // and /tmp, and the protected folders after the workspace.
+    assert!(at("--ro-bind") < at("--tmpfs") && at("--tmpfs") < at("--bind"));
+    let git = args.iter().position(|arg| arg == "/work/app/.git").unwrap();
+    assert_eq!(args[git - 1], "--ro-bind-try");
+    assert!(git > at("--bind"));
+    assert_eq!(args.last().unwrap(), "--");
+}

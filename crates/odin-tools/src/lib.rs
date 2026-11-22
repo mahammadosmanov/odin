@@ -116,11 +116,20 @@ pub fn is_secret_name(name: &str) -> bool {
         && !matches!(upper.as_str(), "SSH_AUTH_SOCK" | "GPG_AGENT_INFO")
 }
 
-pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+/// The sandbox launcher: Seatbelt's `sandbox-exec` on macOS, bubblewrap on
+/// Linux.
+pub const SANDBOX_EXEC: &str = if cfg!(target_os = "macos") {
+    "/usr/bin/sandbox-exec"
+} else {
+    "/usr/bin/bwrap"
+};
 
-/// Arguments for [`SANDBOX_EXEC`] (before the program to run) that apply
+/// Arguments for [`SANDBOX_EXEC`] (before the program to run). macOS:
 /// [`SEATBELT_POLICY`] with `workspace` as the writable directory.
 pub fn sandbox_args(workspace: &Path, proxy_port: Option<u16>) -> Vec<String> {
+    if cfg!(target_os = "linux") {
+        return bwrap_args(workspace);
+    }
     let workspace = workspace
         .canonicalize()
         .unwrap_or_else(|_| workspace.to_owned());
@@ -152,6 +161,47 @@ pub fn sandbox_args(workspace: &Path, proxy_port: Option<u16>) -> Vec<String> {
             workspace.join(name).display()
         ));
     }
+    args
+}
+
+/// bubblewrap arguments (flags from the bwrap manual, `bwrap.xml`, fetched
+/// 2026-11-22): every namespace unshared, so no network; the root read-only;
+/// private /dev, /proc, and /tmp; the workspace writable except the
+/// protected folders that exist. Mounts apply in argument order, so the
+/// later binds win over the read-only root. `--new-session` stops terminal
+/// input injection (TIOCSTI). ponytail: not run on Linux yet; no egress
+/// proxy (the network namespace cannot reach the host's loopback), and a
+/// missing protected folder can still be created.
+fn bwrap_args(workspace: &Path) -> Vec<String> {
+    let workspace = workspace
+        .canonicalize()
+        .unwrap_or_else(|_| workspace.to_owned())
+        .display()
+        .to_string();
+    let mut args: Vec<String> = [
+        "--unshare-all",
+        "--die-with-parent",
+        "--new-session",
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/tmp",
+        "--bind",
+        &workspace,
+        &workspace,
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for name in PROTECTED {
+        let path = format!("{workspace}/{name}");
+        args.extend(["--ro-bind-try".to_owned(), path.clone(), path]);
+    }
+    args.extend(["--chdir".to_owned(), workspace, "--".to_owned()]);
     args
 }
 
@@ -197,7 +247,7 @@ fn plan(input: &str) -> Output {
 
 /// Whether this machine has the OS sandbox Odin uses.
 pub fn sandbox_available() -> bool {
-    cfg!(target_os = "macos") && Path::new(SANDBOX_EXEC).exists()
+    cfg!(any(target_os = "macos", target_os = "linux")) && Path::new(SANDBOX_EXEC).exists()
 }
 
 /// File state when the agent last read or wrote it.

@@ -40,7 +40,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   model call; eval trials log sessions).
 - M4: macOS Seatbelt for bash, secret-env scrubbing, `/undo`, audit
   `decision` entries in the session log. Open: Linux
-  bubblewrap. Egress proxy done (`--allow-domain`, HTTPS CONNECT only;
+  bubblewrap written, opt-in, not run on Linux. Egress proxy done (`--allow-domain`, HTTPS CONNECT only;
   `egress.jsonl` audit). Rule of Two: after web/MCP results, actions that
   can send data out ask in every mode.
 - M5: Agent Skills (index + `skill` tool), handoff compaction (`/compact`,
@@ -63,7 +63,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 ## Verification evidence
 
 - 2026-11-22, after commit 053a0c4: `cargo fmt --check` OK; `cargo clippy
-  --all-targets -- -D warnings` OK; `cargo test` 158 passed. macOS arm64.
+  --all-targets -- -D warnings` OK; `cargo test` 159 passed. macOS arm64.
   Budgets (2026-11-22, commit f6f6065): binary 12.0 MB, `--version`
   3.9 ms best of 10, peak memory 7.5 MB (budgets 30 MB, 10 ms, 10 MB). Under load average 8 earlier the
   same binary measured 7-8 ms; the load, not the code, made the difference.
@@ -80,6 +80,9 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   `refreshInterval` 1 s gave 4 runs in 3.8 s; `odin attach` showed a `!echo`
   result from a `serve --socket` session, and the session kept running
   after `/quit`.
+- 2026-11-22: `cargo check -p odin-tools --target x86_64-unknown-linux-gnu
+  --all-targets` OK (the whole workspace needs a Linux C cross-compiler for
+  aws-lc-sys, not installed).
 - Not run: real provider calls (no keys by design); Linux; iTerm2/Ghostty/
   tmux/Zellij; real-terminal resize.
 
