@@ -355,18 +355,17 @@ impl Engine {
             turn_id: turn_id.clone(),
         });
         let mut usage = Usage::default();
-        let baseline = changes::baseline(&thread.cwd);
-        let start = thread.messages.len();
         let result = self
             .rounds(thread, input, client, &mut interrupt, &turn_id, &mut usage)
             .await;
         // After shell commands, list what changed, since /undo cannot
         // restore their changes.
-        let ran_shell = thread.messages[start.min(thread.messages.len())..]
-            .iter()
-            .flat_map(Message::tool_calls)
-            .any(|call| call.name == "bash");
-        if let Some(baseline) = baseline.filter(|_| ran_shell) {
+        let baseline = thread
+            .shell_baseline
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(baseline) = baseline {
             let changed = changes::since(&thread.cwd, &baseline);
             if !changed.is_empty() {
                 let mut list = changed
@@ -785,6 +784,20 @@ impl Engine {
             }
         }
 
+        // Snapshot before the turn's first shell command, to list its changes
+        // at the end of the turn.
+        if allowed
+            .iter()
+            .any(|(_, tool)| *tool == Runner::Tool(Tool::Bash))
+        {
+            let mut slot = thread
+                .shell_baseline
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if slot.is_none() {
+                *slot = changes::baseline(&thread.cwd);
+            }
+        }
         let mut subagent_usage = Usage::default();
         let mut position = 0;
         while position < allowed.len() && !interrupted {

@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// The working tree at the start of a turn.
+/// The working tree before a turn's first shell command.
+#[derive(Debug)]
 pub(crate) struct Baseline {
     /// A commit with the tracked changes (or HEAD when there are none).
     commit: String,

@@ -15,6 +15,8 @@ pub struct Thread {
     /// Numbers of the turns run in this process that are not rewound
     /// (their file changes are in the undo journal).
     pub(crate) turn_numbers: Vec<u64>,
+    /// The working tree before this turn's first shell command.
+    pub(crate) shell_baseline: std::sync::Mutex<Option<crate::changes::Baseline>>,
 }
 
 impl Thread {
@@ -57,6 +59,7 @@ impl Thread {
             turns: 0,
             log,
             turn_numbers: Vec::new(),
+            shell_baseline: std::sync::Mutex::new(None),
         })
     }
 
@@ -88,6 +91,7 @@ impl Thread {
             turns: 0,
             log: None,
             turn_numbers: Vec::new(),
+            shell_baseline: std::sync::Mutex::new(None),
         };
         for entry in entries {
             match entry {
