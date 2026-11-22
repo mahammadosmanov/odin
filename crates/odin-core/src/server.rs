@@ -104,6 +104,12 @@ pub async fn serve(
                     });
                     continue;
                 }
+                Some(Op::Context) => {
+                    say(Event::Notice {
+                        message: engine.context_report(&thread),
+                    });
+                    continue;
+                }
                 Some(Op::Aside { question }) => {
                     match engine.aside(&thread, &question).await {
                         Ok((answer, usage)) => {
@@ -255,6 +261,7 @@ pub async fn serve(
                             | Op::Compact
                             | Op::Consult { .. }
                             | Op::Aside { .. }
+                            | Op::Context
                             | Op::Shell { .. },
                         ) => say(Event::Error {
                             message: "a turn is running; interrupt it first".into(),

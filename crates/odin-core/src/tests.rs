@@ -1163,3 +1163,23 @@ async fn at_mentioned_images_are_attached() {
         .collect();
     assert_eq!(images, [("image/png", "iVBORw==")]);
 }
+
+#[tokio::test]
+async fn context_report_splits_the_request_by_part() {
+    let s = setup();
+    let engine = engine(vec![Response::text("done")], &s.cwd, Mode::Ask, &[]);
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    run(&engine, &mut thread, "hello", &mut Recorder::default())
+        .await
+        .unwrap();
+    let report = engine.context_report(&thread);
+    assert!(report.starts_with("Context ≈ "), "{report}");
+    for part in [
+        "system prompt: ≈",
+        "tools (",
+        "environment, instructions, skills: ≈",
+        "conversation (2 messages): ≈",
+    ] {
+        assert!(report.contains(part), "{part}: {report}");
+    }
+}

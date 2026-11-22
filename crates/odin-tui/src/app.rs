@@ -91,7 +91,7 @@ const HELP: &[&str] = &[
     "shift+tab cycle mode (ask → accept-edits → read-only) · ctrl+c clear, then quit",
     "!command runs your own shell command; the agent sees its output with your next message",
     "approvals: y allow once · a allow this exact action for the session · n deny",
-    "/mode [name] · /new (new session) · /undo (restore files from the last change) · /rewind (drop the last turn and its file changes) · /btw <question> (side question; the answer is not kept) · /mimir <question> (second opinion from --oracle-model) · /compact (continue from a summary) · /help · /quit",
+    "/mode [name] · /new (new session) · /undo (restore files from the last change) · /rewind (drop the last turn and its file changes) · /context (what fills the context) · /btw <question> (side question; the answer is not kept) · /mimir <question> (second opinion from --oracle-model) · /compact (continue from a summary) · /help · /quit",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -647,6 +647,7 @@ impl App {
                     question: argument.to_owned(),
                 });
             }
+            "context" => self.ops.push(Op::Context),
             "btw" if argument.is_empty() => self.note(WARN, "Usage: /btw <question>"),
             "btw" if self.running() => self.note(WARN, "A turn is running. Press esc first."),
             "btw" => {

@@ -234,6 +234,34 @@ impl Engine {
         Ok((text, usage))
     }
 
+    /// What the next request holds, by part, in estimated tokens (bytes / 4;
+    /// providers count differently).
+    pub fn context_report(&self, thread: &Thread) -> String {
+        let tokens = |bytes: usize| bytes.div_ceil(4);
+        let system = tokens(self.system.len());
+        let tools = tokens(json_len(&self.tool_specs));
+        let preamble = thread.messages.first().map_or(0, |first| {
+            let text = first.text();
+            tokens(text.len() - strip_preamble(&text).len())
+        });
+        let conversation = tokens(json_len(&thread.messages)).saturating_sub(preamble);
+        let total = system + tools + preamble + conversation;
+        let mut lines = vec![format!("Context ≈ {total} tokens (estimate: bytes / 4)")];
+        for (name, count) in [
+            ("system prompt".to_owned(), system),
+            (format!("tools ({})", self.tool_specs.len()), tools),
+            ("environment, instructions, skills".to_owned(), preamble),
+            (
+                format!("conversation ({} messages)", thread.messages.len()),
+                conversation,
+            ),
+        ] {
+            let percent = (count * 100).checked_div(total).unwrap_or(0);
+            lines.push(format!("  {name}: ≈{count} ({percent}%)"));
+        }
+        lines.join("\n")
+    }
+
     /// Answers a side question (`/btw`) about `thread` without adding
     /// anything to it. Like `summarize`, it reads from the prompt cache.
     pub async fn aside(&self, thread: &Thread, question: &str) -> Result<(String, Usage), Error> {
@@ -1307,3 +1335,8 @@ fn spill_dir(data_dir: Option<&Path>, id: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests;
+
+/// Length of `value` as JSON.
+fn json_len(value: &impl serde::Serialize) -> usize {
+    serde_json::to_vec(value).map_or(0, |bytes| bytes.len())
+}

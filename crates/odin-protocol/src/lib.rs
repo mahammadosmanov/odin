@@ -310,6 +310,8 @@ pub enum Op {
     /// A side question (`/btw`): the model answers from the session so far;
     /// nothing is added to the conversation (only between turns).
     Aside { question: String },
+    /// Report what the next request holds, by part (a notice).
+    Context,
     /// Removes the last turn from the conversation and restores the files
     /// it changed with write and edit (only between turns).
     Rewind,
