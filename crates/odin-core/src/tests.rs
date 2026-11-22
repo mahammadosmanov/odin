@@ -1015,3 +1015,39 @@ async fn rewind_drops_the_last_turn_and_its_file_changes() {
     assert!(thread.messages.is_empty());
     assert!(thread.rewind().unwrap().is_none());
 }
+
+#[tokio::test]
+async fn mimir_gives_a_second_opinion_the_agent_then_sees() {
+    use odin_protocol::Op;
+    let s = setup();
+    let engine = engine(
+        vec![Response::text("first"), Response::text("second")],
+        &s.cwd,
+        Mode::Ask,
+        &[],
+    )
+    .with_oracle(Provider::Scripted(Scripted::new([Response::text(
+        "Check the tests first.",
+    )])));
+    let thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    serve_with(&engine, thread, |ops, mut events| async move {
+        ops.send(Op::Send { text: "do X".into() }).unwrap();
+        until(&mut events, turn_end).await;
+        ops.send(Op::Consult {
+            question: "is this right?".into(),
+        })
+        .unwrap();
+        let seen = until(&mut events, |event| matches!(event, Event::Notice { .. })).await;
+        assert!(matches!(seen.last(), Some(Event::Notice { message }) if message.contains("Check the tests first.")));
+        ops.send(Op::Send { text: "go on".into() }).unwrap();
+        until(&mut events, turn_end).await;
+    })
+    .await;
+    let sent = requests(&engine);
+    let last = sent[1].last().unwrap().text();
+    assert!(
+        last.contains("Mímir")
+            && last.contains("Check the tests first.")
+            && last.ends_with("go on")
+    );
+}

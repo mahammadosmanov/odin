@@ -294,6 +294,10 @@ pub enum Op {
     /// Restores files that write and edit changed in the latest turn that
     /// changed any (only between turns). Shell commands are not undone.
     Undo,
+    /// Asks the oracle model (Mímir) for a second opinion on the thread
+    /// (only between turns). Its answer arrives as a notice and is told to
+    /// the agent with the next message.
+    Consult { question: String },
     /// Removes the last turn from the conversation and restores the files
     /// it changed with write and edit (only between turns).
     Rewind,

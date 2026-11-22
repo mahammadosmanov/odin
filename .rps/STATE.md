@@ -49,7 +49,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 - M6: `odin serve` (stdio JSON lines), `odin acp` (ACP v1 agent, several
   sessions, editor MCP servers; not yet tried with a real editor),
   `odin schema`.
-- M7: `raven` read-only subagent tool (parallel in one step). Not eval-measured.
+- M7: `raven` read-only subagent tool (parallel in one step), `/mimir`
+  oracle (`--oracle-model`). M4: `/rewind`. Not eval-measured.
 - Workspace: `main`, local only. Crates: odin-protocol, odin-llm,
   odin-tools, odin-core, odin-mcp, odin-tui, odin-cli.
 

@@ -8,6 +8,7 @@
 mod context;
 pub mod guard;
 pub mod hooks;
+mod mimir;
 mod raven;
 mod server;
 pub mod session;
@@ -74,6 +75,8 @@ pub struct Engine {
     system: String,
     tool_specs: Vec<ToolSpec>,
     pub max_rounds: usize,
+    /// The model `/mimir` consults for a second opinion.
+    oracle: Option<Provider>,
 }
 
 impl Engine {
@@ -90,7 +93,14 @@ impl Engine {
             system: SYSTEM_PROMPT.to_owned(),
             tool_specs,
             max_rounds: DEFAULT_MAX_ROUNDS,
+            oracle: None,
         }
+    }
+
+    /// Sets the model that `/mimir` consults.
+    pub fn with_oracle(mut self, oracle: Provider) -> Self {
+        self.oracle = Some(oracle);
+        self
     }
 
     /// Adds the tools of connected MCP servers. Call before the first turn:

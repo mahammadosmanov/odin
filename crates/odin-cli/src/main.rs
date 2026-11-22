@@ -143,6 +143,10 @@ struct Common {
     /// MCP servers given by an ACP client, in Odin's config shape.
     #[arg(skip)]
     extra_mcp: serde_json::Map<String, serde_json::Value>,
+    /// A second model, same provider, that `/mimir` consults for a second
+    /// opinion (for example a stronger one).
+    #[arg(long, value_name = "MODEL")]
+    oracle_model: Option<String>,
     /// Let sandboxed commands reach this domain (and its subdomains) over
     /// HTTPS through Odin's local proxy. Repeatable. Needs the sandbox.
     #[arg(long = "allow-domain", value_name = "DOMAIN")]
@@ -250,6 +254,12 @@ impl Common {
         let hooks =
             odin_core::hooks::Hooks::load(&odin_core::session::config_dir().join("hooks.json"))?;
         let mut engine = Engine::new(provider, guard).with_hooks(hooks);
+        if let Some(model) = &self.oracle_model {
+            let mut oracle = self.clone();
+            oracle.model = Some(model.clone());
+            oracle.replay = None;
+            engine = engine.with_oracle(crate::provider(&oracle)?.0);
+        }
         let config = self
             .mcp
             .clone()

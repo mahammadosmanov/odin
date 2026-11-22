@@ -63,7 +63,7 @@ const HELP: &[&str] = &[
     "ctrl+j or shift+enter newline · up/down history · esc stop the turn",
     "shift+tab cycle mode (ask → accept-edits → read-only) · ctrl+c clear, then quit",
     "approvals: y allow once · a allow this exact action for the session · n deny",
-    "/mode [name] · /new (new session) · /undo (restore files from the last change) · /rewind (drop the last turn and its file changes) · /compact (continue from a summary) · /help · /quit",
+    "/mode [name] · /new (new session) · /undo (restore files from the last change) · /rewind (drop the last turn and its file changes) · /mimir <question> (second opinion from --oracle-model) · /compact (continue from a summary) · /help · /quit",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -568,6 +568,14 @@ impl App {
             "undo" if self.running() => self.note(WARN, "A turn is running. Press esc first."),
             "undo" => self.ops.push(Op::Undo),
             "rewind" => self.ops.push(Op::Rewind),
+            "mimir" if argument.is_empty() => self.note(WARN, "Usage: /mimir <question>"),
+            "mimir" if self.running() => self.note(WARN, "A turn is running. Press esc first."),
+            "mimir" => {
+                self.note(DIM, "Asking Mímir…");
+                self.ops.push(Op::Consult {
+                    question: argument.to_owned(),
+                });
+            }
             "quit" | "exit" => self.quit = true,
             _ => return false,
         }

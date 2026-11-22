@@ -72,6 +72,32 @@ pub async fn serve(
                     set_mode(engine, &mode, &say);
                     continue;
                 }
+                Some(Op::Consult { question }) => {
+                    match engine.consult(&thread, &question).await {
+                        Ok((answer, usage)) => {
+                            say(Event::Notice {
+                                message: format!(
+                                    "Mímir ({} in / {} out tokens):\n{answer}",
+                                    usage.input_tokens
+                                        + usage.cache_read_tokens
+                                        + usage.cache_write_tokens,
+                                    usage.output_tokens
+                                ),
+                            });
+                            let line = format!(
+                                "[The user asked another model (Mímir) for a second opinion: \"{question}\". Its answer:\n{answer}]"
+                            );
+                            note = Some(match note.take() {
+                                Some(earlier) => format!("{earlier}\n{line}"),
+                                None => line,
+                            });
+                        }
+                        Err(error) => say(Event::Error {
+                            message: format!("mimir: {error}"),
+                        }),
+                    }
+                    continue;
+                }
                 Some(Op::Rewind) => {
                     let message = match thread.rewind() {
                         Ok(None) => "Nothing to rewind.".to_owned(),
@@ -176,7 +202,13 @@ pub async fn serve(
                             }
                         }
                         Some(Op::SetMode { mode }) => set_mode(engine, &mode, &say),
-                        Some(Op::NewThread | Op::Undo | Op::Rewind | Op::Compact) => say(Event::Error {
+                        Some(
+                            Op::NewThread
+                            | Op::Undo
+                            | Op::Rewind
+                            | Op::Compact
+                            | Op::Consult { .. },
+                        ) => say(Event::Error {
                             message: "a turn is running; interrupt it first".into(),
                         }),
                     },
