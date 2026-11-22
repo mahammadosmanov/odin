@@ -38,10 +38,11 @@ enum Command {
     /// Run eval tasks several times and report pass rates. A task is a
     /// folder with task.json ({"prompt", "check"}) and an optional repo/.
     Eval(Box<EvalArgs>),
-    /// Serve the engine protocol over stdio for another program: one JSON
-    /// op per line on stdin, one JSON event per line on stdout. Closing
-    /// stdin interrupts a running turn and ends the session.
-    Serve(Box<Common>),
+    /// Serve the engine protocol for other programs: one JSON op per line
+    /// in, one JSON event per line out. On stdio, closing stdin interrupts a
+    /// running turn and ends the session. With --socket, any number of
+    /// clients may attach and detach; Ctrl+C ends the session.
+    Serve(Box<ServeArgs>),
     /// Run as an Agent Client Protocol agent on stdio, for editors such as
     /// Zed. One session per process.
     Acp(Box<Common>),
@@ -77,6 +78,15 @@ struct EvalArgs {
     bash_only: bool,
     /// Options as for `exec`. Mode `ask` becomes `accept-edits` here, since
     /// nobody can answer questions during an eval.
+    #[command(flatten)]
+    common: Common,
+}
+
+#[derive(clap::Args)]
+struct ServeArgs {
+    /// Listen on this Unix socket (created with mode 0600) instead of stdio.
+    #[arg(long, value_name = "PATH")]
+    socket: Option<PathBuf>,
     #[command(flatten)]
     common: Common,
 }
@@ -389,7 +399,10 @@ fn main() -> ExitCode {
         None => runtime.block_on(tui(cli.common)),
         Some(Command::Exec(args)) => runtime.block_on(exec(*args)),
         Some(Command::Eval(args)) => runtime.block_on(eval_command(*args)),
-        Some(Command::Serve(common)) => runtime.block_on(serve_stdio(*common)),
+        Some(Command::Serve(args)) => match args.socket {
+            Some(path) => runtime.block_on(serve_socket(args.common, path)),
+            None => runtime.block_on(serve_stdio(args.common)),
+        },
         Some(Command::LongTask(LongTask::Init)) => std::env::current_dir()
             .map_err(|error| error.to_string())
             .and_then(|dir| long_task::init(&dir)),
@@ -492,6 +505,90 @@ async fn serve_stdio(common: Common) -> Result<ExitCode, String> {
     };
     let server = odin_core::serve(&engine, thread, new_thread, ops_rx, events_tx);
     tokio::join!(server, read, write);
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `odin serve --socket`: every client gets every event from the moment it
+/// attaches; ops from any client go to the one session.
+async fn serve_socket(common: Common, path: PathBuf) -> Result<ExitCode, String> {
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    if path.exists() {
+        return Err(format!("{} exists; remove it first", path.display()));
+    }
+    let listener = tokio::net::UnixListener::bind(&path)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    // Only this user may connect: a client can run tools as this user.
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    let Setup {
+        sandbox,
+        proxy,
+        engine,
+        thread,
+        cwd,
+        data,
+        secret_vars,
+    } = common.setup().await?;
+    let model = engine.provider().model().to_owned();
+    let new_thread = thread_maker(cwd, model, data, secret_vars, sandbox, proxy);
+    let (ops_tx, ops_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel::<Event>();
+    let (fanout, _) = tokio::sync::broadcast::channel::<String>(4096);
+    let send_all = fanout.clone();
+    let forward = async move {
+        while let Some(event) = events_rx.recv().await {
+            let _ = send_all.send(serde_json::to_string(&event).expect("serializes"));
+        }
+    };
+    eprintln!("odin: serving on {}", path.display());
+    let accept = async move {
+        let mut clients = tokio::task::JoinSet::new();
+        let ctrl_c = tokio::signal::ctrl_c();
+        tokio::pin!(ctrl_c);
+        loop {
+            tokio::select! {
+                _ = &mut ctrl_c => break,
+                accepted = listener.accept() => {
+                    let Ok((stream, _)) = accepted else { continue };
+                    let ops = ops_tx.clone();
+                    let mut events = fanout.subscribe();
+                    clients.spawn(async move {
+                        let (read, mut write) = stream.into_split();
+                        let mut lines = tokio::io::BufReader::new(read).lines();
+                        loop {
+                            tokio::select! {
+                                line = lines.next_line() => match line {
+                                    Ok(Some(line)) if line.trim().is_empty() => {}
+                                    Ok(Some(line)) => match serde_json::from_str::<odin_protocol::Op>(&line) {
+                                        Ok(op) => { let _ = ops.send(op); }
+                                        Err(error) => {
+                                            let reply = serde_json::to_string(&Event::Error { message: format!("bad op: {error}") }).expect("serializes");
+                                            if write.write_all(format!("{reply}\n").as_bytes()).await.is_err() { break; }
+                                        }
+                                    },
+                                    _ => break,
+                                },
+                                event = events.recv() => match event {
+                                    Ok(line) => {
+                                        if write.write_all(format!("{line}\n").as_bytes()).await.is_err() { break; }
+                                    }
+                                    // A slow client skips what it missed.
+                                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                                    Err(_) => break,
+                                },
+                            }
+                        }
+                    });
+                }
+            }
+        }
+        clients.abort_all();
+        drop(ops_tx);
+    };
+    let server = odin_core::serve(&engine, thread, new_thread, ops_rx, events_tx);
+    tokio::join!(server, forward, accept);
+    let _ = std::fs::remove_file(&path);
     Ok(ExitCode::SUCCESS)
 }
 

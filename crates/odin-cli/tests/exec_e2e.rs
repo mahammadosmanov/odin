@@ -3,6 +3,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
@@ -874,4 +875,59 @@ fn long_task_runs_sessions_until_features_pass() {
     );
     assert!(git(&["log", "--oneline"]).contains("long-task: session 1"));
     assert!(repo.path().join("done.txt").exists());
+}
+
+#[test]
+fn serve_socket_lets_two_clients_share_a_session() {
+    use std::os::unix::net::UnixStream;
+    let (url, _) = serve(vec![message(&[("text", "Shared.".into())], "end_turn")]);
+    let work = tempfile::tempdir().unwrap();
+    let socket = work.path().join("odin.sock");
+    let mut child = odin()
+        .args([
+            "serve",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "--socket",
+        ])
+        .arg(&socket)
+        .arg("-C")
+        .arg(work.path())
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .env("XDG_DATA_HOME", work.path())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while !socket.exists() && start.elapsed().as_secs() < 10 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(
+        std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let a = UnixStream::connect(&socket).unwrap();
+    let b = UnixStream::connect(&socket).unwrap();
+    // Give the server a moment to subscribe both clients.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    writeln!(&a, r#"{{"op": "send", "text": "hi"}}"#).unwrap();
+    for client in [&a, &b] {
+        let mut lines = BufReader::new(client).lines();
+        let done = loop {
+            let event: serde_json::Value =
+                serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+            if event["event"] == "turn_completed" {
+                break event;
+            }
+        };
+        assert_eq!(done["stop"], "end_turn");
+    }
+    Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    assert!(!socket.exists(), "the socket file is removed");
 }

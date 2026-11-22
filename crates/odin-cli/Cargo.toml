@@ -23,7 +23,7 @@ odin-tools = { version = "0.0.1", path = "../odin-tools" }
 odin-protocol = { version = "0.0.1", path = "../odin-protocol", features = ["schema"] }
 odin-tui = { version = "0.0.1", path = "../odin-tui" }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
-tokio = { version = "1.54.1", features = ["rt", "macros", "signal", "sync", "io-std", "io-util"] }
+tokio = { version = "1.54.1", features = ["rt", "macros", "signal", "sync", "io-std", "io-util", "net"] }
 serde = { version = "1.0.229", features = ["derive"] }
 tempfile = "3.27.0"
 odin-mcp = { version = "0.0.1", path = "../odin-mcp" }
