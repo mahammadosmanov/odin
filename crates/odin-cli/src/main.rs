@@ -16,6 +16,7 @@ mod eval;
 mod long_task;
 mod shared;
 mod text;
+mod ui;
 use odin_core::session::{Entry, SessionLog, data_dir};
 use odin_core::{Engine, Guard, Mode, Rule, Thread};
 use odin_llm::{Anthropic, OpenAiChat, Provider};
@@ -572,7 +573,7 @@ fn main() -> ExitCode {
         .build()
         .expect("tokio runtime");
     let result = match cli.command {
-        None => runtime.block_on(tui(cli.common)),
+        None => runtime.block_on(ui::tui(cli.common)),
         Some(Command::Exec(args)) => runtime.block_on(exec(*args)),
         Some(Command::Eval(args)) => runtime.block_on(eval_command(*args)),
         Some(Command::Serve(args)) => match (args.socket, args.websocket) {
@@ -587,7 +588,7 @@ fn main() -> ExitCode {
         }
         Some(Command::Acp(common)) => runtime.block_on(acp::run(*common)),
         Some(Command::Doctor(common)) => runtime.block_on(diagnostics::doctor(*common)),
-        Some(Command::Attach(args)) => runtime.block_on(attach(args, status)),
+        Some(Command::Attach(args)) => runtime.block_on(ui::attach(args, status)),
         Some(Command::Sandbox(args)) => diagnostics::sandbox_run(args),
         Some(Command::Check(args)) => diagnostics::check(*args),
         Some(Command::Sessions { limit, search }) => sessions(limit, search.as_deref()),
@@ -685,166 +686,6 @@ async fn serve_stdio(common: Common) -> Result<ExitCode, String> {
     };
     let server = odin_core::serve(&engine, thread, new_thread, ops_rx, events_tx);
     tokio::join!(server, read, write);
-    Ok(ExitCode::SUCCESS)
-}
-
-/// The terminal UI: the engine and the UI run on one thread and talk
-/// through protocol channels.
-async fn tui(common: Common) -> Result<ExitCode, String> {
-    if common.plain || std::env::var("TERM").is_ok_and(|term| term == "dumb") {
-        return text::plain(common).await;
-    }
-    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-        return Err("the terminal UI needs a terminal; for scripts use `odin exec`".into());
-    }
-    let Setup {
-        sandbox,
-        proxy,
-        engine,
-        thread,
-        cwd,
-        data,
-        secret_vars,
-    } = common.setup().await?;
-    let model = engine.provider().model().to_owned();
-    let config = ui_config(
-        &model,
-        &cwd,
-        engine.mode().name(),
-        sandbox,
-        data.as_deref(),
-        common.fullscreen,
-        common.status_line.as_ref(),
-    );
-    let logging = data.is_some();
-    let new_thread = thread_maker(cwd, model, data, secret_vars, sandbox, proxy);
-    let (ops_tx, ops_rx) = tokio::sync::mpsc::unbounded_channel();
-    let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
-    let server = odin_core::serve(&engine, thread, new_thread, ops_rx, events_tx);
-    let ui = odin_tui::run(config, ops_tx, events_rx);
-    let ((), result) = tokio::join!(server, ui);
-    let exit = result.map_err(|error| format!("terminal: {error}"))?;
-    if logging && !exit.thread_id.is_empty() {
-        println!("Resume this session: odin --resume {}", exit.thread_id);
-    }
-    Ok(ExitCode::SUCCESS)
-}
-
-/// Terminal UI settings shared by `odin` and `odin attach`.
-fn ui_config(
-    model: &str,
-    cwd: &std::path::Path,
-    mode: &str,
-    sandbox: bool,
-    data: Option<&std::path::Path>,
-    fullscreen: bool,
-    status: Option<&StatusLine>,
-) -> odin_tui::Config {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let shown_cwd = match home.as_deref().and_then(|home| cwd.strip_prefix(home).ok()) {
-        Some(rest) => format!("~/{}", rest.display()),
-        None => cwd.display().to_string(),
-    };
-    let info = odin_llm::model_info(model);
-    odin_tui::Config {
-        context_window: info.as_ref().map(|info| info.context_window),
-        price: info
-            .as_ref()
-            .and_then(|info| info.price)
-            .map(|price| [price.input, price.output, price.cache_read]),
-        model: model.to_owned(),
-        mode: mode.to_owned(),
-        cwd: shown_cwd,
-        root: cwd.to_owned(),
-        sandbox,
-        history_file: data.map(|dir| dir.join("history.jsonl")),
-        fullscreen,
-        status_command: status.map(|line| {
-            let StatusKind::Command = line.kind;
-            line.command.clone()
-        }),
-        status_padding: status.map_or(0, |line| line.padding),
-        status_refresh: status
-            .and_then(|line| line.refresh_interval)
-            .map(|seconds| std::time::Duration::from_secs(seconds.max(1))),
-        sessions_dir: data.map(|dir| dir.join("sessions")),
-        skills: odin_tools::list_skills(&odin_tools::skill_roots(cwd, home.as_deref()))
-            .into_iter()
-            .map(|skill| skill.name)
-            .collect(),
-    }
-}
-
-/// The terminal UI on a session that `odin serve --socket` runs. Quitting
-/// detaches; the session goes on.
-async fn attach(args: AttachArgs, status: Option<StatusLine>) -> Result<ExitCode, String> {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-        return Err("attach needs a terminal".into());
-    }
-    let stream = tokio::net::UnixStream::connect(&args.socket)
-        .await
-        .map_err(|error| format!("{}: {error}", args.socket.display()))?;
-    let (read, mut write) = stream.into_split();
-    let mut lines = tokio::io::BufReader::new(read).lines();
-    // A session's replay starts with its thread; its log names the model.
-    let first = loop {
-        match lines.next_line().await {
-            Ok(Some(line)) => {
-                if let Ok(event) = serde_json::from_str::<Event>(&line) {
-                    break event;
-                }
-            }
-            _ => return Err("the session closed".into()),
-        }
-    };
-    let data = data_dir();
-    let header = match &first {
-        Event::ThreadStarted { thread_id, .. } => {
-            SessionLog::read(&data.join("sessions").join(format!("{thread_id}.jsonl")))
-                .ok()
-                .and_then(|entries| match entries.into_iter().next() {
-                    Some(Entry::Header { model, cwd, .. }) => Some((model, cwd)),
-                    _ => None,
-                })
-        }
-        _ => None,
-    };
-    let (model, cwd) = header.unwrap_or_else(|| ("unknown model".into(), PathBuf::from("?")));
-    // The server sends its mode (`mode_changed`) in the replay. ponytail:
-    // the sandbox setting is not in the protocol; the header assumes on.
-    let config = ui_config(
-        &model,
-        &cwd,
-        "ask",
-        true,
-        Some(&data),
-        args.fullscreen,
-        status.as_ref(),
-    );
-    let (ops_tx, mut ops_rx) = tokio::sync::mpsc::unbounded_channel::<odin_protocol::Op>();
-    let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
-    let _ = events_tx.send(first);
-    tokio::spawn(async move {
-        while let Ok(Some(line)) = lines.next_line().await {
-            if let Ok(event) = serde_json::from_str(&line)
-                && events_tx.send(event).is_err()
-            {
-                break;
-            }
-        }
-    });
-    tokio::spawn(async move {
-        while let Some(op) = ops_rx.recv().await {
-            let line = serde_json::to_string(&op).expect("serializes") + "\n";
-            if write.write_all(line.as_bytes()).await.is_err() {
-                break;
-            }
-        }
-    });
-    odin_tui::run(config, ops_tx, events_rx)
-        .await
-        .map_err(|error| format!("terminal: {error}"))?;
     Ok(ExitCode::SUCCESS)
 }
 
