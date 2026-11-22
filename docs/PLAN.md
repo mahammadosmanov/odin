@@ -433,7 +433,8 @@ p95 4.9 ms over 20 starts; Q3 11.5 MB RSS after resuming a 1,000-message
 thread; Q4 7.5 MB; Q5 0 full-screen clears and balanced synchronized-output
 markers while streaming 200 lines (233 frames, 625 bytes per frame), and a
 test keeps a frame under 4 ms after 10,000 transcript lines; Q9 round-trip
-test passes. Not measured: real terminals other than the app's terminal
+test passes. `scripts/check-budgets.sh` checks Q1 and Q4 (2026-11-22: 3.9 ms,
+7.0 MB peak; binary 7.7 MB). Not measured: real terminals other than the app's terminal
 panel (iTerm2, Ghostty, tmux, Zellij), Linux.
 
 ---
