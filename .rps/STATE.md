@@ -52,6 +52,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   project `.odin/hooks.json` (off until `--hooks-retrust`). Not built:
   `defer`, `PermissionDenied` (no classifier in Odin). Tolerant `edit`,
   closest-lines errors, `--raven-effort`, Ctrl+Z input undo.
+  Review 2026-11-23: no `unwrap`/`expect` outside tests reachable from
+  user input (left: poisoned locks, checked invariants).
 - M3: `odin eval` (pass@k, pass^k), 11 starter tasks in `evals/` (a test
   checks each fails untouched),
   `scripts/check-budgets.sh`. `--bash-only` control run, `--replay SESSION` (logged answers, no
