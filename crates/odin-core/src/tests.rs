@@ -1589,3 +1589,30 @@ async fn the_model_is_told_when_the_mode_changes() {
     assert!(last_user(2).starts_with("<mode>\nThe user set the approval mode to ask"));
     assert!(last_user(2).ends_with("\n\nc"));
 }
+
+/// Q6 (`docs/PLAN.md` §7): harness overhead per tool call under 2 ms. The
+/// plan tool does almost nothing, so a round is nearly all harness: guard,
+/// events, history, and request assembly. Checked in release builds only;
+/// `cargo test --release q6 -- --nocapture` prints the number.
+#[tokio::test]
+async fn q6_harness_overhead_per_tool_call() {
+    let s = setup();
+    const ROUNDS: usize = 200;
+    let plan = json!({"steps": [{"step": "x", "status": "pending"}]});
+    let mut responses: Vec<Response> = (0..ROUNDS)
+        .map(|n| calls(&[(&format!("c{n}"), "plan", plan.clone())]))
+        .collect();
+    responses.push(Response::text("done"));
+    let mut engine = engine(responses, &s.cwd, Mode::Ask, &[]);
+    engine.max_rounds = ROUNDS + 1;
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    let start = std::time::Instant::now();
+    run(&engine, &mut thread, "go", &mut Recorder::default())
+        .await
+        .unwrap();
+    let per_call = start.elapsed().as_secs_f64() * 1000.0 / ROUNDS as f64;
+    eprintln!("Q6: {per_call:.3} ms per tool call over {ROUNDS} rounds");
+    if !cfg!(debug_assertions) {
+        assert!(per_call < 2.0, "{per_call} ms");
+    }
+}
