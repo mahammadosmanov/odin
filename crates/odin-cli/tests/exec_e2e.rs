@@ -1891,3 +1891,31 @@ fn max_rounds_flag_limits_model_calls() {
     assert_eq!(output.status.code(), Some(3));
     assert_eq!(bodies.lock().unwrap().len(), 2);
 }
+
+#[test]
+fn clear_tool_results_sends_the_beta_and_the_edit() {
+    let (url, bodies) = serve(vec![message(&[("text", "Hi.".into())], "end_turn")]);
+    let work = tempfile::tempdir().unwrap();
+    let output = odin()
+        .args([
+            "exec",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+        ])
+        .args(["--clear-tool-results", "-C"])
+        .arg(work.path())
+        .arg("hi")
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let body = bodies.lock().unwrap()[0].clone();
+    assert!(
+        body.starts_with("BETA:context-management-2025-06-27\n"),
+        "{body}"
+    );
+    assert!(body.contains("\"clear_tool_uses_20250919\""));
+}

@@ -294,6 +294,11 @@ struct Common {
     /// the real API.
     #[arg(long)]
     tool_search: bool,
+    /// Anthropic only: let the server clear old tool results once the prompt
+    /// grows (beta context editing; your session log keeps them). Each
+    /// clearing rewrites the cached prefix. Not yet tried against the real API.
+    #[arg(long)]
+    clear_tool_results: bool,
     /// Compact with the provider's own compaction (Anthropic on-demand,
     /// beta; OpenAI `/responses/compact`), falling back to the handoff
     /// summary when it fails. Not yet tried against the real APIs.
@@ -885,7 +890,8 @@ fn provider(args: &Common) -> Result<(Provider, Vec<String>), String> {
             let mut client = Anthropic::new(key, model)
                 .with_effort(Some(args.effort.clone()))
                 .with_web(args.web)
-                .with_tool_search(args.tool_search);
+                .with_tool_search(args.tool_search)
+                .with_clear_tool_results(args.clear_tool_results);
             if let Some(url) = args.base_url.clone().or_else(|| env("ANTHROPIC_BASE_URL")) {
                 client = client.with_base_url(&url);
             }

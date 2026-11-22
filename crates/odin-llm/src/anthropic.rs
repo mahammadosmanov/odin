@@ -33,6 +33,7 @@ pub struct Anthropic {
     effort: Option<String>,
     web: bool,
     tool_search: bool,
+    clear_tool_results: bool,
 }
 
 /// Server-side web tools (claude-api skill, `shared/tool-use-concepts.md`):
@@ -48,6 +49,13 @@ const TOOL_SEARCH: (&str, &str) = ("tool_search_tool_bm25", "tool_search_tool_bm
 
 /// Beta header for on-demand compaction.
 const COMPACTION_BETA: &str = "compact-2026-09-04";
+
+/// Server-side context editing (platform docs `context-editing`, fetched
+/// 2026-11-23): old tool results are cleared before the prompt reaches the
+/// model; "Your client application maintains the full, unmodified
+/// conversation history". Clearing invalidates the cached prefix, so the docs
+/// advise `clear_at_least`; 20,000 tokens is Odin's choice (inference).
+const CONTEXT_EDITING_BETA: &str = "context-management-2025-06-27";
 
 /// An opaque part holds a provider's compaction: Anthropic's compaction
 /// block or a window from OpenAI's `/responses/compact`.
@@ -72,6 +80,7 @@ impl Anthropic {
             effort: None,
             web: false,
             tool_search: false,
+            clear_tool_results: false,
         }
     }
 
@@ -85,6 +94,13 @@ impl Anthropic {
     /// search, so many MCP tools do not fill every request.
     pub fn with_tool_search(mut self, on: bool) -> Self {
         self.tool_search = on;
+        self
+    }
+
+    /// Lets the server clear old tool results when the prompt grows
+    /// (beta context editing, `clear_tool_uses_20250919`).
+    pub fn with_clear_tool_results(mut self, on: bool) -> Self {
+        self.clear_tool_results = on;
         self
     }
 
@@ -171,8 +187,13 @@ impl Anthropic {
             ("x-api-key", self.api_key.as_str()),
             ("anthropic-version", API_VERSION),
         ];
+        // One field line per beta; RFC 9110 §5.3 makes repeated lines
+        // equal to a comma list (not yet tried against the real API).
         if compaction {
             headers.push(("anthropic-beta", COMPACTION_BETA));
+        }
+        if self.clear_tool_results {
+            headers.push(("anthropic-beta", CONTEXT_EDITING_BETA));
         }
         let mut decoder = Decoder::default();
         http::post_sse(&self.http, &url, &headers, body, |event| {
@@ -267,6 +288,12 @@ impl Anthropic {
                 .filter(|_| adaptive)
                 .map(|effort| OutputConfig { effort }),
             cache_control: EPHEMERAL,
+            context_management: self.clear_tool_results.then(|| {
+                serde_json::json!({"edits": [{
+                    "type": "clear_tool_uses_20250919",
+                    "clear_at_least": {"type": "input_tokens", "value": 20_000}
+                }]})
+            }),
         };
         serde_json::to_string(&body).map_err(|error| Error::Decode(error.to_string()))
     }
@@ -330,6 +357,8 @@ struct Body<'a> {
     output_config: Option<OutputConfig<'a>>,
     /// Top-level automatic caching for the conversation tail.
     cache_control: CacheControl,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_management: Option<serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -825,6 +854,23 @@ data: {"type":"message_stop"}
             decoder.usage.output_tokens, 7,
             "plain usage still reads as before"
         );
+    }
+
+    #[test]
+    fn clear_tool_results_adds_context_management() {
+        let request = Request {
+            system: "s",
+            tools: &[],
+            messages: &[Message::user_text("hi")],
+        };
+        let on = Anthropic::new("key", "claude-opus-5-5").with_clear_tool_results(true);
+        let body: serde_json::Value = serde_json::from_str(&on.body(&request).unwrap()).unwrap();
+        assert_eq!(
+            body["context_management"]["edits"][0]["type"],
+            "clear_tool_uses_20250919"
+        );
+        let off = Anthropic::new("key", "claude-opus-5-5");
+        assert!(!off.body(&request).unwrap().contains("context_management"));
     }
 
     #[test]

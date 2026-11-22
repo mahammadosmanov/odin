@@ -193,6 +193,11 @@ and dim stay), per no-color.org.
 | y / a / n | approve once / approve this exact action for the session / deny |
 | Ctrl+C | stop, then clear the input (Up brings it back), then quit |
 
+Long sessions (Anthropic): `--clear-tool-results` lets the server drop old
+tool results once the prompt grows (beta context editing, at least 20,000
+tokens at a time); your session log keeps everything. Each clearing rewrites
+the cached prefix. Not yet tried against the real API.
+
 Debugging: `ODIN_LOG_REQUESTS=FILE` appends every model request body and
 every streamed event to FILE as JSON lines (mode 0600; headers, which carry
 API keys, are never written). It holds your conversation, so delete it when

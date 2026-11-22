@@ -276,7 +276,7 @@ Built so far (2026-11-22): step 3 only. `/compact`, and automatically when a
 model call used 85% of the context window: the model writes a handoff
 summary (the request extends the old thread, so it reads from the cache),
 and a new thread starts with the preamble plus the summary. No log is
-edited. Steps 1–2 wait for the provider rules on edited history
+edited. Step 1 as an opt-in server feature (2026-11-23): `--clear-tool-results` sends Anthropic context editing (`clear_tool_uses_20250919`, beta `context-management-2025-06-27`, `clear_at_least` 20,000 input tokens); the server clears and Odin's history and log stay unchanged (docs: "Your client application maintains the full, unmodified conversation history"); unit and e2e tests; not tried against the real API. Local steps 1–2 wait for the provider rules on edited history
 (preserved thinking) to be tested with a real key. Anthropic's on-demand
 server compaction (beta `compact-2026-09-04`) is researched and planned as
 an opt-in step 2 with handoff as the fallback [Notes:
