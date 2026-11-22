@@ -1503,3 +1503,81 @@ fn failed_server_compaction_falls_back_to_the_handoff_summary() {
     let bodies = bodies.lock().unwrap();
     assert!(bodies[3].contains("HANDOFF SUMMARY") && !bodies[3].starts_with("BETA:"));
 }
+
+#[test]
+fn openai_compaction_window_goes_back_unchanged() {
+    use std::io::Write as _;
+    let work = tempfile::tempdir().unwrap();
+    let done = |n: u64| serde_json::json!({"type": "response.completed", "sequence_number": n, "response": {"status": "completed", "usage": {"input_tokens": 10, "output_tokens": 5, "input_tokens_details": {"cached_tokens": 0}}}});
+    let text = |words: &str| {
+        responses_stream(&[
+            serde_json::json!({"type": "response.output_item.done", "output_index": 0, "item": {"id": "m1", "type": "message", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": words}]}, "sequence_number": 1}),
+            done(2),
+        ])
+    };
+    let window = serde_json::json!([
+        {"type": "message", "role": "user", "content": "hi"},
+        {"type": "compaction", "encrypted_content": "ENC"}
+    ]);
+    let (url, bodies) = serve(vec![
+        text("Hello back."),
+        serde_json::json!({"id": "c1", "object": "response.compaction", "output": window})
+            .to_string(),
+        text("After."),
+    ]);
+    let mut child = odin()
+        .args([
+            "serve",
+            "--server-compact",
+            "--provider",
+            "openai-responses",
+            "--model",
+            "gpt-test",
+            "--base-url",
+            &url,
+            "--no-log",
+            "-C",
+        ])
+        .arg(work.path())
+        .env("OPENAI_API_KEY", "fake-key")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut until = |kind: &str| {
+        for line in lines.by_ref() {
+            let event: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
+            if event["event"] == kind {
+                return;
+            }
+        }
+        panic!("no {kind}");
+    };
+    writeln!(stdin, r#"{{"op": "send", "text": "hi"}}"#).unwrap();
+    until("turn_completed");
+    writeln!(stdin, r#"{{"op": "compact"}}"#).unwrap();
+    until("thread_started");
+    writeln!(stdin, r#"{{"op": "send", "text": "next"}}"#).unwrap();
+    until("turn_completed");
+    drop(stdin);
+    child.wait().unwrap();
+    let bodies = bodies.lock().unwrap();
+    let compact: serde_json::Value = serde_json::from_str(&bodies[1]).unwrap();
+    assert_eq!(compact["model"], "gpt-test");
+    assert!(compact.get("stream").is_none() && compact["input"].is_array());
+    let after: serde_json::Value = serde_json::from_str(&bodies[2]).unwrap();
+    let input = after["input"].as_array().unwrap();
+    assert_eq!(
+        input[..2],
+        window.as_array().unwrap()[..],
+        "the window goes back as-is"
+    );
+    assert_eq!(input.len(), 3);
+    let user = input[2].to_string();
+    assert!(
+        user.contains("<environment>") && user.contains("next"),
+        "{user}"
+    );
+}

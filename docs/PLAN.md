@@ -287,7 +287,7 @@ message and is replayed unchanged with the header on every later request;
 the next prompt gets the environment and instructions again; any failure
 (no block, other stop reason, HTTP error) or PreCompact instructions use the
 handoff. E2E tests with a fake server cover the request, the replay, and the
-fallback. Not yet run against the real API. Usage: when a usage object has
+fallback. OpenAI Responses too: `POST /responses/compact` (stateless; the returned window passes to the next request unchanged, per OpenAI's compaction guide, fetched 2026-11-22) is stored as one opaque part and spliced into `input`; e2e test; usage for it is not documented, so not counted. Not yet run against the real APIs. Usage: when a usage object has
 `usage.iterations`, Odin counts their sum (the documented total); whether
 the stream carries that field is not on the read part of the docs.
 

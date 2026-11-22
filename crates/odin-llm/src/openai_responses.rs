@@ -15,6 +15,8 @@ use crate::sse::SseEvent;
 use crate::{Error, Request, Response, StreamEvent, http};
 
 pub(crate) const FAMILY: &str = "openai-responses";
+/// Odin's wrapper type for a window from `/responses/compact`.
+pub(crate) const WINDOW: &str = "odin_compacted_window";
 
 #[derive(Debug, Clone)]
 pub struct OpenAiResponses {
@@ -66,6 +68,49 @@ impl OpenAiResponses {
         })
         .await?;
         decoder.finish()
+    }
+
+    /// Stateless compaction (`POST /responses/compact`, OpenAI compaction
+    /// guide, fetched 2026-11-22): sends the window, gets back the new one
+    /// ("pass it into your next `/responses` call as-is"). The window is
+    /// returned as one opaque part that the next request splices in.
+    pub async fn compact(&self, request: &Request<'_>) -> Result<Part, Error> {
+        let body: Value = serde_json::from_str(&self.body(request))
+            .map_err(|error| Error::Decode(error.to_string()))?;
+        let body = json!({
+            "model": body["model"],
+            "instructions": body["instructions"],
+            "input": body["input"],
+        });
+        let mut call = self
+            .http
+            .post(format!("{}/responses/compact", self.base_url))
+            .json(&body);
+        if let Some(key) = &self.api_key {
+            call = call.bearer_auth(key);
+        }
+        let response = call.send().await?;
+        let status = response.status();
+        let text = response.text().await?;
+        if !status.is_success() {
+            return Err(Error::Http {
+                status: status.as_u16(),
+                body: text,
+                retry_after: None,
+            });
+        }
+        let reply: Value =
+            serde_json::from_str(&text).map_err(|error| Error::Decode(error.to_string()))?;
+        let Some(output) = reply["output"]
+            .as_array()
+            .filter(|output| !output.is_empty())
+        else {
+            return Err(Error::Decode("compaction returned no output".into()));
+        };
+        Ok(Part::Opaque(Opaque {
+            provider: FAMILY.into(),
+            json: json!({"type": WINDOW, "items": output}).to_string(),
+        }))
     }
 
     /// The exact request body. Deterministic for a given thread state.
@@ -149,7 +194,13 @@ fn items(out: &mut Vec<Value>, message: &Message) {
                         if opaque.provider == FAMILY =>
                     {
                         if let Ok(item) = serde_json::from_str::<Value>(&opaque.json) {
-                            out.push(item);
+                            match item["items"].as_array() {
+                                // A compacted window goes back item by item.
+                                Some(window) if item["type"] == WINDOW => {
+                                    out.extend(window.iter().cloned())
+                                }
+                                _ => out.push(item),
+                            }
                         }
                     }
                     _ => {}

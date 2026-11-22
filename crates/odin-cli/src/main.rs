@@ -271,9 +271,9 @@ struct Common {
     /// the real API.
     #[arg(long)]
     tool_search: bool,
-    /// Compact with Anthropic's on-demand server compaction (beta), falling
-    /// back to the handoff summary when it fails. Not yet tried against the
-    /// real API.
+    /// Compact with the provider's own compaction (Anthropic on-demand,
+    /// beta; OpenAI `/responses/compact`), falling back to the handoff
+    /// summary when it fails. Not yet tried against the real APIs.
     #[arg(long)]
     server_compact: bool,
     /// Offer Anthropic's server-side web_search and web_fetch tools. They run

@@ -49,9 +49,12 @@ const TOOL_SEARCH: (&str, &str) = ("tool_search_tool_bm25", "tool_search_tool_bm
 /// Beta header for on-demand compaction.
 const COMPACTION_BETA: &str = "compact-2026-09-04";
 
-/// An opaque block is a server compaction block.
+/// An opaque part holds a provider's compaction: Anthropic's compaction
+/// block or a window from OpenAI's `/responses/compact`.
 pub fn is_compaction(json: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(json).is_ok_and(|block| block["type"] == "compaction")
+    serde_json::from_str::<serde_json::Value>(json).is_ok_and(|block| {
+        block["type"] == "compaction" || block["type"] == crate::openai_responses::WINDOW
+    })
 }
 
 /// A paused server-tool loop is resumed at most this many times per call.

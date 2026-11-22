@@ -108,3 +108,10 @@ on GitHub main (`response_text_delta_event.py`, `response_output_item_done_event
   content_filter, steered. Response status values (docstring): completed, failed,
   in_progress, cancelled, queued, incomplete.
 - Not verified: whether `input_tokens` includes cached tokens.
+
+## Responses compaction (fetched 2026-11-22)
+
+Sources: https://developers.openai.com/api/docs/guides/compaction.md (read in full), https://developers.openai.com/api/reference/resources/responses/methods/compact.md (parts verbatim, parts only as a model summary). [doc]
+- `POST /v1/responses/compact`: optional body fields `model`, `input`, `instructions`, `previous_response_id`, `prompt_cache_key`, `prompt_cache_options`, `prompt_cache_retention`, `service_tier`. Returns `{id, created_at, object: "response.compaction", output: [...]}`. The guide: the window "includes an encrypted compaction item" and "can also include retained items"; "do not prune `/responses/compact` output … pass it into your next `/responses` call as-is"; "fully stateless and ZDR-friendly". Histories with `configuration_update` items are rejected.
+- Server-side alternative: `context_management: [{"type": "compaction", "compact_threshold": 200000}]` on `/responses`; append `{"type": "compaction_trigger"}` to compact now.
+- Not documented on the read parts: usage for compaction, a compaction-specific model list, the exact compaction item JSON.

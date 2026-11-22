@@ -122,9 +122,6 @@ impl Engine {
     /// The server's compaction block for `thread`, with the summary text and
     /// usage; `None` when off, not Anthropic, or anything goes wrong.
     pub(crate) async fn server_compaction(&self, thread: &Thread) -> Option<(Part, String, Usage)> {
-        let Provider::Anthropic(client) = &self.provider else {
-            return None;
-        };
         if !self.server_compact {
             return None;
         }
@@ -134,6 +131,19 @@ impl Engine {
             system: &self.system,
             messages: &messages,
             tools: &self.tool_specs,
+        };
+        let client = match &self.provider {
+            Provider::Anthropic(client) => client,
+            // OpenAI's window is encrypted: there is no summary to show.
+            Provider::OpenAiResponses(client) => {
+                let part = client.compact(&request).await.ok()?;
+                return Some((
+                    part,
+                    "(compacted by the provider; encrypted)".into(),
+                    Usage::default(),
+                ));
+            }
+            _ => return None,
         };
         let response = client.compact(&request).await.ok()?;
         if response.stop != StopReason::Other("compaction".into()) {
