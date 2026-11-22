@@ -1616,3 +1616,61 @@ async fn q6_harness_overhead_per_tool_call() {
         assert!(per_call < 2.0, "{per_call} ms");
     }
 }
+
+#[tokio::test]
+async fn session_start_hooks_run_again_after_compaction_with_source_compact() {
+    use odin_protocol::Op;
+    let s = setup();
+    let say = |text: &str| {
+        format!(
+            "cat > /dev/null; echo '{{\"hookSpecificOutput\":{{\"additionalContext\":\"{text}\"}}}}'"
+        )
+    };
+    let hooks: hooks::Hooks = serde_json::from_value(json!({"hooks": {
+        "SessionStart": [
+            {"matcher": "startup", "hooks": [{"type": "command", "command": say("FROM-STARTUP")}]},
+            {"matcher": "compact", "hooks": [{"type": "command", "command": say("FROM-COMPACT")}]}
+        ]
+    }}))
+    .unwrap();
+    let engine = engine(
+        vec![
+            Response::text("one"),
+            Response::text("SUMMARY: x"),
+            Response::text("two"),
+        ],
+        &s.cwd,
+        Mode::Ask,
+        &[],
+    )
+    .with_hooks(hooks);
+    let thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    serve_with(&engine, thread, |ops, mut events| async move {
+        ops.send(Op::Send { text: "a".into() }).unwrap();
+        until(&mut events, turn_end).await;
+        ops.send(Op::Compact).unwrap();
+        until(&mut events, |event| {
+            matches!(event, Event::ThreadStarted { .. })
+        })
+        .await;
+        ops.send(Op::Send { text: "b".into() }).unwrap();
+        until(&mut events, turn_end).await;
+    })
+    .await;
+    let sent = requests(&engine);
+    let first = sent[0].last().unwrap().text();
+    assert!(
+        first.contains("FROM-STARTUP") && !first.contains("FROM-COMPACT"),
+        "{first}"
+    );
+    let after = sent[2]
+        .iter()
+        .map(Message::text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        after.contains("FROM-COMPACT") && !after.contains("FROM-STARTUP"),
+        "{after}"
+    );
+    assert!(sent[2].last().unwrap().text().ends_with("\n\nb"));
+}

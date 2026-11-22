@@ -22,6 +22,10 @@ pub struct Thread {
     /// The approval mode the model was last told about (`None`: the
     /// default, `ask`, which needs no note).
     pub(crate) told_mode: Option<crate::guard::Mode>,
+    /// Why the thread started (`startup`, `resume`, `compact`): its next
+    /// turn runs SessionStart hooks with this source, then clears it
+    /// (Claude Code hooks reference: SessionStart matchers).
+    pub(crate) session_start: Option<&'static str>,
 }
 
 impl Thread {
@@ -88,6 +92,7 @@ impl Thread {
             shell_baseline: std::sync::Mutex::new(None),
             checked_folders: std::sync::Mutex::default(),
             told_mode: None,
+            session_start: Some("startup"),
         })
     }
 
@@ -122,6 +127,7 @@ impl Thread {
             shell_baseline: std::sync::Mutex::new(None),
             checked_folders: std::sync::Mutex::default(),
             told_mode: None,
+            session_start: Some("resume"),
         };
         for entry in entries {
             match entry {

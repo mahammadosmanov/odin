@@ -498,26 +498,27 @@ impl Engine {
             ),
             _ => false,
         };
-        let mut text = if fresh {
+        let mut start_context = String::new();
+        if let Some(source) = thread.session_start.take() {
             let start = self
                 .hook(
                     thread,
                     "SessionStart",
-                    "startup",
-                    serde_json::json!({"source": "startup"}),
+                    source,
+                    serde_json::json!({"source": source}),
                 )
                 .await;
-            let mut first = preamble(&thread.cwd);
             for context in start.context {
-                first.push_str(&format!("\n<hook_context>\n{context}\n</hook_context>"));
+                start_context.push_str(&format!("\n<hook_context>\n{context}\n</hook_context>"));
             }
-            first.push_str(&self.mode_note(thread));
-            format!("{first}\n\n{input}")
+        }
+        start_context.push_str(&self.mode_note(thread));
+        let mut text = if fresh {
+            format!("{}{start_context}\n\n{input}", preamble(&thread.cwd))
+        } else if start_context.is_empty() {
+            input.to_owned()
         } else {
-            match self.mode_note(thread) {
-                note if note.is_empty() => input.to_owned(),
-                note => format!("{}\n\n{input}", note.trim_start()),
-            }
+            format!("{}\n\n{input}", start_context.trim_start())
         };
         let submit = self
             .hook(

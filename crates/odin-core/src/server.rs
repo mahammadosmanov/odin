@@ -402,7 +402,8 @@ async fn compact(
         }
     };
     match result {
-        Ok((next, summary)) => {
+        Ok((mut next, summary)) => {
+            next.session_start = Some("compact");
             engine
                 .hook(
                     &next,
