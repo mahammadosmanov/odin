@@ -746,8 +746,8 @@ async fn attach(args: AttachArgs, status: Option<StatusLine>) -> Result<ExitCode
         _ => None,
     };
     let (model, cwd) = header.unwrap_or_else(|| ("unknown model".into(), PathBuf::from("?")));
-    // ponytail: the server's mode and sandbox are not in the protocol; the
-    // header shows the defaults until Shift+Tab sets a mode.
+    // The server sends its mode (`mode_changed`) in the replay. ponytail:
+    // the sandbox setting is not in the protocol; the header assumes on.
     let config = ui_config(
         &model,
         &cwd,

@@ -37,6 +37,9 @@ pub async fn serve(
         thread_id: thread.id.clone(),
         items: thread.items(),
     });
+    say(Event::ModeChanged {
+        mode: engine.mode().name().into(),
+    });
     loop {
         let text = match queue.pop_front() {
             Some(text) => text,
@@ -62,6 +65,9 @@ pub async fn serve(
                             say(Event::ThreadStarted {
                                 thread_id: thread.id.clone(),
                                 items: Vec::new(),
+                            });
+                            say(Event::ModeChanged {
+                                mode: engine.mode().name().into(),
                             });
                         }
                         Err(error) => say(Event::Error {
@@ -358,6 +364,9 @@ async fn compact(
                 thread_id: next.id.clone(),
                 items: Vec::new(),
             });
+            say(Event::ModeChanged {
+                mode: engine.mode().name().into(),
+            });
             Some(next)
         }
         Err(error) => {
@@ -371,7 +380,12 @@ async fn compact(
 
 fn set_mode(engine: &Engine, name: &str, say: &impl Fn(Event)) {
     match Mode::parse(name) {
-        Some(mode) => engine.set_mode(mode),
+        Some(mode) => {
+            engine.set_mode(mode);
+            say(Event::ModeChanged {
+                mode: mode.name().into(),
+            });
+        }
         None => say(Event::Error {
             message: format!("unknown mode `{name}`"),
         }),

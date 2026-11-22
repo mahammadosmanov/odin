@@ -405,6 +405,10 @@ impl App {
                 }
             }
             Event::Error { message } => self.note(ERROR, &format!("✗ {message}")),
+            Event::ModeChanged { mode } => {
+                self.mode = mode;
+                self.status_due = true;
+            }
             Event::Notice { message } => self.note(DIM, &message),
         }
     }

@@ -43,8 +43,7 @@ ANTHROPIC_API_KEY=... target/release/odin
   A client is trusted like you: it can approve actions and run `shell` ops. Ctrl+C ends it.
   `odin attach PATH` opens the terminal UI on such a session (for example a
   background run in a worktree): watch, steer, approve; `/quit` detaches and
-  the session goes on. The header shows mode `ask` until you change it (the
-  server's mode is not sent).
+  the session goes on.
 - `odin acp` runs Odin as an Agent Client Protocol agent on stdio, for
   editors such as Zed (several sessions per process). The editor's MCP servers
   (stdio and HTTP) join Odin's own; Odin's config wins on a name clash.

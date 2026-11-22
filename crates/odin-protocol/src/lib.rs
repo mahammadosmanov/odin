@@ -234,6 +234,11 @@ pub enum Event {
     SubagentUsage {
         usage: Usage,
     },
+    /// The approval mode now in force: sent after each thread start and
+    /// after every mode change, so clients that attach later know it.
+    ModeChanged {
+        mode: String,
+    },
     /// Information for the user, not part of a turn.
     Notice {
         message: String,

@@ -1183,3 +1183,32 @@ async fn context_report_splits_the_request_by_part() {
         assert!(report.contains(part), "{part}: {report}");
     }
 }
+
+#[tokio::test]
+async fn the_mode_is_announced_at_start_and_on_change() {
+    use odin_protocol::Op;
+    let s = setup();
+    let engine = engine(Vec::new(), &s.cwd, Mode::Ask, &[]);
+    let thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    serve_with(&engine, thread, |ops, mut events| async move {
+        let mode = |event: &Event| matches!(event, Event::ModeChanged { .. });
+        let seen = until(&mut events, mode).await;
+        assert!(matches!(&seen[0], Event::ThreadStarted { .. }));
+        assert_eq!(
+            seen.last(),
+            Some(&Event::ModeChanged { mode: "ask".into() })
+        );
+        ops.send(Op::SetMode {
+            mode: "read-only".into(),
+        })
+        .unwrap();
+        let seen = until(&mut events, mode).await;
+        assert_eq!(
+            seen.last(),
+            Some(&Event::ModeChanged {
+                mode: "read-only".into()
+            })
+        );
+    })
+    .await;
+}
