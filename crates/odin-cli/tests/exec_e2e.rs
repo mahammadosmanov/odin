@@ -664,3 +664,70 @@ fn schema_describes_ops_and_events() {
     assert_eq!(schema["op"]["title"], "Op");
     assert!(text.contains(r#""const":"send""#) && text.contains(r#""const":"turn_completed""#));
 }
+
+#[test]
+fn acp_agent_serves_several_sessions() {
+    let (url, _) = serve(vec![
+        message(&[("text", "From A.".into())], "end_turn"),
+        message(&[("text", "From B.".into())], "end_turn"),
+    ]);
+    let work = tempfile::tempdir().unwrap();
+    let cwd = work.path().canonicalize().unwrap();
+    let mut child = odin()
+        .args([
+            "acp",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+        ])
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .env("XDG_DATA_HOME", work.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut answer = |id: u64| -> serde_json::Value {
+        loop {
+            let message: serde_json::Value =
+                serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+            if message["id"] == id {
+                return message;
+            }
+        }
+    };
+    let mut ids = Vec::new();
+    for id in [1, 2] {
+        writeln!(stdin, "{}", serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "session/new", "params": {"cwd": cwd, "mcpServers": []}})).unwrap();
+        ids.push(
+            answer(id)["result"]["sessionId"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        );
+    }
+    assert_ne!(ids[0], ids[1]);
+    for (id, session) in [(3, &ids[0]), (4, &ids[1])] {
+        writeln!(
+            stdin,
+            "{}",
+            serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt",
+            "params": {"sessionId": session, "prompt": [{"type": "text", "text": "hi"}]}})
+        )
+        .unwrap();
+        assert_eq!(answer(id)["result"]["stopReason"], "end_turn");
+    }
+    writeln!(
+        stdin,
+        "{}",
+        serde_json::json!({"jsonrpc": "2.0", "id": 5, "method": "session/prompt",
+        "params": {"sessionId": "nope", "prompt": []}})
+    )
+    .unwrap();
+    assert_eq!(answer(5)["error"]["code"], -32002);
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}

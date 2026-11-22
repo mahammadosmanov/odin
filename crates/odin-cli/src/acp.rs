@@ -6,15 +6,15 @@
 //! `session/request_permission` (`/protocol/initialization`,
 //! `/session-setup`, `/prompt-turn`, `/tool-calls`).
 //!
-//! This bridges ACP to Odin's own protocol (`odin_core::serve`).
-//! ponytail: one session per process; the client's `mcpServers` are not
-//! started (Odin's own MCP config applies); tool output arrives when the
-//! tool finishes, not streamed.
+//! This bridges ACP to Odin's own protocol: each ACP session is one
+//! `odin_core::serve` with its own engine, all on this task.
+//! ponytail: tool output arrives when the tool finishes, not streamed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use odin_protocol::{Answer, Event, Item, Op, StopReason};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
@@ -25,6 +25,28 @@ use crate::{Common, Setup, thread_maker};
 const PROTOCOL_VERSION: u64 = 1;
 
 type Lines = tokio::io::Lines<tokio::io::BufReader<tokio::io::Stdin>>;
+type Out = mpsc::UnboundedSender<Value>;
+
+/// The bridge's view of one session.
+#[derive(Default)]
+struct Session {
+    ops: Option<mpsc::UnboundedSender<Op>>,
+    /// The open session/prompt request, answered when the turn ends.
+    prompt: Option<Value>,
+    cancelled: bool,
+    /// Item kinds by item id, to route deltas.
+    kinds: HashMap<String, &'static str>,
+    /// Tool calls the client already knows (announced when asked about).
+    announced: HashSet<String>,
+}
+
+impl Session {
+    fn send(&self, op: Op) {
+        if let Some(ops) = &self.ops {
+            let _ = ops.send(op);
+        }
+    }
+}
 
 pub async fn run(common: Common) -> Result<ExitCode, String> {
     let (out, mut out_rx) = mpsc::unbounded_channel::<Value>();
@@ -40,48 +62,180 @@ pub async fn run(common: Common) -> Result<ExitCode, String> {
             let _ = stdout.flush().await;
         }
     };
-    let bridge = async move {
-        let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
-        // Until a session exists: initialize, then session/new.
-        while let Some(message) = next(&mut lines).await {
-            let (id, method) = (message["id"].clone(), message["method"].as_str());
-            match method {
-                Some("initialize") => {
-                    let asked = message["params"]["protocolVersion"].as_u64();
-                    reply(
-                        &out,
-                        id,
-                        json!({
+    tokio::join!(writer, bridge(common, out));
+    Ok(ExitCode::SUCCESS)
+}
+
+async fn bridge(common: Common, out: Out) {
+    let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+    // Events of every session, tagged with its id.
+    let (events_tx, mut events) = mpsc::unbounded_channel::<(String, Event)>();
+    let mut servers = FuturesUnordered::new();
+    let mut sessions: HashMap<String, Session> = HashMap::new();
+    // Our permission requests: JSON-RPC id → (session id, Odin call id).
+    let mut asking: HashMap<u64, (String, String)> = HashMap::new();
+    let mut next_id = 0u64;
+    loop {
+        tokio::select! {
+            message = next(&mut lines) => {
+                let Some(message) = message else { break };
+                let id = message["id"].clone();
+                let params = &message["params"];
+                let session_id = params["sessionId"].as_str().unwrap_or_default().to_owned();
+                match message["method"].as_str() {
+                    Some("initialize") => {
+                        let asked = params["protocolVersion"].as_u64();
+                        reply(&out, id, json!({
                             "protocolVersion": asked.filter(|v| *v == PROTOCOL_VERSION).unwrap_or(PROTOCOL_VERSION),
                             "agentCapabilities": {"loadSession": false, "promptCapabilities": {}},
                             "agentInfo": {"name": "odin", "title": "Odin", "version": env!("CARGO_PKG_VERSION")},
                             "authMethods": []
-                        }),
-                    );
-                }
-                Some("session/new") => {
-                    let cwd = PathBuf::from(message["params"]["cwd"].as_str().unwrap_or_default());
-                    let mut common = common.clone();
-                    common.cd = Some(cwd);
-                    common.extra_mcp = mcp_servers(&message["params"]["mcpServers"]);
-                    match common.setup().await {
-                        Ok(setup) => {
-                            session(setup, id, &mut lines, &out).await;
-                            return;
+                        }));
+                    }
+                    Some("session/new") => {
+                        let mut common = common.clone();
+                        common.cd = Some(PathBuf::from(params["cwd"].as_str().unwrap_or_default()));
+                        common.extra_mcp = mcp_servers(&params["mcpServers"]);
+                        match common.setup().await {
+                            Ok(setup) => {
+                                let session_id = setup.thread.id.clone();
+                                let (ops, ops_rx) = mpsc::unbounded_channel();
+                                let events_tx = events_tx.clone();
+                                servers.push(run_session(setup, ops_rx, session_id.clone(), events_tx));
+                                sessions.insert(session_id.clone(), Session { ops: Some(ops), ..Session::default() });
+                                reply(&out, id, json!({"sessionId": session_id}));
+                            }
+                            Err(error) => fail(&out, id, -32603, &error),
                         }
-                        Err(error) => fail(&out, id, -32603, &error),
+                    }
+                    Some("session/prompt") => match sessions.get_mut(&session_id) {
+                        None => fail(&out, id, -32002, "unknown session"),
+                        Some(session) if session.prompt.is_some() => {
+                            fail(&out, id, -32600, "a prompt turn is already running");
+                        }
+                        Some(session) => {
+                            session.prompt = Some(id);
+                            session.cancelled = false;
+                            session.send(Op::Send { text: prompt_text(&params["prompt"]) });
+                        }
+                    },
+                    Some("session/cancel") => {
+                        if let Some(session) = sessions.get_mut(&session_id) {
+                            session.cancelled = true;
+                            session.send(Op::Interrupt);
+                        }
+                    }
+                    Some(other) if !id.is_null() => fail(&out, id, -32601, &format!("method not found: {other}")),
+                    Some(_) => {}
+                    // A response to our permission request.
+                    None => {
+                        let Some((session_id, call_id)) = id.as_u64().and_then(|n| asking.remove(&n)) else { continue };
+                        let outcome = &message["result"]["outcome"];
+                        // Anything but a known allow is a refusal.
+                        let answer = match (outcome["outcome"].as_str(), outcome["optionId"].as_str()) {
+                            (Some("selected"), Some("allow-once")) => Answer::AllowOnce,
+                            (Some("selected"), Some("allow-always")) => Answer::AllowSession,
+                            _ => Answer::Deny,
+                        };
+                        if let Some(session) = sessions.get(&session_id) {
+                            session.send(Op::Approve { call_id, answer });
+                        }
                     }
                 }
-                Some(other) if !id.is_null() => {
-                    fail(&out, id, -32601, &format!("method not found: {other}"));
-                }
-                _ => {} // Notifications before a session: nothing to do.
             }
+            Some((session_id, event)) = events.recv() => {
+                let Some(session) = sessions.get_mut(&session_id) else { continue };
+                let update = |update: Value| {
+                    let _ = out.send(json!({"jsonrpc": "2.0", "method": "session/update",
+                        "params": {"sessionId": session_id, "update": update}}));
+                };
+                match event {
+                    Event::ItemStarted { item_id, item } => match item {
+                        Item::AgentMessage { .. } => { session.kinds.insert(item_id, "agent_message_chunk"); }
+                        Item::Reasoning { .. } => { session.kinds.insert(item_id, "agent_thought_chunk"); }
+                        Item::ToolCall { .. } if session.announced.contains(&item_id) => update(json!({
+                            "sessionUpdate": "tool_call_update", "toolCallId": item_id, "status": "in_progress",
+                        })),
+                        Item::ToolCall { name, subject, input, .. } => {
+                            update(tool_call(&item_id, &name, &subject, &input, "in_progress"));
+                        }
+                        Item::UserMessage { .. } => {}
+                    },
+                    Event::ItemDelta { item_id, delta } => {
+                        if let Some(kind) = session.kinds.get(&item_id) {
+                            update(json!({"sessionUpdate": kind, "content": {"type": "text", "text": delta}}));
+                        }
+                    }
+                    Event::ItemCompleted { item_id, item: Item::ToolCall { output: Some(output), is_error, .. } } => {
+                        update(json!({
+                            "sessionUpdate": "tool_call_update",
+                            "toolCallId": item_id,
+                            "status": if is_error { "failed" } else { "completed" },
+                            "content": [{"type": "content", "content": {"type": "text", "text": output}}],
+                        }));
+                    }
+                    Event::ApprovalRequested { request } => {
+                        update(tool_call(&request.call_id, &request.tool, &request.subject, &request.input, "pending"));
+                        session.announced.insert(request.call_id.clone());
+                        next_id += 1;
+                        asking.insert(next_id, (session_id.clone(), request.call_id.clone()));
+                        let _ = out.send(json!({"jsonrpc": "2.0", "id": next_id, "method": "session/request_permission",
+                            "params": {"sessionId": session_id, "toolCall": {"toolCallId": request.call_id},
+                                "options": [
+                                    {"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
+                                    {"optionId": "allow-always", "name": "Allow for this session", "kind": "allow_always"},
+                                    {"optionId": "reject-once", "name": "Deny", "kind": "reject_once"}
+                                ]}}));
+                    }
+                    Event::TurnCompleted { stop, .. } => {
+                        if let Some(id) = session.prompt.take() {
+                            reply(&out, id, json!({"stopReason": stop_reason(&stop, session.cancelled)}));
+                        }
+                    }
+                    Event::Error { message } | Event::Notice { message } => eprintln!("odin: {message}"),
+                    _ => {}
+                }
+            }
+            Some(()) = servers.next() => {}
         }
-        drop(out);
+    }
+    // Stdin closed: stop every turn, end every session (SessionEnd hooks).
+    for session in sessions.values_mut() {
+        session.send(Op::Interrupt);
+        session.ops = None;
+    }
+    drop(events_tx);
+    while servers.next().await.is_some() {}
+}
+
+/// One session's engine server; its events go out tagged with its id.
+async fn run_session(
+    setup: Setup,
+    ops: mpsc::UnboundedReceiver<Op>,
+    session_id: String,
+    tagged: mpsc::UnboundedSender<(String, Event)>,
+) {
+    let Setup {
+        sandbox,
+        proxy,
+        engine,
+        thread,
+        cwd,
+        data,
+        secret_vars,
+    } = setup;
+    let model = engine.provider().model().to_owned();
+    let new_thread = thread_maker(cwd, model, data, secret_vars, sandbox, proxy);
+    let (events_tx, mut events) = mpsc::unbounded_channel();
+    let forward = async move {
+        while let Some(event) = events.recv().await {
+            let _ = tagged.send((session_id.clone(), event));
+        }
     };
-    tokio::join!(writer, bridge);
-    Ok(ExitCode::SUCCESS)
+    tokio::join!(
+        odin_core::serve(&engine, thread, new_thread, ops, events_tx),
+        forward
+    );
 }
 
 /// The next JSON message on stdin; `None` at the end.
@@ -98,151 +252,13 @@ async fn next(lines: &mut Lines) -> Option<Value> {
     }
 }
 
-fn reply(out: &mpsc::UnboundedSender<Value>, id: Value, result: Value) {
+fn reply(out: &Out, id: Value, result: Value) {
     let _ = out.send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
 }
 
-fn fail(out: &mpsc::UnboundedSender<Value>, id: Value, code: i64, message: &str) {
+fn fail(out: &Out, id: Value, code: i64, message: &str) {
     let _ =
         out.send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}));
-}
-
-/// Runs the one session: the engine server and the ACP bridge together.
-async fn session(
-    setup: Setup,
-    new_id: Value,
-    lines: &mut Lines,
-    out: &mpsc::UnboundedSender<Value>,
-) {
-    let Setup {
-        sandbox,
-        proxy,
-        engine,
-        thread,
-        cwd,
-        data,
-        secret_vars,
-    } = setup;
-    let session_id = thread.id.clone();
-    reply(out, new_id, json!({"sessionId": session_id}));
-    let model = engine.provider().model().to_owned();
-    let new_thread = thread_maker(cwd.clone(), model, data, secret_vars, sandbox, proxy);
-    let (ops, ops_rx) = mpsc::unbounded_channel();
-    let (events_tx, mut events) = mpsc::unbounded_channel();
-    let server = odin_core::serve(&engine, thread, new_thread, ops_rx, events_tx);
-    let bridge = async move {
-        let update = |update: Value| {
-            let _ = out.send(json!({"jsonrpc": "2.0", "method": "session/update",
-                "params": {"sessionId": session_id, "update": update}}));
-        };
-        // The open session/prompt request, answered when the turn ends.
-        let mut prompt: Option<Value> = None;
-        let mut cancelled = false;
-        // Item kinds by item id, to route deltas.
-        let mut kinds: HashMap<String, &'static str> = HashMap::new();
-        // Our permission requests (JSON-RPC id → Odin call id).
-        let mut asking: HashMap<u64, String> = HashMap::new();
-        let mut next_id = 0u64;
-        // Tool calls the client already knows (announced when asked about).
-        let mut announced: std::collections::HashSet<String> = Default::default();
-        loop {
-            tokio::select! {
-                message = next(lines) => {
-                    let Some(message) = message else {
-                        let _ = ops.send(Op::Interrupt);
-                        break;
-                    };
-                    let id = message["id"].clone();
-                    match message["method"].as_str() {
-                        Some("session/prompt") => {
-                            if prompt.is_some() {
-                                fail(out, id, -32600, "a prompt turn is already running");
-                                continue;
-                            }
-                            let text = prompt_text(&message["params"]["prompt"]);
-                            prompt = Some(id);
-                            cancelled = false;
-                            let _ = ops.send(Op::Send { text });
-                        }
-                        Some("session/cancel") => {
-                            cancelled = true;
-                            let _ = ops.send(Op::Interrupt);
-                        }
-                        Some("session/new") => fail(out, id, -32603, "this agent serves one session per process"),
-                        Some(other) if !id.is_null() => fail(out, id, -32601, &format!("method not found: {other}")),
-                        Some(_) => {}
-                        // A response to our permission request.
-                        None => {
-                            let Some(call_id) = id.as_u64().and_then(|n| asking.remove(&n)) else { continue };
-                            let outcome = &message["result"]["outcome"];
-                            // Anything but a known allow is a refusal.
-                            let answer = match (outcome["outcome"].as_str(), outcome["optionId"].as_str()) {
-                                (Some("selected"), Some("allow-once")) => Answer::AllowOnce,
-                                (Some("selected"), Some("allow-always")) => Answer::AllowSession,
-                                _ => Answer::Deny,
-                            };
-                            let _ = ops.send(Op::Approve { call_id, answer });
-                        }
-                    }
-                }
-                event = events.recv() => {
-                    let Some(event) = event else { break };
-                    match event {
-                        Event::ItemStarted { item_id, item } => match item {
-                            Item::AgentMessage { .. } => { kinds.insert(item_id, "agent_message_chunk"); }
-                            Item::Reasoning { .. } => { kinds.insert(item_id, "agent_thought_chunk"); }
-                            Item::ToolCall { .. } if announced.contains(&item_id) => update(json!({
-                                "sessionUpdate": "tool_call_update",
-                                "toolCallId": item_id,
-                                "status": "in_progress",
-                            })),
-                            Item::ToolCall { name, subject, input, .. } => {
-                                update(tool_call(&item_id, &name, &subject, &input, "in_progress"));
-                            }
-                            Item::UserMessage { .. } => {}
-                        },
-                        Event::ItemDelta { item_id, delta } => {
-                            if let Some(kind) = kinds.get(&item_id) {
-                                update(json!({"sessionUpdate": kind, "content": {"type": "text", "text": delta}}));
-                            }
-                        }
-                        Event::ItemCompleted { item_id, item: Item::ToolCall { output: Some(output), is_error, .. } } => {
-                            update(json!({
-                                "sessionUpdate": "tool_call_update",
-                                "toolCallId": item_id,
-                                "status": if is_error { "failed" } else { "completed" },
-                                "content": [{"type": "content", "content": {"type": "text", "text": output}}],
-                            }));
-                        }
-                        Event::ApprovalRequested { request } => {
-                            update(tool_call(&request.call_id, &request.tool, &request.subject, &request.input, "pending"));
-                            announced.insert(request.call_id.clone());
-                            next_id += 1;
-                            asking.insert(next_id, request.call_id.clone());
-                            let _ = out.send(json!({"jsonrpc": "2.0", "id": next_id, "method": "session/request_permission",
-                                "params": {"sessionId": session_id, "toolCall": {"toolCallId": request.call_id},
-                                    "options": [
-                                        {"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
-                                        {"optionId": "allow-always", "name": "Allow for this session", "kind": "allow_always"},
-                                        {"optionId": "reject-once", "name": "Deny", "kind": "reject_once"}
-                                    ]}}));
-                        }
-                        Event::TurnCompleted { stop, .. } => {
-                            if let Some(id) = prompt.take() {
-                                reply(out, id, json!({"stopReason": stop_reason(&stop, cancelled)}));
-                            }
-                        }
-                        Event::Error { message } | Event::Notice { message } => eprintln!("odin: {message}"),
-                        _ => {}
-                    }
-                }
-            }
-        }
-        drop(ops);
-        // Let the server finish (SessionEnd hooks) before the process ends.
-        while events.recv().await.is_some() {}
-    };
-    tokio::join!(server, bridge);
 }
 
 /// A `tool_call` session update.

@@ -1049,6 +1049,7 @@ name = "odin-cli"
 version = "0.0.1"
 dependencies = [
  "clap",
+ "futures-util",
  "odin-core",
  "odin-llm",
  "odin-mcp",

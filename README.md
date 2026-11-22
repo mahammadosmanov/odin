@@ -24,7 +24,7 @@ ANTHROPIC_API_KEY=... target/release/odin
   one JSON event per line on stdout. Types: `crates/odin-protocol/src/lib.rs`;
   `odin schema` prints their JSON Schema for generating client types.
 - `odin acp` runs Odin as an Agent Client Protocol agent on stdio, for
-  editors such as Zed (one session per process). The editor's MCP servers
+  editors such as Zed (several sessions per process). The editor's MCP servers
   (stdio and HTTP) join Odin's own; Odin's config wins on a name clash.
 - `odin --continue` resumes the newest session in this directory;
   `odin --resume <id>` resumes a given one; `odin --resume` alone shows a

@@ -14,6 +14,7 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
 schemars = "1.2.3"
 clap = { version = "4.6.9", features = ["derive", "env"] }
 odin-core = { version = "0.0.1", path = "../odin-core" }
