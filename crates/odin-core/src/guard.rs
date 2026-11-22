@@ -484,6 +484,32 @@ mod tests {
     }
 
     #[test]
+    fn a_symlink_out_of_the_workspace_is_judged_by_its_target() {
+        let work = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let work_path = work.path().canonicalize().unwrap();
+        std::fs::write(outside.path().join("secret.txt"), "x").unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("secret.txt"),
+            work_path.join("inside.txt"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(outside.path(), work_path.join("dir")).unwrap();
+        let g = Guard::new(work_path, Mode::AcceptEdits, Vec::new(), Vec::new());
+        for path in ["inside.txt", "dir/new.txt"] {
+            let input = serde_json::json!({"path": path}).to_string();
+            assert!(
+                matches!(g.check(Tool::Edit, &input), Decision::Ask(reason) if reason.contains("outside the workspace")),
+                "{path}"
+            );
+            assert!(
+                matches!(g.check(Tool::Read, &input), Decision::Ask(_)),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
     fn deny_rules_can_say_what_to_use_instead() {
         let rule = Rule::parse("bash(npm *): use pnpm instead").unwrap();
         let g = Guard::new("/w".into(), Mode::Full, Vec::new(), vec![rule]);
