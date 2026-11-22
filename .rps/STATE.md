@@ -36,8 +36,9 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   `odin --resume` picker. Open: fullscreen mode.
 - M3: `odin eval` (pass@k, pass^k), 3 starter tasks in `evals/`,
   `scripts/check-budgets.sh`. Open: record/replay, bash-only control.
-- M4: macOS Seatbelt for bash, secret-env scrubbing, `/undo`. Open: Linux
-  bubblewrap, egress proxy, audit log.
+- M4: macOS Seatbelt for bash, secret-env scrubbing, `/undo`, audit
+  `decision` entries in the session log. Open: Linux
+  bubblewrap, egress proxy.
 - M5: Agent Skills (index + `skill` tool), handoff compaction (`/compact`,
   auto at 85%), MCP stdio client (rmcp =3.11.0) with tool-list hash
   pinning (`--mcp-retrust`), command hooks in Claude Code format (5 events,

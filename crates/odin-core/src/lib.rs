@@ -393,7 +393,14 @@ impl Engine {
                     };
                     (vec![Output::error(note); calls.len()], false)
                 }
-                _ => self.run_tools(thread, &calls, client, interrupt).await,
+                _ => {
+                    let (outputs, interrupted, audit) =
+                        self.run_tools(thread, &calls, client, interrupt).await;
+                    for entry in audit {
+                        thread.record(&entry)?;
+                    }
+                    (outputs, interrupted)
+                }
             };
             thread.push(Message {
                 role: Role::User,
@@ -426,14 +433,15 @@ impl Engine {
 
     /// Checks permissions in order, then runs allowed calls. Consecutive
     /// read-only calls run at the same time; results keep the call order.
-    /// Returns the outputs and whether the user interrupted.
+    /// Returns the outputs, whether the user interrupted, and one audit
+    /// entry per decided call.
     async fn run_tools<C: Client>(
         &self,
         thread: &Thread,
         calls: &[(String, String, String)],
         client: &mut C,
         interrupt: &mut (impl Future<Output = ()> + Send + Unpin),
-    ) -> (Vec<Output>, bool) {
+    ) -> (Vec<Output>, bool, Vec<Entry>) {
         // PreToolUse hooks run first: they may rewrite an input, and the
         // permission check must see the input that will run.
         let mut pre: Vec<hooks::Outcome> = Vec::new();
@@ -457,6 +465,16 @@ impl Engine {
         }
         let calls = calls.as_slice();
         let mut outputs: Vec<Option<Output>> = vec![None; calls.len()];
+        let mut audit: Vec<Entry> = Vec::new();
+        let mut decided = |index: usize, decision: String| {
+            let (call_id, tool, input) = calls[index].clone();
+            audit.push(Entry::Decision {
+                call_id,
+                tool,
+                input,
+                decision,
+            });
+        };
         let mut allowed: Vec<(usize, Runner)> = Vec::new();
         let mut hook_context: Vec<Vec<String>> = vec![Vec::new(); calls.len()];
         let mut interrupted = false;
@@ -473,6 +491,7 @@ impl Engine {
                 (Some(tool), _) => Runner::Tool(tool),
                 (None, Some(_)) => Runner::Mcp,
                 (None, None) => {
+                    decided(index, "unknown tool".into());
                     settle(
                         client,
                         index,
@@ -501,11 +520,16 @@ impl Engine {
                 };
             }
             match decision {
-                Decision::Allow => allowed.push((index, tool)),
+                Decision::Allow => {
+                    decided(index, "allow".into());
+                    allowed.push((index, tool));
+                }
                 Decision::Deny(reason) => {
+                    decided(index, format!("deny: {reason}"));
                     settle(client, index, Output::error(format!("Denied: {reason}.")));
                 }
                 Decision::Ask(reason) => {
+                    let asked = format!("ask ({reason})");
                     let request = ApprovalRequest {
                         call_id: id.clone(),
                         tool: name.clone(),
@@ -517,6 +541,13 @@ impl Engine {
                         answer = client.approve(&request) => Some(answer),
                         () = &mut *interrupt => None,
                     };
+                    let answered = match answer {
+                        None => "interrupted",
+                        Some(Answer::AllowOnce) => "allowed once",
+                        Some(Answer::AllowSession) => "allowed for the session",
+                        Some(Answer::Deny) => "denied by the user",
+                    };
+                    decided(index, format!("{asked}: {answered}"));
                     match answer {
                         None => {
                             interrupted = true;
@@ -667,7 +698,7 @@ impl Engine {
                 output.content.push_str(&format!("\n\n[Hook] {note}"));
             }
         }
-        (outputs, interrupted)
+        (outputs, interrupted, audit)
     }
 }
 
@@ -857,6 +888,7 @@ impl Thread {
                 Entry::Header { .. } => {
                     return Err(Error::Session("second header in the log".into()));
                 }
+                Entry::Decision { .. } => {}
             }
         }
         thread.log = Some(log);
@@ -972,6 +1004,13 @@ impl Thread {
                 last.content.extend(message.content);
             }
             _ => self.messages.push(message),
+        }
+        Ok(())
+    }
+
+    fn record(&mut self, entry: &Entry) -> Result<(), Error> {
+        if let Some(log) = &mut self.log {
+            log.append(entry)?;
         }
         Ok(())
     }

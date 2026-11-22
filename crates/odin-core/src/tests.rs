@@ -761,3 +761,43 @@ async fn hook_rewrites_are_permission_checked_and_replace_results() {
     );
     assert_eq!(results[1].1, "redacted", "{results:?}");
 }
+
+#[tokio::test]
+async fn every_decision_goes_to_the_audit_log() {
+    let s = setup();
+    let data = s.cwd.join("data");
+    std::fs::write(s.cwd.join("a.txt"), "x\n").unwrap();
+    let engine = engine(
+        vec![
+            calls(&[
+                ("c1", "read", json!({"path": "a.txt"})),
+                ("c2", "bash", json!({"command": "rm -rf x"})),
+            ]),
+            Response::text("ok"),
+        ],
+        &s.cwd,
+        Mode::Full,
+        &["bash(rm *)"],
+    );
+    let mut thread = Thread::new(s.cwd.clone(), "test", Some(&data)).unwrap();
+    run(&engine, &mut thread, "go", &mut Recorder::default())
+        .await
+        .unwrap();
+    let (_, entries) = session::SessionLog::open(thread.log_path().unwrap().to_owned()).unwrap();
+    let decisions: Vec<(&str, &str)> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            session::Entry::Decision {
+                call_id, decision, ..
+            } => Some((call_id.as_str(), decision.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(decisions[0], ("c1", "allow"));
+    assert!(
+        decisions[1].0 == "c2" && decisions[1].1.starts_with("deny: "),
+        "{decisions:?}"
+    );
+    // A log with audit entries still resumes.
+    Thread::resume(thread.log_path().unwrap().to_owned(), Some(&data)).unwrap();
+}

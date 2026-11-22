@@ -31,6 +31,14 @@ pub enum Entry {
         stop: StopReason,
         usage: Usage,
     },
+    /// The audit record of one tool call's permission decision, with the
+    /// input that was checked (a hook may have rewritten it).
+    Decision {
+        call_id: String,
+        tool: String,
+        input: String,
+        decision: String,
+    },
 }
 
 #[derive(Debug)]
