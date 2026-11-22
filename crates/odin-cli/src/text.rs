@@ -21,6 +21,31 @@ pub(crate) struct ExecClient {
     pub(crate) line_open: bool,
     pub(crate) reasoning_items: std::collections::HashSet<String>,
     pub(crate) tool_items: std::collections::HashSet<String>,
+    pub(crate) budget: Option<Budget>,
+}
+
+/// `--max-cost`: stops the run once the estimated spend of this run (model
+/// calls and ravens; not earlier runs of a resumed session) reaches `cap`
+/// dollars, as Claude Code's `--max-budget-usd`. Spend can pass the cap by
+/// the call in flight.
+pub(crate) struct Budget {
+    pub(crate) model: String,
+    pub(crate) cap: f64,
+    pub(crate) used: odin_protocol::Usage,
+    pub(crate) reached: std::sync::Arc<tokio::sync::Notify>,
+}
+
+impl Budget {
+    fn add(&mut self, usage: &odin_protocol::Usage) {
+        self.used += *usage;
+        if odin_llm::cost(&self.model, &self.used).is_some_and(|cost| cost >= self.cap) {
+            self.reached.notify_one();
+        }
+    }
+
+    pub(crate) fn spent(&self) -> f64 {
+        odin_llm::cost(&self.model, &self.used).unwrap_or(0.0)
+    }
 }
 
 impl ExecClient {
@@ -42,6 +67,11 @@ impl ExecClient {
 
 impl Client for ExecClient {
     fn event(&mut self, event: Event) {
+        if let (Some(budget), Event::Usage { usage } | Event::SubagentUsage { usage }) =
+            (&mut self.budget, &event)
+        {
+            budget.add(usage);
+        }
         if self.json {
             println!(
                 "{}",
@@ -191,6 +221,7 @@ pub(crate) async fn plain(common: Common) -> Result<ExitCode, String> {
         line_open: false,
         reasoning_items: Default::default(),
         tool_items: Default::default(),
+        budget: None,
     };
     println!("Odin, plain mode. Type a message and press Enter; /quit ends.");
     loop {

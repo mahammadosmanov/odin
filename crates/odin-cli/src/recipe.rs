@@ -92,6 +92,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<ExitCode, String> {
         line_open: false,
         reasoning_items: Default::default(),
         tool_items: Default::default(),
+        budget: None,
     };
     let mut done = false;
     for attempt in 0..=recipe.retries {

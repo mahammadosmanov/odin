@@ -1727,3 +1727,42 @@ fn request_prefix_stays_identical_across_turns() {
         }
     }
 }
+
+#[test]
+fn max_cost_stops_the_run() {
+    let (url, bodies) = serve(vec![
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_1", "name": "read", "input": {"path": "a.txt"}}),
+            )],
+            "tool_use",
+        ),
+        message(&[("text", "Done.".into())], "end_turn"),
+    ]);
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("a.txt"), "alpha").unwrap();
+    let run = |cap: &str| {
+        odin()
+            .args([
+                "exec",
+                "--provider",
+                "anthropic",
+                "--model",
+                "claude-opus-5-5",
+            ])
+            .args(["--base-url", &url, "--no-log", "--max-cost", cap, "-C"])
+            .arg(work.path())
+            .arg("read a.txt")
+            .env("ANTHROPIC_API_KEY", "fake-key")
+            .output()
+            .unwrap()
+    };
+    // The first call's usage already costs more than a millionth of a dollar.
+    let output = run("0.000001");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(3), "{stderr}");
+    assert!(stderr.contains("reached --max-cost"), "{stderr}");
+    assert_eq!(bodies.lock().unwrap().len(), 1, "no second model call");
+    assert!(!run("-1").status.success());
+}

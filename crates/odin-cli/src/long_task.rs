@@ -103,6 +103,7 @@ pub async fn run(common: Common, sessions: usize) -> Result<ExitCode, String> {
             line_open: false,
             reasoning_items: Default::default(),
             tool_items: Default::default(),
+            budget: None,
         };
         let stop = engine
             .run_turn(&mut thread, &routine, &mut client, std::future::pending())

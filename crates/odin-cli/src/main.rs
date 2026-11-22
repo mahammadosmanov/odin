@@ -181,6 +181,10 @@ struct ExecArgs {
     /// Also print model reasoning summaries (to stderr).
     #[arg(long)]
     reasoning: bool,
+    /// Stop once this run's estimated spend reaches this many US dollars
+    /// (subagents count; a call in flight can pass it). Exit code 3.
+    #[arg(long, value_name = "USD")]
+    max_cost: Option<f64>,
     #[command(flatten)]
     common: Common,
 }
@@ -754,6 +758,23 @@ async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
     let Setup {
         engine, mut thread, ..
     } = args.common.setup().await?;
+    let reached = std::sync::Arc::new(tokio::sync::Notify::new());
+    let budget = match args.max_cost {
+        None => None,
+        Some(cap) if cap.is_nan() || cap <= 0.0 => return Err("--max-cost must be above 0".into()),
+        Some(cap) => {
+            let model = engine.provider().model().to_owned();
+            if odin_llm::cost(&model, &Default::default()).is_none() {
+                return Err(format!("--max-cost: no price is known for model {model}"));
+            }
+            Some(text::Budget {
+                model,
+                cap,
+                used: Default::default(),
+                reached: std::sync::Arc::clone(&reached),
+            })
+        }
+    };
 
     let mut client = ExecClient {
         json: args.json,
@@ -763,15 +784,34 @@ async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
         line_open: false,
         reasoning_items: Default::default(),
         tool_items: Default::default(),
+        budget,
     };
     let ctrl_c = async {
         if tokio::signal::ctrl_c().await.is_err() {
             std::future::pending::<()>().await;
         }
     };
+    let stop_signal = async {
+        tokio::select! {
+            () = ctrl_c => {}
+            () = reached.notified() => {}
+        }
+    };
     let stop = engine
-        .run_turn(&mut thread, &prompt, &mut client, ctrl_c)
+        .run_turn(&mut thread, &prompt, &mut client, Box::pin(stop_signal))
         .await;
+    let over_budget = client
+        .budget
+        .as_ref()
+        .filter(|budget| {
+            budget.spent() >= budget.cap && matches!(stop, Ok(StopReason::Interrupted))
+        })
+        .map(|budget| (budget.spent(), budget.cap));
+    if let Some((spent, cap)) = over_budget {
+        client.note(&format!(
+            "stopped: estimated spend ${spent:.4} reached --max-cost ${cap}"
+        ));
+    }
     engine.end_session(&thread, "other").await;
     if !args.json
         && let Some(path) = thread.log_path()
@@ -785,6 +825,7 @@ async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
         ));
     }
     Ok(match stop {
+        _ if over_budget.is_some() => ExitCode::from(3),
         Ok(StopReason::EndTurn) => ExitCode::SUCCESS,
         Ok(StopReason::Interrupted) => ExitCode::from(130),
         Ok(_) => ExitCode::from(3),  // Stopped before a final answer.

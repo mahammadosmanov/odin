@@ -22,6 +22,9 @@ ANTHROPIC_API_KEY=... target/release/odin
   readers and simple terminals: no redraws, approvals as numbered choices
   with a bell, `/quit` to end.
 - `odin exec "prompt"` runs one turn without a UI (`--json` for events).
+  `--max-cost 0.50` stops it once its estimated spend reaches $0.50 (ravens
+  count; the call in flight can pass it; exit code 3), as Claude Code's
+  `--max-budget-usd`.
   Exit codes: 0 answered, 1 error, 3 stopped before a final answer (for
   example a step or token limit), 130 interrupted.
 - `odin doctor` checks the setup (provider, sandbox, settings, hooks, MCP
