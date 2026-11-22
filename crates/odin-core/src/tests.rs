@@ -1294,3 +1294,41 @@ async fn permission_request_hooks_answer_for_the_user() {
     );
     assert!(!s.cwd.join("made").exists());
 }
+
+#[tokio::test]
+async fn subagent_hooks_brief_a_raven_and_can_send_it_back() {
+    let s = setup();
+    let marker = s.cwd.join("sent-back");
+    let hooks: hooks::Hooks = serde_json::from_value(json!({"hooks": {
+        "SubagentStart": [{"matcher": "raven", "hooks": [{"type": "command",
+            "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"SubagentStart\",\"additionalContext\":\"cite sources\"}}'"}]}],
+        "SubagentStop": [{"matcher": "raven", "hooks": [{"type": "command",
+            "command": format!("grep -q '\"last_assistant_message\":\"short\"' || exit 0; test -f {0} && exit 0; touch {0}; echo 'add path:line' >&2; exit 2", marker.display())}]}]
+    }}))
+    .unwrap();
+    let engine = engine(
+        vec![
+            calls(&[("c1", "raven", json!({"task": "Find it."}))]),
+            Response::text("short"),
+            Response::text("long, with notes.txt:1"),
+            Response::text("done"),
+        ],
+        &s.cwd,
+        Mode::Full,
+        &[],
+    )
+    .with_hooks(hooks);
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    run(&engine, &mut thread, "go", &mut Recorder::default())
+        .await
+        .unwrap();
+    let sent = requests(&engine);
+    assert!(
+        sent[1][0]
+            .text()
+            .ends_with("<hook_context>\ncite sources\n</hook_context>")
+    );
+    // SubagentStop sent the raven back once, with the hook's reason.
+    assert_eq!(sent[2].last().unwrap().text(), "add path:line");
+    assert_eq!(results(&sent[3])[0].1, "long, with notes.txt:1");
+}

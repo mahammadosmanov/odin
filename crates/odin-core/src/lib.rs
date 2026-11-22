@@ -35,7 +35,7 @@ const SUMMARY_PROMPT: &str = "Stop the task here. Do not call tools. Write a han
 const ASIDE_PROMPT: &str = "A side question from the user, outside the task. Do not call tools and do not continue the task. Answer briefly from what you already know in this session; your answer is shown to the user and is not kept in the conversation. The question:";
 
 /// A Stop hook can keep a turn going at most this many times.
-const MAX_STOP_HOOK_ROUNDS: usize = 3;
+pub(crate) const MAX_STOP_HOOK_ROUNDS: usize = 3;
 
 /// Default limit of model calls in one turn.
 pub const DEFAULT_MAX_ROUNDS: usize = 100;
@@ -780,7 +780,7 @@ impl Engine {
                 let flights = futures_util::future::join_all(
                     batch
                         .iter()
-                        .map(|&(index, _)| self.raven(thread, &calls[index].2)),
+                        .map(|&(index, _)| self.raven(thread, &calls[index].0, &calls[index].2)),
                 );
                 tokio::select! {
                     done = flights => {

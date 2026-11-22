@@ -112,7 +112,9 @@ reused. Supported events: `SessionStart`, `SessionEnd`, `UserPromptSubmit`,
 `PreToolUse` (with `updatedInput`), `PostToolUse` (with `updatedToolOutput`),
 `PostToolUseFailure`, `PermissionRequest` (answers a question for you with
 `decision.behavior` allow or deny and `message`; never for a Rule of Two
-question), `Notification`, `PreCompact`, `PostCompact`, `Stop`.
+question), `SubagentStart` (`additionalContext` goes to the raven) and
+`SubagentStop` (block with a reason to send the raven back; agent type
+`raven`), `Notification`, `PreCompact`, `PostCompact`, `Stop`.
 Hooks see Claude-style tool names (`Bash`, `Edit`) and `file_path`. Not yet:
 `defer`, `if`, project hook files.
 

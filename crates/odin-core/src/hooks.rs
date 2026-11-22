@@ -128,6 +128,7 @@ fn apply(event: &str, code: Option<i32>, stdout: &str, stderr: &str, outcome: &m
             | "PostToolUseFailure"
             | "UserPromptSubmit"
             | "Stop"
+            | "SubagentStop"
             | "PreCompact"
     );
     if code == Some(2) && !can_block {

@@ -8,7 +8,7 @@ use odin_tools::{Context, Output, Tool};
 use serde_json::json;
 
 use crate::guard::Decision;
-use crate::{Engine, Thread, result_part};
+use crate::{Engine, MAX_STOP_HOOK_ROUNDS, Thread, result_part};
 
 pub(crate) const NAME: &str = "raven";
 
@@ -31,7 +31,14 @@ pub(crate) fn spec() -> ToolSpec {
 
 impl Engine {
     /// Runs one raven to the end; returns its report and the tokens it used.
-    pub(crate) async fn raven(&self, thread: &Thread, input: &str) -> (Output, Usage) {
+    /// SubagentStart and SubagentStop hooks see it as agent type `raven`
+    /// with the call id as agent id (Claude Code hooks reference).
+    pub(crate) async fn raven(
+        &self,
+        thread: &Thread,
+        call_id: &str,
+        input: &str,
+    ) -> (Output, Usage) {
         let mut usage = Usage::default();
         let task = match serde_json::from_str::<serde_json::Value>(input) {
             Ok(value) => match value["task"].as_str() {
@@ -44,10 +51,22 @@ impl Engine {
         // the main agent (edits require a read first).
         let ctx = Context::new(thread.cwd.clone(), thread.tools.spill_dir.clone());
         let tools: Vec<ToolSpec> = TOOLS.iter().map(|tool| tool.spec()).collect();
-        let mut messages = vec![Message::user_text(format!(
+        let agent = json!({"agent_id": call_id, "agent_type": NAME});
+        let start = self
+            .hook(thread, "SubagentStart", NAME, agent.clone())
+            .await;
+        let mut first = format!(
             "Working directory: {}\n\nTask: {task}",
             thread.cwd.display()
-        ))];
+        );
+        if !start.context.is_empty() {
+            first.push_str(&format!(
+                "\n\n<hook_context>\n{}\n</hook_context>",
+                start.context.join("\n")
+            ));
+        }
+        let mut messages = vec![Message::user_text(first)];
+        let mut stop_hooks = 0usize;
         for _ in 0..MAX_ROUNDS {
             let request = Request {
                 system: SYSTEM,
@@ -73,6 +92,18 @@ impl Engine {
             let text = response.message.text();
             messages.push(response.message);
             if calls.is_empty() || response.stop != StopReason::ToolUse {
+                // A SubagentStop hook may send the raven back with a reason.
+                if stop_hooks < MAX_STOP_HOOK_ROUNDS {
+                    let mut input = agent.clone();
+                    input["stop_hook_active"] = json!(stop_hooks > 0);
+                    input["last_assistant_message"] = json!(text);
+                    if let Some(reason) = self.hook(thread, "SubagentStop", NAME, input).await.block
+                    {
+                        stop_hooks += 1;
+                        messages.push(Message::user_text(reason));
+                        continue;
+                    }
+                }
                 return if text.trim().is_empty() {
                     (Output::error("The raven returned no report."), usage)
                 } else {
