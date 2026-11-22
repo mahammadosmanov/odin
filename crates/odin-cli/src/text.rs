@@ -36,6 +36,25 @@ pub(crate) struct Budget {
 }
 
 impl Budget {
+    pub(crate) fn new(model: &str, cap: f64) -> Result<Self, String> {
+        if cap.is_nan() || cap <= 0.0 {
+            return Err("--max-cost must be above 0".into());
+        }
+        if odin_llm::cost(model, &Default::default()).is_none() {
+            return Err(format!("--max-cost: no price is known for model {model}"));
+        }
+        Ok(Self {
+            model: model.to_owned(),
+            cap,
+            used: Default::default(),
+            reached: Default::default(),
+        })
+    }
+
+    pub(crate) fn over(&self) -> bool {
+        self.spent() >= self.cap
+    }
+
     fn add(&mut self, usage: &odin_protocol::Usage) {
         self.used += *usage;
         if odin_llm::cost(&self.model, &self.used).is_some_and(|cost| cost >= self.cap) {

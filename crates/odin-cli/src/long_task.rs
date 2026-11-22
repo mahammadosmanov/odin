@@ -65,8 +65,19 @@ pub fn init(dir: &Path) -> Result<ExitCode, String> {
 }
 
 /// Runs fresh sessions until every feature passes or `sessions` ran.
-pub async fn run(common: Common, sessions: usize) -> Result<ExitCode, String> {
+pub async fn run(
+    common: Common,
+    sessions: usize,
+    max_cost: Option<f64>,
+) -> Result<ExitCode, String> {
     let mut common = common;
+    let mut budget = match max_cost {
+        Some(cap) => Some(crate::text::Budget::new(
+            crate::provider(&common)?.0.model(),
+            cap,
+        )?),
+        None => None,
+    };
     // Nobody answers questions in this loop.
     if common.mode == "ask" {
         common.mode = "accept-edits".into();
@@ -103,10 +114,20 @@ pub async fn run(common: Common, sessions: usize) -> Result<ExitCode, String> {
             line_open: false,
             reasoning_items: Default::default(),
             tool_items: Default::default(),
-            budget: None,
+            budget: budget.take(),
+        };
+        let reached = client
+            .budget
+            .as_ref()
+            .map(|budget| std::sync::Arc::clone(&budget.reached));
+        let stop_signal = async {
+            match reached {
+                Some(reached) => reached.notified().await,
+                None => std::future::pending().await,
+            }
         };
         let stop = engine
-            .run_turn(&mut thread, &routine, &mut client, std::future::pending())
+            .run_turn(&mut thread, &routine, &mut client, Box::pin(stop_signal))
             .await;
         engine.end_session(&thread, "other").await;
         if let Err(error) = &stop {
@@ -114,6 +135,15 @@ pub async fn run(common: Common, sessions: usize) -> Result<ExitCode, String> {
         }
         enforce(&dir, &before)?;
         commit(&dir, session);
+        budget = client.budget.take();
+        if let Some(budget) = budget.as_ref().filter(|budget| budget.over()) {
+            eprintln!(
+                "odin: stopped: estimated spend ${:.4} reached --max-cost ${}",
+                budget.spent(),
+                budget.cap
+            );
+            return Ok(ExitCode::from(3));
+        }
     }
     let left = read_features(&common_dir(&common)?)?
         .iter()

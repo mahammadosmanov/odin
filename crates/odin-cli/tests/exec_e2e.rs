@@ -1766,3 +1766,61 @@ fn max_cost_stops_the_run() {
     assert_eq!(bodies.lock().unwrap().len(), 1, "no second model call");
     assert!(!run("-1").status.success());
 }
+
+#[test]
+fn long_task_max_cost_stops_the_loop() {
+    let repo = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-C"])
+            .arg(repo.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    assert!(
+        odin()
+            .args(["long-task", "init"])
+            .current_dir(repo.path())
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "start"]);
+    let (url, bodies) = serve(vec![
+        message(&[("text", "Nothing yet.".into())], "end_turn"),
+        message(&[("text", "Nothing yet.".into())], "end_turn"),
+    ]);
+    let output = odin()
+        .args([
+            "long-task",
+            "run",
+            "--sessions",
+            "3",
+            "--max-cost",
+            "0.000001",
+        ])
+        .args([
+            "--provider",
+            "anthropic",
+            "--model",
+            "claude-opus-5-5",
+            "--base-url",
+            &url,
+        ])
+        .args(["--no-log", "--sandbox", "off", "-C"])
+        .arg(repo.path())
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .env("XDG_DATA_HOME", data.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(3), "{stderr}");
+    assert!(stderr.contains("reached --max-cost"), "{stderr}");
+    assert_eq!(bodies.lock().unwrap().len(), 1, "no second session");
+}

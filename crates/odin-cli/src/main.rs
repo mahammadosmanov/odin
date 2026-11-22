@@ -166,6 +166,10 @@ enum LongTask {
         /// At most this many sessions.
         #[arg(long, default_value_t = 10)]
         sessions: usize,
+        /// Stop once the estimated spend of all sessions reaches this many
+        /// US dollars.
+        #[arg(long, value_name = "USD")]
+        max_cost: Option<f64>,
         #[command(flatten)]
         common: Box<Common>,
     },
@@ -612,9 +616,11 @@ fn main() -> ExitCode {
         Some(Command::LongTask(LongTask::Init)) => std::env::current_dir()
             .map_err(|error| error.to_string())
             .and_then(|dir| long_task::init(&dir)),
-        Some(Command::LongTask(LongTask::Run { sessions, common })) => {
-            runtime.block_on(long_task::run(*common, sessions))
-        }
+        Some(Command::LongTask(LongTask::Run {
+            sessions,
+            max_cost,
+            common,
+        })) => runtime.block_on(long_task::run(*common, sessions, max_cost)),
         Some(Command::Acp(common)) => runtime.block_on(acp::run(*common)),
         Some(Command::Doctor(common)) => runtime.block_on(diagnostics::doctor(*common)),
         Some(Command::Attach(args)) => runtime.block_on(ui::attach(args, status)),
@@ -758,23 +764,13 @@ async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
     let Setup {
         engine, mut thread, ..
     } = args.common.setup().await?;
-    let reached = std::sync::Arc::new(tokio::sync::Notify::new());
-    let budget = match args.max_cost {
-        None => None,
-        Some(cap) if cap.is_nan() || cap <= 0.0 => return Err("--max-cost must be above 0".into()),
-        Some(cap) => {
-            let model = engine.provider().model().to_owned();
-            if odin_llm::cost(&model, &Default::default()).is_none() {
-                return Err(format!("--max-cost: no price is known for model {model}"));
-            }
-            Some(text::Budget {
-                model,
-                cap,
-                used: Default::default(),
-                reached: std::sync::Arc::clone(&reached),
-            })
-        }
-    };
+    let budget = args
+        .max_cost
+        .map(|cap| text::Budget::new(engine.provider().model(), cap))
+        .transpose()?;
+    let reached = budget
+        .as_ref()
+        .map(|budget| std::sync::Arc::clone(&budget.reached));
 
     let mut client = ExecClient {
         json: args.json,
@@ -794,7 +790,12 @@ async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
     let stop_signal = async {
         tokio::select! {
             () = ctrl_c => {}
-            () = reached.notified() => {}
+            () = async {
+                match &reached {
+                    Some(reached) => reached.notified().await,
+                    None => std::future::pending().await,
+                }
+            } => {}
         }
     };
     let stop = engine
@@ -803,9 +804,7 @@ async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
     let over_budget = client
         .budget
         .as_ref()
-        .filter(|budget| {
-            budget.spent() >= budget.cap && matches!(stop, Ok(StopReason::Interrupted))
-        })
+        .filter(|budget| budget.over() && matches!(stop, Ok(StopReason::Interrupted)))
         .map(|budget| (budget.spent(), budget.cap));
     if let Some((spent, cap)) = over_budget {
         client.note(&format!(

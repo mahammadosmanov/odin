@@ -44,7 +44,8 @@ ANTHROPIC_API_KEY=... target/release/odin
 - `odin long-task init` writes a template (features.json, progress.md,
   init.sh, LONG_TASK.md); `odin long-task run --worktree` then runs fresh
   sessions until every feature passes. Odin keeps only `passes` changes in
-  features.json and commits after each session.
+  features.json and commits after each session. `--sessions N` (default 10)
+  and `--max-cost USD` (all sessions together) bound it.
 - `odin serve` runs the engine for another program: one JSON op per line
   on stdin (`{"op": "send", "text": "..."}`, `interrupt`, `aside`, `unqueue`, `approve`
   with `call_id` and `answer`, `answer` with `call_id` and `text` (the reply
