@@ -73,8 +73,10 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 
 - 2026-11-22, after commit b88b194: `cargo fmt --check` OK; `cargo clippy
   --all-targets -- -D warnings` OK; `cargo test` 182 passed. macOS arm64.
-  Budgets (2026-11-22, commit f6f6065): binary 12.0 MB, `--version`
-  3.9 ms best of 10, peak memory 7.5 MB (budgets 30 MB, 10 ms, 10 MB). Under load average 8 earlier the
+  Budgets (2026-11-22, commit 2fe886a): binary 12.4 MB, peak memory
+  7.6 MB; `--version` 2.9-3.1 ms best of 20 in a run interleaved with commit
+  2b5bd3f (3.0-3.4 ms), so no regression (budgets 30 MB, 10 ms, 10 MB).
+  One earlier single run read 8 ms; repeated runs show that was noise. Under load average 8 earlier the
   same binary measured 7-8 ms; the load, not the code, made the difference.
 - Sandbox: tool and e2e tests show writes outside the workspace, `.git`
   writes, and network fail inside it; a planted `*_TOKEN` variable never
