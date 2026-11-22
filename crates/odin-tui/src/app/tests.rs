@@ -287,6 +287,9 @@ fn ctrl_c_interrupts_then_clears_then_quits() {
     typed(&mut app, "draft");
     app.on_key(ctrl_c);
     assert!(app.editor.is_empty() && !app.quit);
+    app.on_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    assert_eq!(app.editor.text(), "draft", "Up brings a cleared draft back");
+    app.on_key(ctrl_c);
     app.on_key(ctrl_c);
     assert!(app.quit);
 }

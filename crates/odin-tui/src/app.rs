@@ -575,7 +575,9 @@ impl App {
                 if self.running() {
                     self.ops.push(Op::Interrupt);
                 } else if !self.editor.is_empty() {
-                    self.editor.set(String::new());
+                    // Up brings it back, as in Claude Code (notes
+                    // `ui_ux_patterns.md`); kept in memory only.
+                    self.editor.take();
                 } else {
                     self.quit = true;
                 }

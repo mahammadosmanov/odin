@@ -168,7 +168,7 @@ and dim stay), per no-color.org.
 | Ctrl+R | replace the input with the newest older prompt that contains it; again for older |
 | Shift+Tab | approval mode: ask → accept-edits → read-only |
 | y / a / n | approve once / approve this exact action for the session / deny |
-| Ctrl+C | stop, then clear the input, then quit |
+| Ctrl+C | stop, then clear the input (Up brings it back), then quit |
 
 Debugging: `ODIN_LOG_REQUESTS=FILE` appends every model request body and
 every streamed event to FILE as JSON lines (mode 0600; headers, which carry
