@@ -2127,3 +2127,30 @@ fn a_too_large_request_says_what_to_do() {
         "{stderr}"
     );
 }
+
+/// File tools run outside the sandbox, so credential stores ask in every
+/// mode, even `full`; other paths keep the mode's answer.
+#[test]
+fn file_tools_ask_for_credential_stores_in_every_mode() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(home.path().join(".ssh")).unwrap();
+    std::fs::write(home.path().join(".ssh/id_test"), "x").unwrap();
+    std::fs::write(home.path().join("notes.txt"), "x").unwrap();
+    let check = |tool: &str, path: &std::path::Path| {
+        let output = odin()
+            .env("HOME", home.path())
+            .args(["check", "--mode", "full", "--allow", "read(**)", tool])
+            .arg(path)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    let key = home.path().join(".ssh/id_test");
+    assert_eq!(check("read", &key), "ask: touches a credential store");
+    assert_eq!(check("edit", &key), "ask: touches a credential store");
+    assert_eq!(
+        check("grep", &home.path().join(".ssh")),
+        "ask: touches a credential store"
+    );
+    assert_eq!(check("read", &home.path().join("notes.txt")), "allow");
+}

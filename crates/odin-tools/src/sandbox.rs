@@ -58,7 +58,7 @@ const SECRET_PATHS: &[&str] = &[
 ];
 
 /// The credential stores that exist on this machine, resolved.
-fn secret_paths() -> Vec<PathBuf> {
+pub fn secret_paths() -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
     // Odin's own session logs hold earlier conversations and tool output

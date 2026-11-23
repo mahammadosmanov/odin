@@ -255,6 +255,17 @@ impl Guard {
                 "removes the root, home, a top-level folder, or the working folder".into(),
             );
         }
+        // The sandbox hides credential stores from commands; file tools run
+        // outside it, so they ask for those paths in every mode (Odin's
+        // choice, as for wide `rm`). Search tools skip hidden folders, so a
+        // search of a parent folder does not enter them.
+        if let Subject::Path { absolute, .. } = &subject
+            && odin_tools::secret_paths()
+                .iter()
+                .any(|secret| absolute.starts_with(secret))
+        {
+            return Decision::Ask("touches a credential store".into());
+        }
         if self.allow.iter().any(|rule| rule.allows(tool, &subject)) {
             return Decision::Allow;
         }

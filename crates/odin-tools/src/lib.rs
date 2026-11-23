@@ -29,7 +29,7 @@ mod skills;
 use edit::edit;
 #[cfg(test)]
 use edit::{closest_lines, loose_replace};
-pub use sandbox::{SANDBOX_EXEC, is_secret_name, sandbox_args, sandbox_available};
+pub use sandbox::{SANDBOX_EXEC, is_secret_name, sandbox_args, sandbox_available, secret_paths};
 pub use skills::{Skill, list_skills, metadata as skill_metadata, skill_roots};
 
 /// Output longer than this is cut, and the full text is saved to a file.
