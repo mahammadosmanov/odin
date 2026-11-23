@@ -438,7 +438,10 @@ impl Engine {
                 hook_context[index].extend(outcome.context);
                 // A failure cannot be rewritten (reference).
                 if let Some(text) = outcome.updated_output.filter(|_| event == "PostToolUse") {
-                    outputs[index].content = text;
+                    // The same cap as tool output: a hook cannot put more
+                    // than the limit into the context (the rest is spilled).
+                    let replaced = Output::ok(text);
+                    outputs[index].content = odin_tools::cap(replaced, id, &thread.tools).content;
                 }
                 if let Some(reason) = outcome.block {
                     hook_context[index].push(reason);

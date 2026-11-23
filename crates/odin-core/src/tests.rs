@@ -769,6 +769,43 @@ async fn hook_rewrites_are_permission_checked_and_replace_results() {
 }
 
 #[tokio::test]
+async fn a_hook_rewrite_is_capped_like_tool_output() {
+    let s = setup();
+    let hooks: hooks::Hooks = serde_json::from_value(json!({"hooks": {
+        "PostToolUse": [{"matcher": "Read", "hooks": [{"type": "command",
+            "command": "printf '{\"hookSpecificOutput\":{\"updatedToolOutput\":\"'; head -c 100000 /dev/zero | tr '\\0' x; printf '\"}}'"}]}]
+    }}))
+    .unwrap();
+    std::fs::write(s.cwd.join("a.txt"), "small\n").unwrap();
+    let engine = engine(
+        vec![
+            calls(&[("c1", "read", json!({"path": "a.txt"}))]),
+            Response::text("ok"),
+        ],
+        &s.cwd,
+        Mode::Full,
+        &[],
+    )
+    .with_hooks(hooks);
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    run(&engine, &mut thread, "go", &mut Recorder::default())
+        .await
+        .unwrap();
+    let results = results(&requests(&engine)[1]);
+    let text = &results[0].1;
+    assert!(
+        text.len() < 41_000,
+        "{} bytes reached the model",
+        text.len()
+    );
+    assert!(
+        text.contains("bytes omitted. Full output:"),
+        "{}",
+        &text[..200]
+    );
+}
+
+#[tokio::test]
 async fn every_decision_goes_to_the_audit_log() {
     let s = setup();
     let data = s.cwd.join("data");
