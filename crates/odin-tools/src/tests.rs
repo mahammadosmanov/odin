@@ -716,3 +716,58 @@ async fn random_hunks_applied_to_a_real_file_never_panic() {
         "{names:?}"
     );
 }
+
+#[tokio::test]
+async fn random_hashline_edits_never_panic() {
+    let (dir, ctx) = setup();
+    let file = dir.path().join("h.rs");
+    let original = "fn a() {}\nlet é = 1;\n😀\n\n  indented\nlast\n";
+    let lines: Vec<&str> = original.lines().collect();
+    // Real tags for lines 1..=6, plus numbers past the end and wrong tags.
+    let anchor = |number: usize, good: bool| {
+        let tag = match lines.get(number.wrapping_sub(1)) {
+            Some(line) if good => crate::hashline::tag(line),
+            _ => "fff".to_owned(),
+        };
+        format!("{number}#{tag}")
+    };
+    let texts = random_texts(0x4a5, 600);
+    let (mut applied, mut refused) = (0, 0);
+    for (index, text) in texts.iter().enumerate() {
+        std::fs::write(&file, original).unwrap();
+        let edits: Vec<serde_json::Value> = (0..1 + index % 3)
+            .map(|k| {
+                let start = (index + k * 3) % 9;
+                let end = (index * 5 + k) % 9;
+                json!({
+                    "start": anchor(start, index % 7 != 0),
+                    "end": (index % 2 == 0).then(|| anchor(end, index % 5 != 0)),
+                    "text": text,
+                    "insert_after": index % 4 == 0,
+                })
+            })
+            .collect();
+        let out = run(
+            Tool::HashlineEdit,
+            json!({"path": "h.rs", "edits": edits}),
+            &ctx,
+        )
+        .await;
+        if out.is_error {
+            refused += 1;
+            // A refused edit writes nothing.
+            assert_eq!(
+                std::fs::read_to_string(&file).unwrap(),
+                original,
+                "{}",
+                out.content
+            );
+        } else {
+            applied += 1;
+        }
+    }
+    assert!(
+        applied > 30 && refused > 30,
+        "{applied} applied, {refused} refused"
+    );
+}
