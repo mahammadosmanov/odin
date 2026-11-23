@@ -248,8 +248,9 @@ API keys, are never written). It holds your conversation, so delete it when
 done.
 
 Images: `@shot.png` (also .jpg, .jpeg, .gif, .webp; up to 7.5 MB, which is
-10 MB as base64) attaches the image to your message. Only Anthropic models
-get images; other providers are told an image was left out.
+10 MB as base64) attaches the image to your message. Anthropic and
+`openai-responses` models get images; other providers are told an image was
+left out (Chat Completions tool messages take text only).
 
 `!command` runs your own shell command in the session's directory (no
 approval and no sandbox: you typed it; secret-named variables are still

@@ -162,18 +162,31 @@ fn items(out: &mut Vec<Value>, message: &Message) {
                     out.push(json!({"type": "function_call_output", "call_id": call_id, "output": content}));
                 }
             }
-            let mut text = message.text();
-            // ponytail: images go only to Anthropic; here the model is told.
-            if message
+            let text = message.text();
+            // Attached images go as `input_image` data URLs (Responses API
+            // reference: user `content` is "string or
+            // ResponseInputMessageContentList"; `image_url` takes "base64
+            // encoded image in a data URL"). Text-only stays a string, so
+            // earlier requests keep their exact bytes.
+            let images: Vec<Value> = message
                 .content
                 .iter()
-                .any(|part| matches!(part, Part::Image { .. }))
-            {
-                text.push_str(
-                    "\n[The user attached an image, but Odin sends images only to Anthropic models.]",
-                );
-            }
-            if !text.is_empty() {
+                .filter_map(|part| match part {
+                    Part::Image { media_type, data } => Some(json!({
+                        "type": "input_image",
+                        "image_url": format!("data:{media_type};base64,{data}"),
+                    })),
+                    _ => None,
+                })
+                .collect();
+            if !images.is_empty() {
+                let mut content = Vec::new();
+                if !text.is_empty() {
+                    content.push(json!({"type": "input_text", "text": text}));
+                }
+                content.extend(images);
+                out.push(json!({"role": "user", "content": content}));
+            } else if !text.is_empty() {
                 out.push(json!({"role": "user", "content": text}));
             }
         }
@@ -434,6 +447,38 @@ mod tests {
         assert_eq!(input[3]["type"], "function_call");
         assert_eq!(body["store"], false);
         assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
+    }
+
+    #[test]
+    fn attached_images_become_input_images() {
+        let client = OpenAiResponses::new("http://x/v1", None, "gpt-test");
+        let with_image = Message {
+            role: Role::User,
+            content: vec![
+                Part::Text {
+                    text: "What is this?".into(),
+                },
+                Part::Image {
+                    media_type: "image/png".into(),
+                    data: "iVBOR".into(),
+                },
+            ],
+        };
+        let body: Value = serde_json::from_str(&client.body(&Request {
+            system: "sys",
+            messages: &[Message::user_text("plain"), with_image],
+            tools: &[],
+        }))
+        .unwrap();
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(input[0], json!({"role": "user", "content": "plain"}));
+        assert_eq!(
+            input[1],
+            json!({"role": "user", "content": [
+                {"type": "input_text", "text": "What is this?"},
+                {"type": "input_image", "image_url": "data:image/png;base64,iVBOR"},
+            ]})
+        );
     }
 
     #[test]
