@@ -1,6 +1,6 @@
 # Current project state
 
-Updated: 2026-11-23
+Updated: 2026-11-24
 RPS protocol: `.rps/PROTOCOL.md` (starter 0.1.0)
 Stage: implementation (M0, M1 done; M2 inline UI usable; M3, M4, M5 started)
 Profile: P1 (provisional: personal tool, one owner, no external users)
@@ -72,6 +72,10 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   follow no redirects (x-api-key); sandbox also hides Claude Code/Codex
   login files and Odin's session logs; file tools ask for credential
   stores in every mode.
+  2026-11-24: non-UTF-8 input no longer ends `serve`/`acp`; PostToolUse
+  `updatedToolOutput` capped like tool output; hook heartbeat notice every
+  30 s; `openai-responses` sends attached images; `odin attach` header
+  claims no mode or sandbox.
 - MCP stdio servers inherit only a safe variable list (Hermes, Gemini CLI);
   `env`, `url` and header values expand `${VAR}` / `${VAR:-default}` (Claude Code forms).
 - M5: Agent Skills (index + `skill` tool), handoff compaction (`/compact`,
@@ -98,6 +102,13 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   odin-tools, odin-core, odin-mcp, odin-tui, odin-cli.
 
 ## Verification evidence
+
+- 2026-11-24, commit b23dcc7: 244 tests (new: seeded random-input
+  no-panic tests for patch, skills, rules, guard, SSE, hashline and patch
+  apply; malformed JSON-RPC and non-UTF-8 lines for `acp` and `serve`,
+  which failed before the fix; hook rewrite cap; hook heartbeat). TUI
+  smoke 27/27 alone and under parallel `cargo test` (fixed sleeps replaced
+  by condition waits). Q6 0.045 ms per tool call.
 
 - 2026-11-23: strict lint review (`clippy::string_slice`,
   `cast_possible_truncation`, `cast_sign_loss`, `cast_possible_wrap`) on
