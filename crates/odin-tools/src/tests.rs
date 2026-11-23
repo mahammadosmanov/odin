@@ -674,3 +674,45 @@ fn text_parsers_never_panic_on_random_input() {
         "{patches} patches, {skills} skills"
     );
 }
+
+#[tokio::test]
+async fn random_hunks_applied_to_a_real_file_never_panic() {
+    let (dir, ctx) = setup();
+    let file = dir.path().join("a.rs");
+    let original = "fn main() {\n    let é = 1;\n    println!(\"😀 {é}\");\n}\n\nfn other() {}\n";
+    let hunk = "@@ fn main() {\n-    let é = 1;\n+    let é = 2;\n     println!(\"😀 {é}\");\n";
+    let cuts: Vec<usize> = hunk.char_indices().map(|(at, _)| at).collect();
+    let (mut applied, mut refused) = (0, 0);
+    // Only the hunk body changes: file headers stay fixed, so no random path
+    // can point outside the temp folder (the guard, not the tool, checks paths).
+    for (index, extra) in random_texts(0xa11, 1500)
+        .iter()
+        .filter(|text| !text.contains("***"))
+        .enumerate()
+    {
+        std::fs::write(&file, original).unwrap();
+        let mut body = hunk.to_owned();
+        body.insert_str(cuts[index % cuts.len()], extra);
+        let patch = format!("*** Begin Patch\n*** Update File: a.rs\n{body}*** End Patch");
+        let out = run(Tool::ApplyPatch, json!({ "input": patch }), &ctx).await;
+        if out.is_error {
+            refused += 1;
+        } else {
+            applied += 1;
+        }
+    }
+    assert!(
+        applied > 50 && refused > 50,
+        "{applied} applied, {refused} refused"
+    );
+    // Nothing escaped: only the target file and spill output are here.
+    let mut names: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert!(
+        names.iter().all(|name| name == "a.rs" || name == ".spill"),
+        "{names:?}"
+    );
+}
