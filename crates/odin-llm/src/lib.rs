@@ -157,7 +157,9 @@ pub struct Price {
 /// Source: the `claude-api` skill model table (cached 2026-09-25); see
 /// `docs/research_notes/Odin agent harness design/anthropic_api_constraints.md`.
 /// Prices: the same skill, `shared/models.md` (read 2026-11-22). Haiku 4.5:
-/// 64K output from that table; its price is not stated there.
+/// 64K output from that table; its price is not stated there. Fable 5.2,
+/// Haiku 5.5, and the Sonnet 5.5 cache price: platform.claude.com models
+/// overview and pricing pages (read 2026-11-24).
 const KNOWN_MODELS: &[ModelInfo] = &[
     ModelInfo {
         id: "claude-opus-5-5",
@@ -178,7 +180,32 @@ const KNOWN_MODELS: &[ModelInfo] = &[
         price: Some(Price {
             input: 2.0,
             output: 10.0,
+            cache_read: 0.10,
+        }),
+    },
+    ModelInfo {
+        id: "claude-fable-5-2",
+        context_window: 1_000_000,
+        max_output: Some(128_000),
+        adaptive_thinking: true,
+        price: Some(Price {
+            input: 8.0,
+            output: 40.0,
             cache_read: 0.20,
+        }),
+    },
+    // ponytail: Haiku 5.5 has two price tiers (prompts over 100,000 tokens
+    // cost 5x); one tier fits here, so the higher one, and `--max-cost`
+    // never counts too little. Add tiers if Haiku 5.5 sees real use.
+    ModelInfo {
+        id: "claude-haiku-5-5",
+        context_window: 1_000_000,
+        max_output: Some(128_000),
+        adaptive_thinking: true,
+        price: Some(Price {
+            input: 0.50,
+            output: 2.50,
+            cache_read: 0.05,
         }),
     },
     ModelInfo {
@@ -253,5 +280,32 @@ pub fn default_max_tokens(model: &str) -> u32 {
     match model_info(model).and_then(|info| info.max_output) {
         Some(max) => max.min(64_000),
         None => 16_000,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prices_match_the_pricing_page() {
+        let million = |input, output, cache_read| Usage {
+            input_tokens: input,
+            output_tokens: output,
+            cache_read_tokens: cache_read,
+            ..Usage::default()
+        };
+        let cost = |model, usage| cost(model, &usage).unwrap();
+        // platform.claude.com pricing page, read 2026-11-24.
+        assert_eq!(
+            cost("claude-fable-5-2", million(1_000_000, 1_000_000, 0)),
+            48.0
+        );
+        assert_eq!(cost("claude-sonnet-5-5", million(0, 0, 1_000_000)), 0.10);
+        assert_eq!(cost("claude-haiku-5-5", million(1_000_000, 0, 0)), 0.50);
+        assert_eq!(
+            model_info("claude-haiku-5-5").unwrap().context_window,
+            1_000_000
+        );
     }
 }
