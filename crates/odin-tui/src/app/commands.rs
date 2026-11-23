@@ -3,7 +3,7 @@
 use super::*;
 
 /// Slash commands, for completion while typing `/name`.
-const COMMANDS: &[&str] = &[
+pub(super) const COMMANDS: &[&str] = &[
     "help",
     "mode",
     "new",
@@ -19,11 +19,13 @@ const COMMANDS: &[&str] = &[
     "quit",
 ];
 
-const HELP: &[&str] = &[
+pub(super) const HELP: &[&str] = &[
     "enter send (steers a running turn) · tab queue for after the turn",
     "ctrl+j or shift+enter newline · up/down history · ctrl+r search history for the typed text · esc stop the turn",
-    "shift+tab cycle mode (ask → accept-edits → read-only) · ctrl+c clear (up brings it back), then quit",
-    "ctrl+g edit the input in $EDITOR · ctrl+s stash/restore the input · ctrl+z undo · ctrl+y paste back deleted text · ctrl+o (fullscreen) find the input text in the transcript",
+    "shift+tab cycle mode (ask → accept-edits → read-only) · ctrl+c clear (up brings it back), then quit · ctrl+d quit on an empty input",
+    "esc esc clear the typed text (up brings it back); on an empty input, drop the last turn and edit its prompt",
+    "ctrl+g or ctrl+x ctrl+e edit the input in $EDITOR · ctrl+s stash/restore the input · ctrl+z undo · ctrl+y paste back deleted text (alt+y older) · ctrl+a/e/b/f/w/u/k as in a shell",
+    "@path mentions a file (tab completes) · fullscreen: pgup/pgdn scroll, ctrl+o find the input text in the transcript",
     "when the model asks a question, enter answers it (a number picks a suggestion)",
     "!command runs your own shell command; the agent sees its output with your next message",
     "approvals: y allow once · a allow this exact action for the session · n deny",

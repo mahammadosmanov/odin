@@ -782,3 +782,11 @@ fn patch_and_hashline_approvals_show_the_change() {
         "{hashline}"
     );
 }
+
+#[test]
+fn help_lists_every_command() {
+    let help = commands::HELP.join(" ");
+    for name in commands::COMMANDS {
+        assert!(help.contains(&format!("/{name}")), "/help misses /{name}");
+    }
+}
