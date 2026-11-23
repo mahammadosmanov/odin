@@ -99,6 +99,11 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 
 ## Verification evidence
 
+- 2026-11-23: `cargo audit --no-fetch` with the local RustSec copy of
+  2026-11-20 (1555 advisories, 280 crates): no vulnerabilities; one
+  unmaintained notice, `chrono` 0.4.45 via `rmcp` only (RUSTSEC-2026-0543,
+  no patched version). Revisit when rmcp drops it.
+
 - 2026-11-23, commit 1b1e167 (after module splits and `sessions --tree`):
   fmt, clippy, rustdoc OK; 227 tests; TUI smoke 27/27; budgets: binary
   12.7 MB, `--version` 3.14 ms best of 20, peak memory 7.7 MB, Q6 0.051 ms
