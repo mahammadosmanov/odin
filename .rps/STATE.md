@@ -99,6 +99,12 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
 
 ## Verification evidence
 
+- 2026-11-23: strict lint review (`clippy::string_slice`,
+  `cast_possible_truncation`, `cast_sign_loss`, `cast_possible_wrap`) on
+  library and binary code: 47 string slices all take indexes from `find`,
+  `char_indices`, checked ASCII markers, or `floor_char`/`ceil_char`; the 6
+  casts are bounded date math. No change needed.
+
 - 2026-11-23: `cargo audit --no-fetch` with the local RustSec copy of
   2026-11-20 (1555 advisories, 280 crates): no vulnerabilities; one
   unmaintained notice, `chrono` 0.4.45 via `rmcp` only (RUSTSEC-2026-0543,
