@@ -540,8 +540,14 @@ pub fn cap(output: Output, call_id: &str, ctx: &Context) -> Output {
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
     let path = ctx.spill_dir.join(format!("{name}.txt"));
-    let saved = std::fs::create_dir_all(&ctx.spill_dir)
-        .and_then(|()| std::fs::write(&path, &output.content))
+    let saved = private_dir(&ctx.spill_dir)
+        .and_then(|()| {
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            std::io::Write::write_all(&mut options.open(&path)?, output.content.as_bytes())
+        })
         .is_ok();
     let head = floor_char(&output.content, OUTPUT_LIMIT / 2);
     let tail = ceil_char(&output.content, output.content.len() - OUTPUT_LIMIT / 2);
@@ -562,6 +568,26 @@ pub fn cap(output: Output, call_id: &str, ctx: &Context) -> Output {
         ),
         is_error: output.is_error,
     }
+}
+
+/// Creates `dir` (new folders 0700 on Unix) and checks that it is a real
+/// folder only this user can open, so full tool output (which can hold
+/// secrets) is never written where others can read or swap it.
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = std::fs::symlink_metadata(dir)?;
+        if !meta.is_dir() || meta.permissions().mode() & 0o077 != 0 {
+            return Err(std::io::Error::other("spill folder is not private"));
+        }
+    }
+    Ok(())
 }
 
 fn floor_char(text: &str, mut index: usize) -> usize {

@@ -418,7 +418,9 @@ pub(crate) fn tool_context(cwd: PathBuf, spill: PathBuf) -> odin_tools::Context 
 
 pub(crate) fn spill_dir(data_dir: Option<&Path>, id: &str) -> PathBuf {
     data_dir.map_or_else(
-        || std::env::temp_dir().join("odin-spill").join(id),
+        // Directly in the temp folder: in a shared /tmp, the sticky bit
+        // stops other users from replacing it (a shared parent would not).
+        || std::env::temp_dir().join(format!("odin-spill-{id}")),
         |dir| dir.join("spill").join(id),
     )
 }

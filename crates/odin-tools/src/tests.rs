@@ -210,6 +210,35 @@ async fn long_output_is_cut_and_saved() {
     assert_eq!(saved.len(), 110_000);
 }
 
+#[cfg(unix)]
+#[test]
+fn spill_files_are_private_and_open_folders_are_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, ctx) = setup();
+    let long = Output::ok("x".repeat(OUTPUT_LIMIT * 2));
+    let mode =
+        |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert!(
+        cap(long.clone(), "a", &ctx)
+            .content
+            .contains("Full output:")
+    );
+    assert_eq!(mode(&ctx.spill_dir), 0o700);
+    assert_eq!(mode(&ctx.spill_dir.join("a.txt")), 0o600);
+    // A folder others can open (or a symlink to one) is not written to.
+    let open = dir.path().join("open");
+    std::fs::create_dir(&open).unwrap();
+    std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&ctx.spill_dir, &link).unwrap();
+    for spill in [open.clone(), link] {
+        let ctx = Context::new(ctx.cwd.clone(), spill.clone());
+        let out = cap(long.clone(), "b", &ctx);
+        assert!(!out.content.contains("Full output:"), "{}", spill.display());
+        assert!(!spill.join("b.txt").exists());
+    }
+}
+
 #[test]
 fn resolve_path_normalizes_and_follows_symlinks() {
     let (_dir, ctx) = setup();
