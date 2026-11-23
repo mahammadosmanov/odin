@@ -462,7 +462,7 @@ async fn plan_checks_the_list() {
 
 #[test]
 fn bwrap_arguments_isolate_the_network_and_keep_protected_folders_read_only() {
-    let args = crate::bwrap_args(std::path::Path::new("/work/app"));
+    let args = crate::sandbox::bwrap_args(std::path::Path::new("/work/app"));
     let at = |flag: &str| args.iter().position(|arg| arg == flag).unwrap();
     assert!(
         args.contains(&"--unshare-all".to_owned()) && !args.contains(&"--share-net".to_owned())
