@@ -805,4 +805,13 @@ fn header_makes_no_sandbox_claim_when_unknown() {
     let unknown = header(None);
     assert!(!unknown.contains("sandbox"), "{unknown}");
     assert_eq!(unknown, "Odin · claude-opus-5-5 · ask · /work");
+    let config = Config {
+        mode: String::new(),
+        sandbox: None,
+        ..app().config.clone()
+    };
+    assert_eq!(
+        plain(&App::new(config, 60, 24).take_history()[0]),
+        "Odin · claude-opus-5-5 · /work"
+    );
 }

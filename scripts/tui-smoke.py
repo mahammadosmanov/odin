@@ -94,11 +94,20 @@ def scenario(server, key, extra, editor=None):
         def text():
             return re.sub(rb"\x1b\[[0-9;?<>]*[a-zA-Z]", b"", bytes(output)).decode(errors="replace")
 
-        pump(1)
-        asked = "Use the ANTHROPIC_API_KEY from your environment?" in text()
+        def pump_until(done, seconds=10):
+            # Waits for a condition instead of a fixed time, so a loaded
+            # machine (right after a build) does not fail the check.
+            end = time.time() + seconds
+            while time.time() < end and not done():
+                pump(0.1)
+
+        question = "Use the ANTHROPIC_API_KEY from your environment?"
+        pump_until(lambda: question in text())
+        asked = question in text()
         os.write(fd, b"y\r")
-        pump(1)
         keys = os.path.join(data, "config", "odin", "approved-keys.json")
+        pump_until(lambda: os.path.exists(keys))
+        pump(0.5)
         approved = (os.path.exists(keys) and "fake-key" not in open(keys).read()
                     and os.stat(keys).st_mode & 0o777 == 0o600)
         if editor:

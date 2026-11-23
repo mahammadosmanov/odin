@@ -197,12 +197,12 @@ pub(crate) async fn attach(
         _ => None,
     };
     let (model, cwd) = header.unwrap_or_else(|| ("unknown model".into(), PathBuf::from("?")));
-    // The server sends its mode (`mode_changed`) in the replay. The sandbox
-    // setting is not in the protocol, so the header shows none.
+    // The server sends its mode (`mode_changed`) in the replay; the sandbox
+    // setting is not in the protocol. The header claims neither.
     let config = ui_config(
         &model,
         &cwd,
-        "ask",
+        "",
         None,
         Some(&data),
         args.fullscreen,

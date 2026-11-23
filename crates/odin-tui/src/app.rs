@@ -205,9 +205,16 @@ impl App {
             Some(false) => " · no sandbox",
             None => "",
         };
+        // An attached UI learns the mode from the server (`mode_changed`),
+        // so its header names none.
+        let mode = if config.mode.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", config.mode)
+        };
         let header = format!(
-            "{BOLD}Odin{RESET}{DIM} · {} · {}{sandbox} · {}{RESET}",
-            config.model, config.mode, config.cwd
+            "{BOLD}Odin{RESET}{DIM} · {}{mode}{sandbox} · {}{RESET}",
+            config.model, config.cwd
         );
         Self {
             mode: config.mode.clone(),
