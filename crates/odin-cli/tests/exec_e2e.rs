@@ -2414,3 +2414,21 @@ fn auth_and_connect_errors_say_what_to_check() {
         "{closed}"
     );
 }
+
+/// A Claude model id Odin does not know (a typo, say) gets a doctor warning.
+#[test]
+fn doctor_warns_about_an_unknown_claude_model() {
+    let doctor = |model: &str| {
+        let output = odin()
+            .args(["doctor", "--provider", "anthropic", "--model", model])
+            .env("ANTHROPIC_API_KEY", "fake-key")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    assert!(
+        doctor("claude-opus-5-6")
+            .contains("warn  model `claude-opus-5-6` is not in Odin's model table")
+    );
+    assert!(!doctor("claude-opus-5-5").contains("warn  model"));
+}

@@ -80,9 +80,19 @@ pub(crate) async fn doctor(common: Common) -> Result<ExitCode, String> {
             println!("FAIL  {name}: {text}");
         }
     };
+    let built = provider(&common);
+    if let Ok((provider, _)) = &built
+        && matches!(provider, odin_llm::Provider::Anthropic(_))
+        && odin_llm::model_info(provider.model()).is_none()
+    {
+        println!(
+            "warn  model `{}` is not in Odin's model table: the footer shows no cost or context %, and the output limit is 16K",
+            provider.model()
+        );
+    }
     check(
         "provider",
-        provider(&common).map(|(provider, _)| format!("model {}", provider.model())),
+        built.map(|(provider, _)| format!("model {}", provider.model())),
     );
     if common.provider.as_deref() == Some("ollama") {
         let url = common
