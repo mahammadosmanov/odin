@@ -13,7 +13,9 @@ jobs:
         os: [macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      # Pinned to a commit (GitHub "Secure use reference": pin actions to a
+      # commit SHA); this is the commit tag v4 / v4.4.0 named on 2026-11-24.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Toolchain (rust-version from Cargo.toml)
         run: |
           rustup toolchain install 1.98.1 --profile minimal --component clippy,rustfmt
