@@ -115,8 +115,14 @@ pub async fn serve(
         loop {
             tokio::select! {
                 _ = &mut ctrl_c => break,
-                Some(Ok((stream, _))) = async { match &unix { Some(l) => Some(l.accept().await), None => None } } => {
-                    clients.spawn(unix_client(stream, hub.clone()));
+                Some(Ok((stream, _))) = async { match &unix { Some((l, _)) => Some(l.accept().await), None => None } } => {
+                    // Before the chmod above, the socket had umask
+                    // permissions; a connection from then waits in the
+                    // backlog. Only this user's processes get in.
+                    let me = unix.as_ref().map(|(_, uid)| *uid);
+                    if stream.peer_cred().is_ok_and(|peer| Some(peer.uid()) == me) {
+                        clients.spawn(unix_client(stream, hub.clone()));
+                    }
                 }
                 Some(Ok((stream, _))) = async { match &web { Some((l, _)) => Some(l.accept().await), None => None } } => {
                     let token = web.as_ref().map(|(_, token)| token.clone()).unwrap_or_default();
@@ -136,8 +142,9 @@ pub async fn serve(
     Ok(ExitCode::SUCCESS)
 }
 
-fn bind_unix(path: &std::path::Path) -> Result<tokio::net::UnixListener, String> {
-    use std::os::unix::fs::PermissionsExt;
+/// The listener and this user's id (the socket file's owner).
+fn bind_unix(path: &std::path::Path) -> Result<(tokio::net::UnixListener, u32), String> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     if path.exists() {
         return Err(format!("{} exists; remove it first", path.display()));
     }
@@ -146,7 +153,10 @@ fn bind_unix(path: &std::path::Path) -> Result<tokio::net::UnixListener, String>
     // Only this user may connect: a client can run tools as this user.
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
         .map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(listener)
+    let uid = std::fs::metadata(path)
+        .map_err(|error| format!("{}: {error}", path.display()))?
+        .uid();
+    Ok((listener, uid))
 }
 
 /// 128 random bits as hex, from the OS.
