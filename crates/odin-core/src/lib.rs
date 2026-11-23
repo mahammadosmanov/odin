@@ -56,8 +56,6 @@ pub enum Error {
     Session(String),
 }
 
-/// The side of a turn that shows events and answers questions: the TUI,
-/// `odin exec`, or a protocol server.
 /// How often a running hook is reported (Claude Code 2.1.323 adds a hook
 /// progress heartbeat every 30 seconds, notes `claude_code_and_codex.md`).
 const HOOK_HEARTBEAT: std::time::Duration = if cfg!(test) {
@@ -65,6 +63,52 @@ const HOOK_HEARTBEAT: std::time::Duration = if cfg!(test) {
 } else {
     std::time::Duration::from_secs(30)
 };
+
+/// A line on how to fix a failed turn's error, or nothing.
+fn error_hint(error: &Error, model: &str) -> String {
+    let mut hint = String::new();
+    // 413 `request_too_large`: "Too many tokens in input"; the fix
+    // is less history (claude-api skill, error codes). Summarizing
+    // would send the same history, so point at what works.
+    if matches!(
+        error,
+        Error::Provider(odin_llm::Error::Http { status: 413, .. })
+    ) {
+        hint.push_str(
+            "\nThe conversation is too large for the provider. Use /rewind to drop the last turn, or /new to start over.",
+        );
+    }
+    // A local Ollama answers 404 "model '…' not found" for a model
+    // it has not pulled (checked against Ollama, 2026-11-24).
+    if let Error::Provider(odin_llm::Error::Http {
+        status: 404, body, ..
+    }) = error
+        && body.contains("model")
+        && body.contains("not found")
+    {
+        hint.push_str(&format!(
+            "\nThe provider does not have the model `{model}`. With Ollama: `ollama pull {model}`; `odin doctor --provider ollama --model {model}` lists the pulled models."
+        ));
+    }
+    // 401 `authentication_error`: "Invalid or missing API key"
+    // (claude-api skill, error codes).
+    if matches!(
+        error,
+        Error::Provider(odin_llm::Error::Http { status: 401, .. })
+    ) {
+        hint.push_str(
+            "\nThe provider refused the API key. Check the key variable (ANTHROPIC_API_KEY or OPENAI_API_KEY) or the provider's login.",
+        );
+    }
+    if let Error::Provider(odin_llm::Error::Network(network)) = error
+        && network.is_connect()
+    {
+        hint.push_str(
+            "\nCould not connect to the provider. Is the server running and the URL right? (Ollama: `ollama serve`.)",
+        );
+    }
+    hint
+}
 
 /// Runs a hook future and tells the client every [`HOOK_HEARTBEAT`] that it
 /// is still running, so a slow hook does not look like a hang.
@@ -88,6 +132,8 @@ pub(crate) async fn watched<C: Client, T>(
     }
 }
 
+/// The side of a turn that shows events and answers questions: the TUI,
+/// `odin exec`, or a protocol server.
 pub trait Client: Send {
     fn event(&mut self, event: Event);
     /// Answers a permission question; the turn waits for it.
@@ -518,48 +564,7 @@ impl Engine {
         let stop = match &result {
             Ok(stop) => stop.clone(),
             Err(error) => {
-                let mut message = error.to_string();
-                // 413 `request_too_large`: "Too many tokens in input"; the fix
-                // is less history (claude-api skill, error codes). Summarizing
-                // would send the same history, so point at what works.
-                if matches!(
-                    error,
-                    Error::Provider(odin_llm::Error::Http { status: 413, .. })
-                ) {
-                    message.push_str(
-                        "\nThe conversation is too large for the provider. Use /rewind to drop the last turn, or /new to start over.",
-                    );
-                }
-                // A local Ollama answers 404 "model '…' not found" for a model
-                // it has not pulled (checked against Ollama, 2026-11-24).
-                if let Error::Provider(odin_llm::Error::Http {
-                    status: 404, body, ..
-                }) = error
-                    && body.contains("model")
-                    && body.contains("not found")
-                {
-                    let model = self.provider.model();
-                    message.push_str(&format!(
-                        "\nThe provider does not have the model `{model}`. With Ollama: `ollama pull {model}`; `odin doctor --provider ollama --model {model}` lists the pulled models."
-                    ));
-                }
-                // 401 `authentication_error`: "Invalid or missing API key"
-                // (claude-api skill, error codes).
-                if matches!(
-                    error,
-                    Error::Provider(odin_llm::Error::Http { status: 401, .. })
-                ) {
-                    message.push_str(
-                        "\nThe provider refused the API key. Check the key variable (ANTHROPIC_API_KEY or OPENAI_API_KEY) or the provider's login.",
-                    );
-                }
-                if let Error::Provider(odin_llm::Error::Network(network)) = error
-                    && network.is_connect()
-                {
-                    message.push_str(
-                        "\nCould not connect to the provider. Is the server running and the URL right? (Ollama: `ollama serve`.)",
-                    );
-                }
+                let message = format!("{error}{}", error_hint(error, self.provider.model()));
                 client.event(Event::Error { message });
                 StopReason::Error
             }
