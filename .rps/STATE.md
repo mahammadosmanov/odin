@@ -65,6 +65,13 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   can send data out ask in every mode. `odin check`, `odin sandbox`,
   deny-rule reasons. Sandboxed commands cannot read credential stores
   (`~/.ssh`, `~/.aws`, `~/.netrc`, â€¦; macOS e2e test).
+  Security pass 2026-11-23: proxy refuses all IANA not-globally-reachable
+  ranges (NAT64/6to4 judged by inner IPv4); `serve --socket` checks peer
+  uid; session logs 0600 in 0700 folders (doctor warns on an open data
+  folder); spill files private, no shared /tmp parent; model API clients
+  follow no redirects (x-api-key); sandbox also hides Claude Code/Codex
+  login files and Odin's session logs; file tools ask for credential
+  stores in every mode.
 - MCP stdio servers inherit only a safe variable list (Hermes, Gemini CLI);
   `env`, `url` and header values expand `${VAR}` / `${VAR:-default}` (Claude Code forms).
 - M5: Agent Skills (index + `skill` tool), handoff compaction (`/compact`,
