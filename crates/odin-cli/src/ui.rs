@@ -38,7 +38,7 @@ pub(crate) async fn tui(common: Common) -> Result<ExitCode, String> {
         &model,
         &cwd,
         engine.mode().name(),
-        sandbox,
+        Some(sandbox),
         data.as_deref(),
         common.fullscreen,
         common.status_line.as_ref(),
@@ -62,7 +62,7 @@ pub(crate) fn ui_config(
     model: &str,
     cwd: &std::path::Path,
     mode: &str,
-    sandbox: bool,
+    sandbox: Option<bool>,
     data: Option<&std::path::Path>,
     fullscreen: bool,
     status: Option<&StatusLine>,
@@ -197,13 +197,13 @@ pub(crate) async fn attach(
         _ => None,
     };
     let (model, cwd) = header.unwrap_or_else(|| ("unknown model".into(), PathBuf::from("?")));
-    // The server sends its mode (`mode_changed`) in the replay. ponytail:
-    // the sandbox setting is not in the protocol; the header assumes on.
+    // The server sends its mode (`mode_changed`) in the replay. The sandbox
+    // setting is not in the protocol, so the header shows none.
     let config = ui_config(
         &model,
         &cwd,
         "ask",
-        true,
+        None,
         Some(&data),
         args.fullscreen,
         status.as_ref(),

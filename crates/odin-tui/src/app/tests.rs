@@ -8,7 +8,7 @@ fn app() -> App {
             cwd: "/work".into(),
             context_window: Some(1_000_000),
             root: std::path::PathBuf::from("/nonexistent"),
-            sandbox: true,
+            sandbox: Some(true),
             price: Some([4.0, 20.0, 0.2]),
             history_file: None,
             fullscreen: false,
@@ -789,4 +789,20 @@ fn help_lists_every_command() {
     for name in commands::COMMANDS {
         assert!(help.contains(&format!("/{name}")), "/help misses /{name}");
     }
+}
+
+#[test]
+fn header_makes_no_sandbox_claim_when_unknown() {
+    let header = |sandbox| {
+        let config = Config {
+            sandbox,
+            ..app().config.clone()
+        };
+        plain(&App::new(config, 60, 24).take_history()[0])
+    };
+    assert!(header(Some(true)).contains("sandbox on"));
+    assert!(header(Some(false)).contains("no sandbox"));
+    let unknown = header(None);
+    assert!(!unknown.contains("sandbox"), "{unknown}");
+    assert_eq!(unknown, "Odin · claude-opus-5-5 · ask · /work");
 }

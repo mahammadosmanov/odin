@@ -21,8 +21,9 @@ pub struct Config {
     pub context_window: Option<u64>,
     /// The working directory, for `@` file mentions.
     pub root: std::path::PathBuf,
-    /// Shell commands run in the OS sandbox.
-    pub sandbox: bool,
+    /// Shell commands run in the OS sandbox; `None` when not known (an
+    /// attached UI), so the header makes no claim.
+    pub sandbox: Option<bool>,
     /// Dollars per million tokens: input, output, cache read. Cache writes
     /// cost 1.25 × input.
     pub price: Option<[f64; 3]>,
@@ -199,16 +200,14 @@ pub struct App {
 
 impl App {
     pub fn new(config: Config, width: usize, height: usize) -> Self {
+        let sandbox = match config.sandbox {
+            Some(true) => " · sandbox on",
+            Some(false) => " · no sandbox",
+            None => "",
+        };
         let header = format!(
-            "{BOLD}Odin{RESET}{DIM} · {} · {} · {} · {}{RESET}",
-            config.model,
-            config.mode,
-            if config.sandbox {
-                "sandbox on"
-            } else {
-                "no sandbox"
-            },
-            config.cwd
+            "{BOLD}Odin{RESET}{DIM} · {} · {}{sandbox} · {}{RESET}",
+            config.model, config.mode, config.cwd
         );
         Self {
             mode: config.mode.clone(),
