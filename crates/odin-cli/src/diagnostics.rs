@@ -84,6 +84,35 @@ pub(crate) async fn doctor(common: Common) -> Result<ExitCode, String> {
         "provider",
         provider(&common).map(|(provider, _)| format!("model {}", provider.model())),
     );
+    if common.provider.as_deref() == Some("ollama") {
+        let url = common
+            .base_url
+            .clone()
+            .unwrap_or_else(|| "http://localhost:11434/v1".into());
+        let found = odin_llm::ollama_models(&url).await;
+        check(
+            "ollama",
+            match (found, &common.model) {
+                (Err(error), _) => Err(format!(
+                    "not reachable at {url} ({error}); start it with `ollama serve`"
+                )),
+                (Ok(models), _) if models.is_empty() => {
+                    Err("no models pulled; run `ollama pull <model>`".into())
+                }
+                (Ok(models), Some(model))
+                    if !models.iter().any(|name| {
+                        name == model || name.strip_suffix(":latest") == Some(model.as_str())
+                    }) =>
+                {
+                    Err(format!(
+                        "`{model}` is not pulled (have: {}); run `ollama pull {model}`",
+                        models.join(", ")
+                    ))
+                }
+                (Ok(models), _) => Ok(format!("{} model(s): {}", models.len(), models.join(", "))),
+            },
+        );
+    }
     check(
         "sandbox",
         common.sandbox().map(|on| {

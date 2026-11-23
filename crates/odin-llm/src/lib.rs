@@ -201,6 +201,34 @@ const KNOWN_MODELS: &[ModelInfo] = &[
     },
 ];
 
+/// The models a local Ollama has pulled, from its native `GET /api/tags`
+/// (`{"models": [{"name": ...}]}`; Ollama API docs, and the response of a
+/// local Ollama checked on 2026-11-24). `base_url` is the OpenAI-style URL
+/// Odin uses (`.../v1`); the native API sits beside it.
+pub async fn ollama_models(base_url: &str) -> Result<Vec<String>, Error> {
+    let root = base_url.trim_end_matches('/').trim_end_matches("/v1");
+    let response = http::client()
+        .get(format!("{root}/api/tags"))
+        .timeout(Duration::from_secs(3))
+        .send()
+        .await?;
+    if !response.status().is_success() {
+        return Err(Error::Http {
+            status: response.status().as_u16(),
+            body: response.text().await.unwrap_or_default(),
+            retry_after: None,
+        });
+    }
+    let value: serde_json::Value = serde_json::from_str(&response.text().await?)
+        .map_err(|error| Error::Decode(error.to_string()))?;
+    Ok(value["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|model| model["name"].as_str().map(str::to_owned))
+        .collect())
+}
+
 /// Looks up a model by exact id.
 /// Dollars for `usage` on `model`, when its prices are known. Cache writes
 /// cost 1.25 × input (claude-api skill, `shared/models.md`).

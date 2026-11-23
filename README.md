@@ -46,6 +46,8 @@ target/release/odin --provider ollama --model <model>
   servers, skills, instruction files, data directory, git) without calling a
   model; run it first. It warns about allow rules that run any package
   (`bash(npx *)`, `bash(pnpm dlx *)`, …), since they allow any code.
+  With `--provider ollama` it also lists the pulled models and fails if
+  Ollama is not running or the `--model` is not pulled.
 - `--worktree` (any mode) works in a new git worktree on branch `odin/<id>`
   under the data directory, so parallel runs do not touch your checkout or
   each other. Uncommitted changes are not copied; the worktree stays for

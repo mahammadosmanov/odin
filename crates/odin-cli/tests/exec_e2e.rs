@@ -2264,3 +2264,55 @@ fn file_tools_ask_for_credential_stores_in_every_mode() {
     );
     assert_eq!(check("read", &home.path().join("notes.txt")), "allow");
 }
+
+/// `odin doctor --provider ollama` lists the pulled models from a (fake)
+/// Ollama's `GET /api/tags` and fails when the chosen model is missing or
+/// Ollama is not running.
+#[test]
+fn doctor_checks_ollama_models() {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut request = [0u8; 2048];
+            let read = stream.read(&mut request).unwrap();
+            let body = if String::from_utf8_lossy(&request[..read]).starts_with("GET /api/tags ") {
+                r#"{"models":[{"name":"qwen3:latest","model":"qwen3:latest"}]}"#
+            } else {
+                "{}"
+            };
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+        }
+    });
+    let doctor = |base: &str, model: &str| {
+        let output = odin()
+            .args([
+                "doctor",
+                "--provider",
+                "ollama",
+                "--model",
+                model,
+                "--base-url",
+                base,
+            ])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        text.lines()
+            .find(|line| line.contains("ollama:"))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert_eq!(
+        doctor(&url, "qwen3"),
+        "ok    ollama: 1 model(s): qwen3:latest"
+    );
+    assert!(doctor(&url, "llama3").starts_with("FAIL  ollama: `llama3` is not pulled"));
+    assert!(doctor("http://127.0.0.1:9/v1", "qwen3").starts_with("FAIL  ollama: not reachable"));
+}
