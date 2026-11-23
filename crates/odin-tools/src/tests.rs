@@ -288,13 +288,20 @@ async fn dropping_a_running_command_kills_its_process_group() {
         .unwrap()
         .trim()
         .to_owned();
-    std::thread::sleep(Duration::from_millis(200));
-    let alive = std::process::Command::new("kill")
-        .args(["-0", &pid])
-        .status()
-        .unwrap()
-        .success();
-    assert!(!alive, "background child {pid} survived cancellation");
+    // The kill is sent at once, but a loaded machine may take a moment to
+    // end the process; poll instead of one fixed wait.
+    let alive = || {
+        std::process::Command::new("kill")
+            .args(["-0", &pid])
+            .status()
+            .unwrap()
+            .success()
+    };
+    let start = std::time::Instant::now();
+    while alive() && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!alive(), "background child {pid} survived cancellation");
 }
 
 #[tokio::test]
