@@ -58,12 +58,13 @@ impl SessionLog {
     /// Creates a new log and writes its header.
     pub fn create(path: PathBuf, header: &Entry) -> std::io::Result<Self> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            private_dir(parent)?;
         }
-        let file = OpenOptions::new()
-            .create_new(true)
-            .append(true)
-            .open(&path)?;
+        let mut options = OpenOptions::new();
+        options.create_new(true).append(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(&path)?;
         lock(&file, &path)?;
         let mut log = Self { file, path };
         log.append(header)?;
@@ -107,6 +108,17 @@ impl SessionLog {
     pub fn path(&self) -> &Path {
         &self.path
     }
+}
+
+/// Creates `dir` and missing parents; new ones get mode 0700 on Unix, since
+/// logs hold conversations and tool output (Odin's choice). Existing
+/// folders keep their mode; `odin doctor` warns about an open data folder.
+pub fn private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
 }
 
 /// `$XDG_DATA_HOME/odin`, else `~/.local/share/odin`.
@@ -289,6 +301,27 @@ mod tests {
         );
         let id = new_thread_id();
         assert_eq!(id.len(), "20261122-153045-a1b2".len(), "{id}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn new_logs_and_their_folders_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("odin/sessions/t.jsonl");
+        let header = Entry::Header {
+            version: FORMAT_VERSION,
+            thread: "t".into(),
+            cwd: "/w".into(),
+            model: "m".into(),
+            created: 1,
+            parent: None,
+        };
+        SessionLog::create(path.clone(), &header).unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(&dir.path().join("odin/sessions")), 0o700);
+        assert_eq!(mode(&dir.path().join("odin")), 0o700);
     }
 
     #[test]

@@ -267,7 +267,9 @@ the model sees the reason); deny wins,
 and allow patterns never cover chained shell commands. `odin check bash
 "cargo test"` (or `edit PATH`, `read PATH`, ...) prints what the guard
 decides with your mode and rules. API key variables are
-removed from tool processes. Rules for every run go in
+removed from tool processes. Session logs are created mode 0600 in folders
+Odin creates as 0700; `odin doctor` warns if the data folder is open to
+other users. `odin serve --socket` accepts only your own user's processes. Rules for every run go in
 `~/.config/odin/settings.json`: `{"allow": [...], "deny": [...],
 "allowDomains": [...]}` (added to the command line's; unknown keys are an
 error; there is no project-level file, so a repository cannot allow itself

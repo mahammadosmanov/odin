@@ -192,11 +192,23 @@ pub(crate) async fn doctor(common: Common) -> Result<ExitCode, String> {
     let data = data_dir();
     check(
         "data",
-        std::fs::create_dir_all(&data)
+        odin_core::session::private_dir(&data)
             .and_then(|()| tempfile::tempfile_in(&data))
             .map(|_| format!("{} writable", data.display()))
             .map_err(|error| format!("{}: {error}", data.display())),
     );
+    #[cfg(unix)]
+    if let Ok(meta) = std::fs::metadata(&data) {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = meta.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            println!(
+                "warn  {} is mode {mode:o}: other users can read session logs. Fix: chmod 700 {}",
+                data.display(),
+                data.display()
+            );
+        }
+    }
     check(
         "git",
         std::process::Command::new("git")

@@ -138,7 +138,7 @@ impl Hooks {
             _ => {
                 trusted.insert(key, Value::String(hash));
                 if let Some(dir) = trust.parent() {
-                    let _ = std::fs::create_dir_all(dir);
+                    let _ = crate::session::private_dir(dir);
                 }
                 std::fs::write(trust, Value::Object(trusted).to_string())
                     .map_err(|error| format!("{}: {error}", trust.display()))?;

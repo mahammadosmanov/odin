@@ -137,7 +137,7 @@ pub(crate) fn approve_env_keys(common: &Common) -> Result<(), String> {
         approved.push(print);
         let write = || -> std::io::Result<()> {
             if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir)?;
+                odin_core::session::private_dir(dir)?;
             }
             let mut options = std::fs::OpenOptions::new();
             options.write(true).create(true).truncate(true);
