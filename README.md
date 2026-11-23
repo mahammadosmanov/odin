@@ -57,7 +57,8 @@ ANTHROPIC_API_KEY=... target/release/odin
   `new_thread`, `compact`, `undo`),
   one JSON event per line on stdout. Types: `crates/odin-protocol/src/lib.rs`;
   `odin schema` prints their JSON Schema for generating client types.
-  `odin serve --socket PATH` serves on a Unix socket (mode 0600) instead:
+  `odin serve --socket PATH` serves on a Unix socket (mode 0600; only your
+  own user's processes are accepted) instead:
   several clients can attach to the same session and detach; a client that
   attaches later first gets the session so far (every event but deltas).
   `--websocket PORT` (0: any free port) also serves WebSocket clients on
@@ -66,7 +67,8 @@ ANTHROPIC_API_KEY=... target/release/odin
   A client is trusted like you: it can approve actions and run `shell` ops. Ctrl+C ends it.
   `odin attach PATH` opens the terminal UI on such a session (for example a
   background run in a worktree): watch, steer, approve; `/quit` detaches and
-  the session goes on.
+  the session goes on. Its header shows no mode or sandbox state (the
+  protocol does not carry the sandbox setting); the footer shows the mode.
 - `odin acp` runs Odin as an Agent Client Protocol agent on stdio, for
   editors such as Zed (several sessions per process). The editor's MCP servers
   (stdio and HTTP) join Odin's own; Odin's config wins on a name clash.
@@ -162,7 +164,8 @@ matcher → `{"type": "command", "command": ...}`), so existing scripts can be
 reused. Supported events: `SessionStart` (source and matcher `startup`,
 `resume`, `fork`, or `compact`; it runs before the first turn of a new,
 resumed, forked, or compacted session), `SessionEnd`, `UserPromptSubmit`,
-`PreToolUse` (with `updatedInput`), `PostToolUse` (with `updatedToolOutput`),
+`PreToolUse` (with `updatedInput`), `PostToolUse` (with `updatedToolOutput`,
+cut to 40,000 characters like tool output),
 `PostToolUseFailure`, `PermissionRequest` (answers a question for you with
 `decision.behavior` allow or deny and `message`; never for a Rule of Two
 question), `SubagentStart` (`additionalContext` goes to the raven) and
