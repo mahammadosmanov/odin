@@ -530,6 +530,19 @@ impl Engine {
                         "\nThe conversation is too large for the provider. Use /rewind to drop the last turn, or /new to start over.",
                     );
                 }
+                // A local Ollama answers 404 "model '…' not found" for a model
+                // it has not pulled (checked against Ollama, 2026-11-24).
+                if let Error::Provider(odin_llm::Error::Http {
+                    status: 404, body, ..
+                }) = error
+                    && body.contains("model")
+                    && body.contains("not found")
+                {
+                    let model = self.provider.model();
+                    message.push_str(&format!(
+                        "\nThe provider does not have the model `{model}`. With Ollama: `ollama pull {model}`; `odin doctor --provider ollama --model {model}` lists the pulled models."
+                    ));
+                }
                 client.event(Event::Error { message });
                 StopReason::Error
             }

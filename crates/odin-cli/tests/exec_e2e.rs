@@ -2316,3 +2316,49 @@ fn doctor_checks_ollama_models() {
     assert!(doctor(&url, "llama3").starts_with("FAIL  ollama: `llama3` is not pulled"));
     assert!(doctor("http://127.0.0.1:9/v1", "qwen3").starts_with("FAIL  ollama: not reachable"));
 }
+
+/// A model the server does not have (Ollama's 404 reply) gets a hint that
+/// names the fix.
+#[test]
+fn a_missing_model_error_says_how_to_get_it() {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut request = [0u8; 8192];
+            let _ = stream.read(&mut request).unwrap();
+            let body = r#"{"error":{"message":"model 'nope-model' not found","type":"not_found_error","param":null,"code":null}}"#;
+            let reply = format!(
+                "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+        }
+    });
+    let work = tempfile::tempdir().unwrap();
+    let output = odin()
+        .args([
+            "exec",
+            "--provider",
+            "ollama",
+            "--model",
+            "nope-model",
+            "--base-url",
+            &url,
+            "--no-log",
+            "-C",
+        ])
+        .arg(work.path())
+        .arg("hi")
+        .output()
+        .unwrap();
+    let all = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!output.status.success());
+    assert!(all.contains("ollama pull nope-model"), "{all}");
+}
