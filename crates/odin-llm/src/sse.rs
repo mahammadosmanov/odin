@@ -239,4 +239,89 @@ mod tests {
         assert_eq!(whole, split);
         assert_eq!(whole.len(), 3);
     }
+
+    /// Seeded random text from tokens that the parsers care about, plus
+    /// multi-byte characters, so slicing bugs show up as panics.
+    fn random_texts(seed: u64, count: usize) -> Vec<String> {
+        const TOKENS: &[&str] = &[
+            "*** Begin Patch\n",
+            "*** End Patch",
+            "*** Update File: ",
+            "*** Add File: ",
+            "*** Delete File: ",
+            "*** Move to: ",
+            "@@",
+            "@@ fn x",
+            "\n",
+            "\r\n",
+            "\r",
+            "+",
+            "-",
+            " ",
+            "---",
+            "---\n",
+            "name:",
+            "description:",
+            " |",
+            "\t",
+            "a",
+            "é",
+            "😀",
+            "\u{200b}",
+            "\u{e0041}",
+            "(",
+            ")",
+            ":",
+            "*",
+            "**",
+            "~",
+            "/",
+            "..",
+            ".",
+            "rm -rf ",
+            "&&",
+            ";",
+            "|",
+            "$HOME",
+            "\"",
+            "'",
+            "data:",
+            "event:",
+            "id:",
+            "{",
+            "}",
+            "1#abc|",
+            "x",
+        ];
+        let mut state = seed | 1;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        (0..count)
+            .map(|_| {
+                let len = (next() % 40) as usize;
+                (0..len)
+                    .map(|_| TOKENS[(next() % TOKENS.len() as u64) as usize])
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn random_bytes_in_random_chunks_never_panic() {
+        for (index, text) in random_texts(0x55e, 2000).iter().enumerate() {
+            let mut parser = SseParser::new();
+            let bytes = text.as_bytes();
+            let mut at = 0;
+            while at < bytes.len() {
+                // Chunks that split multi-byte characters.
+                let end = (at + 1 + index % 5).min(bytes.len());
+                let _ = parser.feed(&bytes[at..end]);
+                at = end;
+            }
+        }
+    }
 }

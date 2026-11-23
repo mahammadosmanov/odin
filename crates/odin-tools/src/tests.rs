@@ -562,3 +562,115 @@ fn closest_lines_point_at_the_likely_place() {
     );
     assert_eq!(closest_lines(text, "nothing alike"), "");
 }
+
+/// Seeded random text from tokens that the parsers care about, plus
+/// multi-byte characters, so slicing bugs show up as panics.
+fn random_texts(seed: u64, count: usize) -> Vec<String> {
+    const TOKENS: &[&str] = &[
+        "*** Begin Patch\n",
+        "*** End Patch",
+        "*** Update File: ",
+        "*** Add File: ",
+        "*** Delete File: ",
+        "*** Move to: ",
+        "@@",
+        "@@ fn x",
+        "\n",
+        "\r\n",
+        "\r",
+        "+",
+        "-",
+        " ",
+        "---",
+        "---\n",
+        "name:",
+        "description:",
+        " |",
+        "\t",
+        "a",
+        "é",
+        "😀",
+        "\u{200b}",
+        "\u{e0041}",
+        "(",
+        ")",
+        ":",
+        "*",
+        "**",
+        "~",
+        "/",
+        "..",
+        ".",
+        "rm -rf ",
+        "&&",
+        ";",
+        "|",
+        "$HOME",
+        "\"",
+        "'",
+        "data:",
+        "event:",
+        "id:",
+        "{",
+        "}",
+        "1#abc|",
+        "x",
+    ];
+    let mut state = seed | 1;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    (0..count)
+        .map(|_| {
+            let len = (next() % 40) as usize;
+            (0..len)
+                .map(|_| TOKENS[(next() % TOKENS.len() as u64) as usize])
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn text_parsers_never_panic_on_random_input() {
+    // Valid inputs with random tokens spliced in at char boundaries, so the
+    // parsers get past their first checks.
+    let valid = [
+        "*** Begin Patch\n*** Update File: a.rs\n@@ fn main\n-old é\n+new 😀\n context\n*** Add File: b.txt\n+hi\n*** End Patch",
+        "---\nname: demo\ndescription: |\n  Does é things.\n  More.\n---\nBody 😀\n",
+    ];
+    let noise = random_texts(0x0d1e, 3000);
+    let mut texts = noise.clone();
+    for (index, extra) in noise.iter().enumerate() {
+        let base = valid[index % valid.len()];
+        let cuts: Vec<usize> = base.char_indices().map(|(at, _)| at).collect();
+        let at = cuts[index % cuts.len()];
+        let mut text = base.to_owned();
+        if index % 3 == 0 {
+            text.truncate(at);
+        } else if index % 3 == 1 {
+            text.insert_str(at, extra);
+        }
+        texts.push(text);
+    }
+    let (mut patches, mut skills) = (0, 0);
+    for (index, text) in texts.iter().enumerate() {
+        let other = &texts[(index * 7 + 3) % texts.len()];
+        let _ = patch_paths(text);
+        let wrapped = json!({ "input": text }).to_string();
+        patches += usize::from(patch_paths(&wrapped).is_ok_and(|paths| !paths.is_empty()));
+        skills += usize::from(skill_metadata(text).is_some());
+        let _ = loose_replace(text, other, "z");
+        let _ = closest_lines(text, other);
+        let _ = truncate_chars(text, index % 50);
+        let _ = floor_char(text, index % (text.len() + 1));
+        let _ = ceil_char(text, index % (text.len() + 1));
+    }
+    // The valid-based inputs must reach the deep paths, not stop early.
+    assert!(
+        patches > 100 && skills > 100,
+        "{patches} patches, {skills} skills"
+    );
+}

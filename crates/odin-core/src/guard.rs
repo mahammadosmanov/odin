@@ -707,4 +707,89 @@ mod tests {
             Decision::Ask(_)
         ));
     }
+
+    /// Seeded random text from tokens that the parsers care about, plus
+    /// multi-byte characters, so slicing bugs show up as panics.
+    fn random_texts(seed: u64, count: usize) -> Vec<String> {
+        const TOKENS: &[&str] = &[
+            "*** Begin Patch\n",
+            "*** End Patch",
+            "*** Update File: ",
+            "*** Add File: ",
+            "*** Delete File: ",
+            "*** Move to: ",
+            "@@",
+            "@@ fn x",
+            "\n",
+            "\r\n",
+            "\r",
+            "+",
+            "-",
+            " ",
+            "---",
+            "---\n",
+            "name:",
+            "description:",
+            " |",
+            "\t",
+            "a",
+            "é",
+            "😀",
+            "\u{200b}",
+            "\u{e0041}",
+            "(",
+            ")",
+            ":",
+            "*",
+            "**",
+            "~",
+            "/",
+            "..",
+            ".",
+            "rm -rf ",
+            "&&",
+            ";",
+            "|",
+            "$HOME",
+            "\"",
+            "'",
+            "data:",
+            "event:",
+            "id:",
+            "{",
+            "}",
+            "1#abc|",
+            "x",
+        ];
+        let mut state = seed | 1;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        (0..count)
+            .map(|_| {
+                let len = (next() % 40) as usize;
+                (0..len)
+                    .map(|_| TOKENS[(next() % TOKENS.len() as u64) as usize])
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn rules_and_checks_never_panic_on_random_input() {
+        let guard = guard(Mode::Ask, &["bash(cargo *)"], &["read(**/.env)"]);
+        for text in random_texts(0x9a7d, 3000) {
+            let _ = Rule::parse(&text);
+            let command = serde_json::json!({"command": text}).to_string();
+            let _ = guard.check(Tool::Bash, &command);
+            let path = serde_json::json!({"path": text}).to_string();
+            for tool in [Tool::Read, Tool::Edit, Tool::Grep] {
+                let _ = guard.check(tool, &path);
+            }
+            let _ = guard.check(Tool::Edit, &text);
+        }
+    }
 }
