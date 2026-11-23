@@ -1,0 +1,15 @@
+# Update pull requests, once the owner pushes this repository. Keys from
+# GitHub's "Dependabot options reference" (read 2026-11-24). Not checked:
+# whether Dependabot updates actions pinned to a commit SHA (ci.yml pins
+# actions/checkout); the reference says it resolves action versions from
+# git tags.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
