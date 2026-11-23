@@ -103,7 +103,10 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   `cast_possible_truncation`, `cast_sign_loss`, `cast_possible_wrap`) on
   library and binary code: 47 string slices all take indexes from `find`,
   `char_indices`, checked ASCII markers, or `floor_char`/`ceil_char`; the 6
-  casts are bounded date math. No change needed.
+  casts are bounded date math. `indexing_slicing` (161 sites): JSON key
+  access returns null, the rest are bounded by loop conditions, own
+  indexes, existing map keys, or non-empty checks (kill ring, Tab
+  completion). No change needed.
 
 - 2026-11-23: `cargo audit --no-fetch` with the local RustSec copy of
   2026-11-20 (1555 advisories, 280 crates): no vulnerabilities; one
