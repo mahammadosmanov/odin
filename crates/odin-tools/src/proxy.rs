@@ -167,11 +167,16 @@ pub fn allowed(host: &str, allow: &[String]) -> bool {
 
 /// Not loopback, private, link-local, or otherwise special: the ranges
 /// that Rust's unstable `is_global` excludes (std `Ipv4Addr`/`Ipv6Addr`
-/// docs, fetched 2026-11-23).
+/// docs) and those IANA's special-purpose registries mark not globally
+/// reachable (iana-ipv4-special-registry, iana-ipv6-special-registry;
+/// both fetched 2026-11-23). 192.0.0.0/24 and 2001::/23 are refused whole,
+/// with their few anycast service addresses.
 pub fn public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
-            !(v4.is_loopback()
+            !(v4.octets()[0] == 0
+                || v4.octets()[..3] == [192, 0, 0]
+                || v4.is_loopback()
                 || v4.is_private()
                 || v4.is_link_local()
                 || v4.is_unspecified()
@@ -185,20 +190,45 @@ pub fn public(ip: IpAddr) -> bool {
                 // 240.0.0.0/4, reserved.
                 || v4.octets()[0] >= 240)
         }
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+        IpAddr::V6(v6) => match embedded_v4(v6) {
             Some(v4) => public(IpAddr::V4(v4)),
             None => {
+                let s = v6.segments();
                 !(v6.is_loopback()
                     || v6.is_unspecified()
                     || v6.is_multicast()
                     || v6.is_unique_local()
                     || v6.is_unicast_link_local()
-                    // 2001:2::/48 benchmarking; 2001:db8::/32, 3fff::/20 documentation.
-                    || (v6.segments()[0] == 0x2001 && v6.segments()[1] == 2 && v6.segments()[2] == 0)
-                    || (v6.segments()[0] == 0x2001 && v6.segments()[1] == 0xdb8)
-                    || (v6.segments()[0] == 0x3fff && v6.segments()[1] < 0x1000))
+                    // 2001::/23 IETF (incl. 2001:2::/48 benchmarking);
+                    // 2001:db8::/32, 3fff::/20 documentation.
+                    || (s[0] == 0x2001 && s[1] < 0x200)
+                    || (s[0] == 0x2001 && s[1] == 0xdb8)
+                    || (s[0] == 0x3fff && s[1] < 0x1000)
+                    // 64:ff9b:1::/48 translation, 100::/64 discard, 5f00::/16 SRv6.
+                    || (s[0] == 0x64 && s[1] == 0xff9b && s[2] == 1)
+                    || (s[0] == 0x100 && s[1..4] == [0, 0, 0])
+                    || s[0] == 0x5f00)
             }
         },
+    }
+}
+
+/// The IPv4 address inside an IPv4-mapped (`::ffff:0:0/96`), NAT64
+/// (`64:ff9b::/96`), or 6to4 (`2002::/16`) address. Inference: a NAT64 or
+/// 6to4 gateway may forward to that address, so it is judged instead.
+fn embedded_v4(v6: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
+    let pair = |high: u16, low: u16| {
+        let [a, b] = high.to_be_bytes();
+        let [c, d] = low.to_be_bytes();
+        std::net::Ipv4Addr::new(a, b, c, d)
+    };
+    if let Some(v4) = v6.to_ipv4_mapped() {
+        return Some(v4);
+    }
+    match v6.segments() {
+        [0x64, 0xff9b, 0, 0, 0, 0, high, low] => Some(pair(high, low)),
+        [0x2002, high, low, ..] => Some(pair(high, low)),
+        _ => None,
     }
 }
 
@@ -226,6 +256,15 @@ mod tests {
             "2001:2::1",
             "2001:db8::1",
             "3fff:fff::1",
+            "0.1.2.3",
+            "192.0.0.9",
+            "64:ff9b::a00:1",
+            "64:ff9b:1::1",
+            "2002:7f00:1::",
+            "100::1",
+            "2001::1",
+            "2001:1ff::1",
+            "5f00::1",
         ] {
             assert!(!public(private.parse().unwrap()), "{private}");
         }
@@ -235,8 +274,13 @@ mod tests {
             "198.17.255.255",
             "198.20.0.1",
             "239.255.255.254",
-            "2001:3::1",
+            "192.0.1.1",
+            "1.0.0.1",
+            "2001:200::1",
             "3fff:1000::1",
+            "64:ff9b::808:808",
+            "2002:808:808::",
+            "100:0:0:1::1",
         ] {
             let ip: IpAddr = edge.parse().unwrap();
             assert_eq!(public(ip), !ip.is_multicast(), "{edge}");
