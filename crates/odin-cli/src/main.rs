@@ -95,6 +95,9 @@ enum Command {
         /// Only sessions whose messages contain this text (any case).
         #[arg(long)]
         search: Option<String>,
+        /// Show forks below the session they came from (Yggdrasil).
+        #[arg(long)]
+        tree: bool,
     },
 }
 
@@ -604,7 +607,11 @@ fn main() -> ExitCode {
         Some(Command::Attach(args)) => runtime.block_on(ui::attach(args, status)),
         Some(Command::Sandbox(args)) => diagnostics::sandbox_run(args),
         Some(Command::Check(args)) => diagnostics::check(*args),
-        Some(Command::Sessions { limit, search }) => sessions(limit, search.as_deref()),
+        Some(Command::Sessions {
+            limit,
+            search,
+            tree,
+        }) => sessions(limit, search.as_deref(), tree),
         Some(Command::Worktrees { prune }) => worktree::list(prune),
         Some(Command::Schema) => {
             let schema = serde_json::json!({

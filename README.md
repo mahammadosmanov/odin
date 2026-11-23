@@ -77,7 +77,8 @@ ANTHROPIC_API_KEY=... target/release/odin
   an Odin process has open shows `running`). A running session cannot be
   resumed by a second process (its log is locked); add `--fork` to
   `--resume`/`--continue` to go on in a copy with a new id instead. Forks
-  and compaction handoffs record their parent; `odin sessions` shows `from <id>`.
+  and compaction handoffs record their parent; `odin sessions` shows `from <id>`;
+  `odin sessions --tree` shows forks below their parent (Yggdrasil).
 - `odin eval evals -k 3` runs the eval tasks in `evals/` three times each
   and prints pass@1, pass@k, and pass^k (calls the model; costs money).
 - Providers: `--provider anthropic` (default when `ANTHROPIC_API_KEY` is

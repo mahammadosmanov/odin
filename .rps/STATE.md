@@ -40,7 +40,7 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   Ctrl+G external editor, Ctrl+S stash, Ctrl+Y, Ctrl+O fullscreen search,
   `/transcript`, one-time approval of env API keys (fingerprint only),
   `question` tool (waits, never auto-answers),
-  subfolder instruction files in tool results. `odin worktrees [--prune]`.
+  subfolder instruction files in tool results. `odin worktrees [--prune]`. `odin sessions --tree` (Yggdrasil).
   E2E test: request prefix byte-identical across turns (cache rule).
   Mode changes reach the model as a `<mode>` block in the next message.
   `--max-cost USD` on `exec`, `long-task run`, and `eval` (Claude Code
