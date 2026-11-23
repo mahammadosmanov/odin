@@ -31,7 +31,7 @@ impl OpenAiResponses {
     /// `base_url` ends before `/responses`, for example `https://api.openai.com/v1`.
     pub fn new(base_url: &str, api_key: Option<String>, model: impl Into<String>) -> Self {
         Self {
-            http: reqwest::Client::new(),
+            http: crate::http::client(),
             base_url: base_url.trim_end_matches('/').to_owned(),
             api_key,
             model: model.into(),

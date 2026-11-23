@@ -16,6 +16,19 @@ const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
 // ponytail: fixed value; make it configurable if slow local models need more.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
+/// The HTTP client for model APIs. It follows no redirects: reqwest drops
+/// only `Authorization`, cookies, and proxy auth on a cross-host redirect
+/// (reqwest 0.13.5 `src/redirect.rs`), so Anthropic's `x-api-key` would go
+/// along to the new host. An API endpoint has no need to redirect.
+pub(crate) fn client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        // As `reqwest::Client::new()`, which panics on the same failure;
+        // never fall back to a client that follows redirects.
+        .expect("TLS backend for the HTTP client")
+}
+
 /// Sends `body` to `url` and passes each SSE event to `on_event` until it
 /// returns `Ok(true)` (done) or the stream ends.
 pub(crate) async fn post_sse(
@@ -115,5 +128,46 @@ async fn http_error(response: reqwest::Response) -> Error {
         status,
         body,
         retry_after,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    #[tokio::test]
+    async fn model_api_redirects_are_not_followed() {
+        let elsewhere = TcpListener::bind("127.0.0.1:0").unwrap();
+        elsewhere.set_nonblocking(true).unwrap();
+        let target = elsewhere.local_addr().unwrap();
+        let api = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/messages", api.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = api.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request).unwrap();
+            let reply = format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{target}/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+        });
+        // A followed redirect hangs on `elsewhere` (it never answers).
+        let send = super::client()
+            .post(&url)
+            .header("x-api-key", "fake-key")
+            .body("{}")
+            .send();
+        let response = tokio::time::timeout(std::time::Duration::from_secs(5), send)
+            .await
+            .expect("the client followed the redirect")
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(response.status(), 307);
+        assert_eq!(
+            elsewhere.accept().map_err(|error| error.kind()).err(),
+            Some(std::io::ErrorKind::WouldBlock),
+            "the key went to the redirect target"
+        );
     }
 }

@@ -72,7 +72,7 @@ impl Anthropic {
     pub fn new(api_key: impl Into<String>, model: impl Into<String>) -> Self {
         let model = model.into();
         Self {
-            http: reqwest::Client::new(),
+            http: crate::http::client(),
             base_url: DEFAULT_BASE_URL.to_owned(),
             api_key: api_key.into(),
             max_tokens: crate::default_max_tokens(&model),
