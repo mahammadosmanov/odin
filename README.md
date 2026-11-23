@@ -219,6 +219,7 @@ and dim stay), per no-color.org.
 | Enter (after `? question`) | answer the model's question; a number picks a suggested answer. The turn waits for you with no time limit |
 | y / a / n | approve once / approve this exact action for the session / deny |
 | Ctrl+C | stop, then clear the input (Up brings it back), then quit |
+| Ctrl+D | quit when the input is empty and no turn runs |
 
 `edit` needs an exact match; when there is none, it accepts the one place
 where the lines match apart from trailing spaces and one shared extra
