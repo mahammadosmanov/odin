@@ -229,7 +229,6 @@ pub async fn ollama_models(base_url: &str) -> Result<Vec<String>, Error> {
         .collect())
 }
 
-/// Looks up a model by exact id.
 /// Dollars for `usage` on `model`, when its prices are known. Cache writes
 /// cost 1.25 × input (claude-api skill, `shared/models.md`).
 pub fn cost(model: &str, usage: &Usage) -> Option<f64> {
@@ -243,6 +242,7 @@ pub fn cost(model: &str, usage: &Usage) -> Option<f64> {
     )
 }
 
+/// Looks up a model by exact id.
 pub fn model_info(id: &str) -> Option<ModelInfo> {
     KNOWN_MODELS.iter().copied().find(|model| model.id == id)
 }
