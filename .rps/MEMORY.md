@@ -40,3 +40,9 @@
 - 2026-11-23: Compact-and-retry on HTTP 413 (OpenCode does it) rejected for now: both handoff summary and server compaction send the same oversized history, so they would fail too. The error now says to /rewind or /new. Revisit with a trimming summarizer.
 - 2026-11-23: Background shell commands (OpenCode moves timed-out commands to the background; Claude Code has background shells) not built: pi omits them on purpose (tmux instead), and no eval shows a need. Revisit if evals show long-running commands (dev servers, watchers) failing.
 - 2026-11-23 (superseded the same day: `defer` is built): Hook `defer` not built. It needs resume to keep one unfinished tool call (Odin's resume closes dangling calls) and `odin exec` to end with a deferred stop. Useful later for answering the `question` tool from outside a headless run.
+- Rejected 2026-11-23: in-session `/resume`. The guard's working folder is
+  fixed at start, so a session from another folder would be judged against
+  the wrong paths; thread setup (secret scrub, sandbox, proxy) would be
+  repeated. `odin --resume` / `--continue` cover it.
+- Deferred 2026-11-23: hook heartbeat (Claude Code 2.1.323). `Engine::hook`
+  has no event channel; add one only if slow hooks show up in real use.
