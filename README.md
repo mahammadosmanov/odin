@@ -13,8 +13,20 @@ progress, M7 started; see `docs/PLAN.md`). Local use only; nothing is published.
 cargo build --release
 ```
 
+Check the setup (no model call):
+
+```bash
+target/release/odin doctor
+```
+
+Then run it, with an API key or a local Ollama model:
+
 ```bash
 ANTHROPIC_API_KEY=... target/release/odin
+```
+
+```bash
+target/release/odin --provider ollama --model <model>
 ```
 
 - `odin` starts the terminal UI in the current directory. The first time it
