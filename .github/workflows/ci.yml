@@ -32,6 +32,9 @@ jobs:
         run: for crate in crates/*/; do cargo check -q --all-targets -p "$(basename "$crate")" || exit 1; done
       - name: Terminal UI smoke test (fake model, pseudo-terminal)
         run: cargo build -q && scripts/tui-smoke.py
+      - name: Dependency advisories (RustSec)
+        if: runner.os == 'Linux'
+        run: cargo install cargo-audit --version 0.22.2 --locked && cargo audit
       - name: Budgets (docs/PLAN.md §7)
         if: runner.os == 'macOS'
         run: scripts/check-budgets.sh
