@@ -27,9 +27,12 @@ impl Engine {
                     "tool_input": hooks::claude_tool_input(input),
                     "tool_use_id": id,
                 });
-                let mut outcome = self
-                    .hook(thread, "PreToolUse", &claude_name, hook_input)
-                    .await;
+                let mut outcome = watched(
+                    client,
+                    "PreToolUse",
+                    self.hook(thread, "PreToolUse", &claude_name, hook_input),
+                )
+                .await;
                 if let Some(updated) = outcome.updated_input.take() {
                     *input = hooks::odin_tool_input(updated);
                 }
@@ -168,8 +171,10 @@ impl Engine {
             // hooks reference); never for a Rule of Two question.
             if matches!(decision, Decision::Ask(_)) && self.hooks.is_some() && !rule_of_two {
                 let claude_name = hooks::claude_tool_name(name);
-                let outcome = self
-                    .hook(
+                let outcome = watched(
+                    client,
+                    "PermissionRequest",
+                    self.hook(
                         thread,
                         "PermissionRequest",
                         &claude_name,
@@ -177,8 +182,9 @@ impl Engine {
                             "tool_name": claude_name,
                             "tool_input": hooks::claude_tool_input(input),
                         }),
-                    )
-                    .await;
+                    ),
+                )
+                .await;
                 match (outcome.block, outcome.permission.as_deref()) {
                     (Some(message), _) => {
                         decision = Decision::Deny(format!("denied by a hook: {message}"));
@@ -200,12 +206,12 @@ impl Engine {
                     let asked = format!("ask ({reason})");
                     if self.hooks.is_some() {
                         let message = format!("Odin needs your permission to use {name}");
-                        self.hook(
+                        watched(client, "Notification", self.hook(
                             thread,
                             "Notification",
                             "permission_prompt",
                             serde_json::json!({"message": message, "notification_type": "permission_prompt"}),
-                        )
+                        ))
                         .await;
                     }
                     let request = ApprovalRequest {
@@ -434,7 +440,12 @@ impl Engine {
                         }),
                     )
                 };
-                let outcome = self.hook(thread, event, &claude_name, hook_input).await;
+                let outcome = watched(
+                    client,
+                    event,
+                    self.hook(thread, event, &claude_name, hook_input),
+                )
+                .await;
                 hook_context[index].extend(outcome.context);
                 // A failure cannot be rewritten (reference).
                 if let Some(text) = outcome.updated_output.filter(|_| event == "PostToolUse") {

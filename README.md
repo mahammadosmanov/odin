@@ -188,7 +188,8 @@ permission check again (the hook can then allow, deny, or defer again).
 Interactive sessions ignore `defer` with a notice (as Claude Code does).
 A hook can answer the model's `question` tool by allowing it with
 `updatedInput` that adds `"answer": "..."`, so a deferred question can be
-answered from outside a headless run.
+answered from outside a headless run. A hook that runs longer than 30 s shows a notice every 30 s
+(Claude Code's hook progress heartbeat).
 
 ## Terminal UI keys
 

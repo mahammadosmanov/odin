@@ -58,6 +58,36 @@ pub enum Error {
 
 /// The side of a turn that shows events and answers questions: the TUI,
 /// `odin exec`, or a protocol server.
+/// How often a running hook is reported (Claude Code 2.1.323 adds a hook
+/// progress heartbeat every 30 seconds, notes `claude_code_and_codex.md`).
+const HOOK_HEARTBEAT: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(100)
+} else {
+    std::time::Duration::from_secs(30)
+};
+
+/// Runs a hook future and tells the client every [`HOOK_HEARTBEAT`] that it
+/// is still running, so a slow hook does not look like a hang.
+pub(crate) async fn watched<C: Client, T>(
+    client: &mut C,
+    event: &str,
+    hook: impl Future<Output = T>,
+) -> T {
+    let mut hook = std::pin::pin!(hook);
+    let mut waited = std::time::Duration::ZERO;
+    loop {
+        tokio::select! {
+            out = &mut hook => return out,
+            () = tokio::time::sleep(HOOK_HEARTBEAT) => {
+                waited += HOOK_HEARTBEAT;
+                client.event(Event::Notice {
+                    message: format!("{event} hook still running ({} s)", waited.as_secs()),
+                });
+            }
+        }
+    }
+}
+
 pub trait Client: Send {
     fn event(&mut self, event: Event);
     /// Answers a permission question; the turn waits for it.
@@ -561,14 +591,17 @@ impl Engine {
         };
         let mut start_context = String::new();
         if let Some(source) = thread.session_start.take() {
-            let start = self
-                .hook(
+            let start = watched(
+                client,
+                "SessionStart",
+                self.hook(
                     thread,
                     "SessionStart",
                     source,
                     serde_json::json!({"source": source}),
-                )
-                .await;
+                ),
+            )
+            .await;
             for context in start.context {
                 start_context.push_str(&format!("\n<hook_context>\n{context}\n</hook_context>"));
             }
@@ -587,14 +620,17 @@ impl Engine {
         } else {
             format!("{}\n\n{input}", start_context.trim_start())
         };
-        let submit = self
-            .hook(
+        let submit = watched(
+            client,
+            "UserPromptSubmit",
+            self.hook(
                 thread,
                 "UserPromptSubmit",
                 "",
                 serde_json::json!({"prompt": input}),
-            )
-            .await;
+            ),
+        )
+        .await;
         if let Some(reason) = submit.block {
             client.event(Event::Error {
                 message: format!("A hook blocked this message: {reason}"),
@@ -698,7 +734,11 @@ impl Engine {
                         "stop_hook_active": stop_hooks > 0,
                         "last_assistant_message": last_text,
                     });
-                    if let Some(reason) = self.hook(thread, "Stop", "", input).await.block {
+                    if let Some(reason) =
+                        watched(client, "Stop", self.hook(thread, "Stop", "", input))
+                            .await
+                            .block
+                    {
                         stop_hooks += 1;
                         items += 1;
                         let text = format!("[Stop hook] {reason}");

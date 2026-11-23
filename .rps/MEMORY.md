@@ -44,8 +44,9 @@
   fixed at start, so a session from another folder would be judged against
   the wrong paths; thread setup (secret scrub, sandbox, proxy) would be
   repeated. `odin --resume` / `--continue` cover it.
-- Deferred 2026-11-23: hook heartbeat (Claude Code 2.1.323). `Engine::hook`
-  has no event channel; add one only if slow hooks show up in real use.
+- 2026-11-24 (superseded the deferral above): hook heartbeat built as a
+  wrapper (`watched`) at every hook call that has a client: a notice every
+  30 s while the hook runs. `SessionEnd` (no client) is not watched.
 - 2026-11-23: Known limit, accepted: in `full` mode a shell command run
   outside the sandbox (`outside_sandbox: true`, or `--sandbox off`) can read
   credential stores without asking. A text check on the command line is

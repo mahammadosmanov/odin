@@ -1871,3 +1871,34 @@ async fn a_hook_can_answer_a_question_through_updated_input() {
         vec![("q1".into(), "The user answered: blue".into(), false)]
     );
 }
+
+#[tokio::test]
+async fn a_slow_hook_reports_that_it_is_still_running() {
+    let s = setup();
+    let hooks: hooks::Hooks = serde_json::from_value(json!({"hooks": {
+        "PreToolUse": [{"matcher": "Read", "hooks": [{"type": "command", "command": "sleep 0.35"}]}]
+    }}))
+    .unwrap();
+    std::fs::write(s.cwd.join("a.txt"), "x\n").unwrap();
+    let engine = engine(
+        vec![
+            calls(&[("c1", "read", json!({"path": "a.txt"}))]),
+            Response::text("ok"),
+        ],
+        &s.cwd,
+        Mode::Full,
+        &[],
+    )
+    .with_hooks(hooks);
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    let mut client = Recorder::default();
+    run(&engine, &mut thread, "go", &mut client).await.unwrap();
+    let notices = client
+        .events
+        .iter()
+        .filter(|event| matches!(event, Event::Notice { message } if message.starts_with("PreToolUse hook still running")))
+        .count();
+    // 100 ms beats in tests (30 s in real runs) over a hook of at least
+    // 350 ms; a loaded machine may add more, never fewer.
+    assert!(notices >= 2, "{notices} notices");
+}
