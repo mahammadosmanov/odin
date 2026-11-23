@@ -302,7 +302,7 @@ blocks can be retried outside it, which always asks. `odin sandbox -- CMD`
 runs a command in that same sandbox, to see what it allows. Sandboxed
 commands cannot read credential stores in your home folder (`~/.ssh`,
 `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`,
-and similar); a command that needs them must run outside the sandbox, which asks. `--sandbox off`
+Claude Code's and Codex's login files, Odin's own session logs, and similar); a command that needs them must run outside the sandbox, which asks. `--sandbox off`
 turns this off. Linux: `--sandbox on` uses bubblewrap (`/usr/bin/bwrap`):
 no network, read-only root, private `/tmp`, writable working directory
 except `.git` and the agent folders. It has not been tested on Linux yet, so

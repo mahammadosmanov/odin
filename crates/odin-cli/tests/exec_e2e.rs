@@ -1631,11 +1631,18 @@ fn sandboxed_commands_cannot_read_credential_stores() {
     std::fs::create_dir(home.path().join(".ssh")).unwrap();
     std::fs::write(home.path().join(".ssh/id_test"), "FAKE-PRIVATE-KEY").unwrap();
     std::fs::write(home.path().join("notes.txt"), "ordinary").unwrap();
+    let sessions = home.path().join(".local/share/odin/sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::write(sessions.join("old.jsonl"), "FAKE-OLD-SESSION").unwrap();
+    std::fs::create_dir(home.path().join(".codex")).unwrap();
+    std::fs::write(home.path().join(".codex/auth.json"), "FAKE-CODEX-TOKEN").unwrap();
     let work = home.path().join("work");
     std::fs::create_dir(&work).unwrap();
     let run = |script: &str| {
         odin()
             .env("HOME", home.path())
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("CODEX_HOME")
             .args(["sandbox", "-C"])
             .arg(&work)
             .args(["sh", "-c", script])
@@ -1645,6 +1652,16 @@ fn sandboxed_commands_cannot_read_credential_stores() {
     let output = run("cat ~/.ssh/id_test");
     assert!(!output.status.success());
     assert!(!String::from_utf8_lossy(&output.stdout).contains("FAKE-PRIVATE-KEY"));
+    for (file, text) in [
+        ("~/.local/share/odin/sessions/old.jsonl", "FAKE-OLD-SESSION"),
+        ("~/.codex/auth.json", "FAKE-CODEX-TOKEN"),
+    ] {
+        let output = run(&format!("cat {file}"));
+        assert!(
+            !String::from_utf8_lossy(&output.stdout).contains(text),
+            "{file}"
+        );
+    }
     let output = run("cat ~/notes.txt");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "ordinary");
 }

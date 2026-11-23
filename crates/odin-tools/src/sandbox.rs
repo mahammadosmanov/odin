@@ -49,16 +49,30 @@ const SECRET_PATHS: &[&str] = &[
     ".npmrc",
     ".pypirc",
     "Library/Keychains",
+    // Claude Code on Linux: "credentials are stored in
+    // `~/.claude/.credentials.json`" (code.claude.com/docs/en/iam).
+    ".claude/.credentials.json",
+    // Codex: `auth.json` under `CODEX_HOME`, default `~/.codex`
+    // (learn.chatgpt.com/docs/auth, from a summary of the page).
+    ".codex/auth.json",
 ];
 
 /// The credential stores that exist on this machine, resolved.
 fn secret_paths() -> Vec<PathBuf> {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-        return Vec::new();
-    };
-    SECRET_PATHS
-        .iter()
-        .filter_map(|name| home.join(name).canonicalize().ok())
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    // Odin's own session logs hold earlier conversations and tool output
+    // (Odin's choice). Spill files stay readable: the model may grep them.
+    let data = var("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|home| home.join(".local/share")))
+        .map(|dir| dir.join("odin/sessions"));
+    let codex = var("CODEX_HOME").map(|dir| PathBuf::from(dir).join("auth.json"));
+    home.iter()
+        .flat_map(|home| SECRET_PATHS.iter().map(move |name| home.join(name)))
+        .chain(data)
+        .chain(codex)
+        .filter_map(|path| path.canonicalize().ok())
         .collect()
 }
 
