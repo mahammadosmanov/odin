@@ -62,7 +62,7 @@ def scenario(server, key, extra, editor=None):
             # A fake editor: appends to what Odin wrote, after a pause.
             script = os.path.join(data, "fake-editor")
             with open(script, "w") as f:
-                f.write('#!/bin/sh\ncp "$1" "$0.seen"\nsleep 1\nprintf "%s+edited\\n" "$(cat "$1")" > "$1"\n')
+                f.write('#!/bin/sh\ncp "$1" "$0.seen"\nsleep 1\nprintf "%s+edited\\n" "$(cat "$1")" > "$1"\ntouch "$0.done"\n')
             os.chmod(script, 0o700)
             env["EDITOR"] = script
         pid, fd = pty.fork()
@@ -94,6 +94,15 @@ def scenario(server, key, extra, editor=None):
         def text():
             return re.sub(rb"\x1b\[[0-9;?<>]*[a-zA-Z]", b"", bytes(output)).decode(errors="replace")
 
+        def wait_exit(seconds=10):
+            end = time.time() + seconds
+            while time.time() < end:
+                done, _ = os.waitpid(pid, os.WNOHANG)
+                if done:
+                    return done
+                pump(0.1)
+            return 0
+
         def pump_until(done, seconds=10):
             # Waits for a condition instead of a fixed time, so a loaded
             # machine (right after a build) does not fail the check.
@@ -115,7 +124,7 @@ def scenario(server, key, extra, editor=None):
             pump(0.3)
             pump(1.5)
             os.write(fd, b"X\r")
-            pump(2)
+            pump_until(lambda: BODIES and "draft+editedX" in BODIES[0])
             sent = BODIES[0] if BODIES else ""
             checks = {"env key approval asked and saved": asked and approved,
                       "editor text sent": "draft+editedX" in sent}
@@ -123,26 +132,30 @@ def scenario(server, key, extra, editor=None):
                 print(text()[-600:], sent[-300:])
             os.write(fd, b"\x03" if not BODIES else b"y")
             pump(2)
+            for mark in (".seen", ".done"):
+                if os.path.exists(script + mark):
+                    os.remove(script + mark)
             os.write(fd, b"/transcript\r")
-            pump(2)
+            pump_until(lambda: os.path.exists(script + ".done"))
+            pump(0.3)
             seen = open(script + ".seen").read() if os.path.exists(script + ".seen") else ""
             checks["/transcript opens the transcript"] = "draft+editedX" in seen and "\x1b" not in seen
             if not checks["/transcript opens the transcript"]:
                 print(repr(seen[-400:]), repr(text()[-400:]))
             os.write(fd, b"/quit\r")
-            pump(1)
-            quit_pid, _ = os.waitpid(pid, os.WNOHANG)
+            quit_pid = wait_exit()
             checks["quit on /quit"] = quit_pid != 0
             if not quit_pid:
                 os.kill(pid, signal.SIGKILL)
             return checks
         os.write(fd, b"make the file\r")
-        pump(2)
+        pump_until(lambda: "touch approved-file" in text())
+        pump(0.3)
         checks = {"env key approval asked and saved": asked and approved,
                   "approval shown": "touch approved-file" in text(),
                   "nothing ran before the answer": not os.path.exists(os.path.join(work, "approved-file"))}
         os.write(fd, key)
-        pump(2)
+        pump_until(lambda: "FINAL-ANSWER-SHOWN" in text())
         exists = os.path.exists(os.path.join(work, "approved-file"))
         if key == b"y":
             checks["ran after y"] = exists
@@ -151,8 +164,7 @@ def scenario(server, key, extra, editor=None):
             checks["model told it was denied"] = len(BODIES) > 1 and '"is_error":true' in BODIES[1]
         checks["final answer shown"] = "FINAL-ANSWER-SHOWN" in text()
         os.write(fd, b"/quit\r")
-        pump(1)
-        quit_pid, _ = os.waitpid(pid, os.WNOHANG)
+        quit_pid = wait_exit()
         checks["quit on /quit"] = quit_pid != 0
         if not quit_pid:
             os.kill(pid, signal.SIGKILL)
