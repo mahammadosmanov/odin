@@ -79,7 +79,7 @@ ANTHROPIC_API_KEY=... target/release/odin
   `--resume`/`--continue` to go on in a copy with a new id instead. Forks
   and compaction handoffs record their parent; `odin sessions` shows `from <id>`;
   `odin sessions --tree` shows forks below their parent (Yggdrasil); `--limit N`
-  (default 20) and `--search TEXT` filter the list.
+  (default 20) sets how many are listed.
 - `odin eval evals -k 3` runs the eval tasks in `evals/` three times each
   and prints pass@1, pass@k, and pass^k (calls the model; costs money).
   `--trials N` is the long form of `-k`; `--bash-only` is a control run
