@@ -799,6 +799,116 @@ fn acp_agent_serves_several_sessions() {
     assert!(child.wait().unwrap().success());
 }
 
+/// Broken JSON-RPC from an editor never stops the agent: each bad line is
+/// skipped or answered with an error, and a valid request still works.
+#[test]
+fn acp_agent_survives_malformed_input() {
+    let work = tempfile::tempdir().unwrap();
+    let mut child = odin()
+        .args([
+            "acp",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            "http://127.0.0.1:9",
+            "--no-log",
+        ])
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .env("XDG_DATA_HOME", work.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for line in [
+        "not json",
+        "{",
+        "[]",
+        "null",
+        "42",
+        "\"text\"",
+        "{}",
+        r#"{"jsonrpc": "2.0"}"#,
+        r#"{"jsonrpc": "2.0", "id": 10, "method": 7}"#,
+        r#"{"jsonrpc": "2.0", "id": 11, "method": "no/such"}"#,
+        r#"{"jsonrpc": "2.0", "id": 12, "method": "session/new"}"#,
+        r#"{"jsonrpc": "2.0", "id": 13, "method": "session/new", "params": {"cwd": 5}}"#,
+        r#"{"jsonrpc": "2.0", "id": 14, "method": "session/prompt", "params": {"sessionId": [], "prompt": "x"}}"#,
+        r#"{"jsonrpc": "2.0", "id": {"a": 1}, "method": "initialize"}"#,
+        r#"{"jsonrpc": "2.0", "id": 15, "method": "session/cancel", "params": null}"#,
+        r#"{"jsonrpc": "2.0", "result": {}, "id": 99}"#,
+        "\u{1F600}\u{200B}",
+    ] {
+        writeln!(stdin, "{line}").unwrap();
+    }
+    // Not UTF-8 at all.
+    stdin.write_all(b"\xff\xfe{\"id\": 2}\r\n").unwrap();
+    writeln!(
+        stdin,
+        "{}",
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}})
+    )
+    .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let answer = loop {
+        let Some(Ok(line)) = lines.next() else {
+            panic!("the agent stopped before answering");
+        };
+        let message: serde_json::Value = serde_json::from_str(&line).unwrap();
+        if message["id"] == 1 {
+            break message;
+        }
+    };
+    assert_eq!(answer["result"]["protocolVersion"], 1, "{answer}");
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}
+
+/// `odin serve` answers bad lines (including invalid UTF-8) with an error
+/// event and keeps the session.
+#[test]
+fn serve_survives_malformed_ops() {
+    let work = tempfile::tempdir().unwrap();
+    let mut child = odin()
+        .args([
+            "serve",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            "http://127.0.0.1:9",
+            "--no-log",
+            "-C",
+        ])
+        .arg(work.path())
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin
+        .write_all(b"not json\n\xff\xfe\n{\"op\": 5}\n{}\n")
+        .unwrap();
+    writeln!(stdin, r#"{{"op": "set_mode", "mode": "read-only"}}"#).unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut errors = 0;
+    loop {
+        let Some(Ok(line)) = lines.next() else {
+            panic!("the session ended early ({errors} errors seen)");
+        };
+        let event: serde_json::Value = serde_json::from_str(&line).unwrap();
+        if event["event"] == "error" {
+            errors += 1;
+        }
+        if event["event"] == "mode_changed" && event["mode"] == "read-only" {
+            break;
+        }
+    }
+    assert_eq!(errors, 4);
+    drop(stdin);
+    let _ = child.wait();
+}
+
 #[test]
 fn worktree_runs_keep_the_checkout_untouched() {
     let repo = tempfile::tempdir().unwrap();

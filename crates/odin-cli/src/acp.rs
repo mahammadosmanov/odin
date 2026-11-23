@@ -24,7 +24,7 @@ use crate::{Common, Setup, thread_maker};
 
 const PROTOCOL_VERSION: u64 = 1;
 
-type Lines = tokio::io::Lines<tokio::io::BufReader<tokio::io::Stdin>>;
+type Lines = tokio::io::Split<tokio::io::BufReader<tokio::io::Stdin>>;
 type Out = mpsc::UnboundedSender<Value>;
 
 /// The bridge's view of one session.
@@ -67,7 +67,7 @@ pub async fn run(common: Common) -> Result<ExitCode, String> {
 }
 
 async fn bridge(common: Common, out: Out) {
-    let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+    let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).split(b'\n');
     // Events of every session, tagged with its id.
     let (events_tx, mut events) = mpsc::unbounded_channel::<(String, Event)>();
     let mut servers = FuturesUnordered::new();
@@ -243,7 +243,7 @@ async fn run_session(
 /// The next JSON message on stdin; `None` at the end.
 async fn next(lines: &mut Lines) -> Option<Value> {
     loop {
-        let line = lines.next_line().await.ok()??;
+        let line = crate::lossy_line(lines.next_segment().await.ok()??);
         if line.trim().is_empty() {
             continue;
         }

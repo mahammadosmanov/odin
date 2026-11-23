@@ -181,10 +181,12 @@ async fn unix_client(stream: tokio::net::UnixStream, hub: Hub) {
             return;
         }
     }
-    let mut lines = tokio::io::BufReader::new(read).lines();
+    // `split` is cancel safe (tokio docs), as `select!` needs; bad UTF-8
+    // becomes a bad-op error instead of ending the client.
+    let mut lines = tokio::io::BufReader::new(read).split(b'\n');
     loop {
         let out = tokio::select! {
-            line = lines.next_line() => match line {
+            line = lines.next_segment() => match line.map(|line| line.map(crate::lossy_line)) {
                 Ok(Some(line)) if line.trim().is_empty() => continue,
                 Ok(Some(line)) => match hub.op(&line) { Some(error) => error, None => continue },
                 _ => return,

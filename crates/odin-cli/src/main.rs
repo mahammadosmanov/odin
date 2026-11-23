@@ -675,8 +675,9 @@ async fn serve_stdio(common: Common) -> Result<ExitCode, String> {
     let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
     let errors = events_tx.clone();
     let read = async move {
-        let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
+        let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).split(b'\n');
+        while let Ok(Some(line)) = lines.next_segment().await {
+            let line = lossy_line(line);
             if line.trim().is_empty() {
                 continue;
             }
@@ -838,6 +839,17 @@ fn load_hooks(
         .flatten()
         .collect();
     Ok((hooks.merge(project), warnings))
+}
+
+/// One input line as text: invalid UTF-8 becomes U+FFFD (so the line is
+/// rejected as a bad message instead of ending the reader), and a CR from
+/// CRLF is dropped.
+pub(crate) fn lossy_line(bytes: Vec<u8>) -> String {
+    let mut line = String::from_utf8_lossy(&bytes).into_owned();
+    if line.ends_with('\r') {
+        line.pop();
+    }
+    line
 }
 
 /// A session's log file from its id or path.
