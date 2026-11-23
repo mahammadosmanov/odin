@@ -2362,3 +2362,55 @@ fn a_missing_model_error_says_how_to_get_it() {
     assert!(!output.status.success());
     assert!(all.contains("ollama pull nope-model"), "{all}");
 }
+
+/// A refused key (401) and a server that is not running get hints.
+#[test]
+fn auth_and_connect_errors_say_what_to_check() {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut request = [0u8; 8192];
+            let _ = stream.read(&mut request).unwrap();
+            let body = r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#;
+            let reply = format!(
+                "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+        }
+    });
+    let work = tempfile::tempdir().unwrap();
+    let run = |base: &str| {
+        let output = odin()
+            .args([
+                "exec",
+                "--provider",
+                "anthropic",
+                "--base-url",
+                base,
+                "--no-log",
+                "-C",
+            ])
+            .arg(work.path())
+            .arg("hi")
+            .env("ANTHROPIC_API_KEY", "fake-key")
+            .output()
+            .unwrap();
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    };
+    let refused = run(&url);
+    assert!(refused.contains("refused the API key"), "{refused}");
+    // Odin retries a failed connection twice first (about 3 s).
+    let closed = run("http://127.0.0.1:9");
+    assert!(
+        closed.contains("Could not connect to the provider"),
+        "{closed}"
+    );
+}

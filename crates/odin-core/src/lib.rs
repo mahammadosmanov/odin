@@ -543,6 +543,23 @@ impl Engine {
                         "\nThe provider does not have the model `{model}`. With Ollama: `ollama pull {model}`; `odin doctor --provider ollama --model {model}` lists the pulled models."
                     ));
                 }
+                // 401 `authentication_error`: "Invalid or missing API key"
+                // (claude-api skill, error codes).
+                if matches!(
+                    error,
+                    Error::Provider(odin_llm::Error::Http { status: 401, .. })
+                ) {
+                    message.push_str(
+                        "\nThe provider refused the API key. Check the key variable (ANTHROPIC_API_KEY or OPENAI_API_KEY) or the provider's login.",
+                    );
+                }
+                if let Error::Provider(odin_llm::Error::Network(network)) = error
+                    && network.is_connect()
+                {
+                    message.push_str(
+                        "\nCould not connect to the provider. Is the server running and the URL right? (Ollama: `ollama serve`.)",
+                    );
+                }
                 client.event(Event::Error { message });
                 StopReason::Error
             }
