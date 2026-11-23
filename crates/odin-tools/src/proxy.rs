@@ -165,7 +165,9 @@ pub fn allowed(host: &str, allow: &[String]) -> bool {
             .any(|domain| host == domain || host.ends_with(&format!(".{domain}")))
 }
 
-/// Not loopback, private, link-local, or otherwise special.
+/// Not loopback, private, link-local, or otherwise special: the ranges
+/// that Rust's unstable `is_global` excludes (std `Ipv4Addr`/`Ipv6Addr`
+/// docs, fetched 2026-11-23).
 pub fn public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
@@ -177,7 +179,11 @@ pub fn public(ip: IpAddr) -> bool {
                 || v4.is_multicast()
                 || v4.is_documentation()
                 // 100.64.0.0/10, carrier-grade NAT.
-                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64))
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64)
+                // 198.18.0.0/15, benchmarking.
+                || (v4.octets()[0] == 198 && (v4.octets()[1] & 0xfe) == 18)
+                // 240.0.0.0/4, reserved.
+                || v4.octets()[0] >= 240)
         }
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
             Some(v4) => public(IpAddr::V4(v4)),
@@ -186,7 +192,11 @@ pub fn public(ip: IpAddr) -> bool {
                     || v6.is_unspecified()
                     || v6.is_multicast()
                     || v6.is_unique_local()
-                    || v6.is_unicast_link_local())
+                    || v6.is_unicast_link_local()
+                    // 2001:2::/48 benchmarking; 2001:db8::/32, 3fff::/20 documentation.
+                    || (v6.segments()[0] == 0x2001 && v6.segments()[1] == 2 && v6.segments()[2] == 0)
+                    || (v6.segments()[0] == 0x2001 && v6.segments()[1] == 0xdb8)
+                    || (v6.segments()[0] == 0x3fff && v6.segments()[1] < 0x1000))
             }
         },
     }
@@ -210,10 +220,27 @@ mod tests {
             "::1",
             "fd00::1",
             "::ffff:10.0.0.1",
+            "198.18.0.1",
+            "198.19.255.255",
+            "240.0.0.1",
+            "2001:2::1",
+            "2001:db8::1",
+            "3fff:fff::1",
         ] {
             assert!(!public(private.parse().unwrap()), "{private}");
         }
         assert!(public("93.184.216.34".parse().unwrap()));
+        // Just outside the new ranges.
+        for edge in [
+            "198.17.255.255",
+            "198.20.0.1",
+            "239.255.255.254",
+            "2001:3::1",
+            "3fff:1000::1",
+        ] {
+            let ip: IpAddr = edge.parse().unwrap();
+            assert_eq!(public(ip), !ip.is_multicast(), "{edge}");
+        }
     }
 
     #[tokio::test]
