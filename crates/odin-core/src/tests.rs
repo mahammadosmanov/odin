@@ -1967,3 +1967,75 @@ async fn hook_scripts_get_the_documented_input_fields() {
         assert_eq!(value["hook_event_name"], event);
     }
 }
+
+/// The same check for SessionStart, PermissionRequest, Notification, and
+/// PostToolUseFailure (a bash call that asks, then a read that fails).
+#[tokio::test]
+async fn more_hook_events_get_the_documented_input_fields() {
+    let s = setup();
+    let out = s.cwd.join("hook-input");
+    std::fs::create_dir(&out).unwrap();
+    let save = |event: &str| json!([{"hooks": [{"type": "command", "command": format!("cat > '{}/{event}.json'", out.display())}]}]);
+    let hooks: hooks::Hooks = serde_json::from_value(json!({"hooks": {
+        "SessionStart": save("SessionStart"),
+        "PermissionRequest": save("PermissionRequest"),
+        "Notification": save("Notification"),
+        "PostToolUseFailure": save("PostToolUseFailure"),
+    }}))
+    .unwrap();
+    let engine = engine(
+        vec![
+            calls(&[
+                ("c1", "bash", json!({"command": "echo hi"})),
+                ("c2", "read", json!({"path": "missing.txt"})),
+            ]),
+            Response::text("done"),
+        ],
+        &s.cwd,
+        Mode::Ask,
+        &[],
+    )
+    .with_hooks(hooks);
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    let mut client = Recorder {
+        allow: true,
+        ..Recorder::default()
+    };
+    run(&engine, &mut thread, "go", &mut client).await.unwrap();
+    let common = [
+        "cwd",
+        "hook_event_name",
+        "permission_mode",
+        "session_id",
+        "transcript_path",
+    ];
+    for (event, own) in [
+        ("SessionStart", &["source"][..]),
+        ("PermissionRequest", &["tool_input", "tool_name"]),
+        ("Notification", &["message", "notification_type"]),
+        (
+            "PostToolUseFailure",
+            &[
+                "error",
+                "is_interrupt",
+                "tool_input",
+                "tool_name",
+                "tool_use_id",
+            ],
+        ),
+    ] {
+        let text = std::fs::read_to_string(out.join(format!("{event}.json")))
+            .unwrap_or_else(|_| panic!("{event} hook did not run"));
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut keys: Vec<&str> = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        let mut want: Vec<&str> = common.iter().chain(own).copied().collect();
+        want.sort_unstable();
+        assert_eq!(keys, want, "{event}");
+    }
+}
