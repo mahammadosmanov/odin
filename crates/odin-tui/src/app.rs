@@ -14,8 +14,11 @@ use crate::style::{ACCENT, BOLD, CODE, DIM, ERROR, ITALIC, OK, RESET, WARN};
 /// What the UI shows before the first turn.
 #[derive(Debug, Clone)]
 pub struct Config {
+    /// The model id, for the header and footer.
     pub model: String,
+    /// The approval mode at start; empty when not known yet.
     pub mode: String,
+    /// The working directory as shown (`~/` for home).
     pub cwd: String,
     /// Context window of the model in tokens, when known.
     pub context_window: Option<u64>,
@@ -33,6 +36,7 @@ pub struct Config {
     pub fullscreen: bool,
     /// Status line command (gets session JSON on stdin) and its left padding.
     pub status_command: Option<String>,
+    /// Spaces before each status line row.
     pub status_padding: usize,
     /// Re-run the status line command this often, besides on changes.
     pub status_refresh: Option<std::time::Duration>,

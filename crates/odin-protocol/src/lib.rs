@@ -8,6 +8,8 @@
 //!
 //! Serde only: no I/O and no logic, so every crate can depend on it.
 
+#![warn(missing_docs)]
+
 use serde::{Deserialize, Serialize};
 
 /// Who wrote a message.

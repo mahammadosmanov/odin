@@ -8,6 +8,8 @@
 //! tool runs. Tools only enforce correctness rules, such as "read a file
 //! before you change it".
 
+#![warn(missing_docs)]
+
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
@@ -42,6 +44,7 @@ const BASH_TIMEOUT_MAX_MS: u64 = 600_000;
 /// Per-thread state that tools share.
 #[derive(Debug)]
 pub struct Context {
+    /// The working directory; relative paths start here.
     pub cwd: PathBuf,
     /// Long outputs are saved here (created on demand).
     pub spill_dir: PathBuf,
@@ -128,6 +131,7 @@ struct Stamp {
 }
 
 impl Context {
+    /// A context for `cwd` that saves long output under `spill_dir`.
     pub fn new(cwd: PathBuf, spill_dir: PathBuf) -> Self {
         Self {
             cwd,
@@ -255,11 +259,14 @@ fn stamp(path: &Path) -> Option<Stamp> {
 /// The result of one tool call, as the model will see it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Output {
+    /// The text the model gets.
     pub content: String,
+    /// The call failed.
     pub is_error: bool,
 }
 
 impl Output {
+    /// A successful result.
     pub fn ok(content: impl Into<String>) -> Self {
         Self {
             content: content.into(),
@@ -267,6 +274,7 @@ impl Output {
         }
     }
 
+    /// A failed result.
     pub fn error(content: impl Into<String>) -> Self {
         Self {
             content: content.into(),
@@ -278,19 +286,30 @@ impl Output {
 /// The built-in tools.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tool {
+    /// Reads a text file (binary files are refused).
     Read,
+    /// Creates or replaces a file.
     Write,
+    /// Replaces text in a file.
     Edit,
+    /// Runs a shell command.
     Bash,
+    /// Searches file contents.
     Grep,
+    /// Finds files by name pattern.
     Glob,
+    /// Lists or loads an installed skill.
     Skill,
+    /// Checks a step list; the client shows it.
     Plan,
+    /// Applies a V4A patch (OpenAI models).
     ApplyPatch,
+    /// Changes lines by their `N#tag` (opt-in).
     HashlineEdit,
 }
 
 impl Tool {
+    /// Every built-in tool.
     pub const ALL: [Tool; 10] = [
         Tool::Read,
         Tool::Write,
@@ -304,10 +323,12 @@ impl Tool {
         Tool::HashlineEdit,
     ];
 
+    /// The tool with this name, if it is built in.
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|tool| tool.name() == name)
     }
 
+    /// The name the model calls it by.
     pub fn name(self) -> &'static str {
         match self {
             Tool::Read => "read",
@@ -331,6 +352,7 @@ impl Tool {
         )
     }
 
+    /// Its definition for the model.
     pub fn spec(self) -> ToolSpec {
         let (description, schema) = match self {
             Tool::Read => (

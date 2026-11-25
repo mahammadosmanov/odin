@@ -13,7 +13,9 @@ use crate::Output;
 /// One installed skill.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skill {
+    /// The `name` from its frontmatter.
     pub name: String,
+    /// The `description` from its frontmatter.
     pub description: String,
     /// The skill's directory (holds `SKILL.md` and its resources).
     pub dir: PathBuf,

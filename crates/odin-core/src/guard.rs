@@ -29,6 +29,7 @@ pub enum Mode {
 }
 
 impl Mode {
+    /// A mode by name (`plan` is another name for `read-only`).
     pub fn parse(name: &str) -> Option<Self> {
         match name {
             "read-only" | "plan" => Some(Self::ReadOnly),
@@ -39,6 +40,7 @@ impl Mode {
         }
     }
 
+    /// The mode's name, as `parse` takes it.
     pub fn name(self) -> &'static str {
         match self {
             Self::ReadOnly => "read-only",
@@ -49,11 +51,14 @@ impl Mode {
     }
 }
 
+/// What the guard says about one tool call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
+    /// Run it.
     Allow,
     /// Needs a human decision; the text says why.
     Ask(String),
+    /// Do not run it; the text says why.
     Deny(String),
 }
 
@@ -174,8 +179,11 @@ enum Subject {
     Invalid,
 }
 
+/// The permission check every tool call goes through: deny rules first,
+/// then fixed checks, allow rules, and the mode.
 #[derive(Debug, Clone)]
 pub struct Guard {
+    /// The approval mode.
     pub mode: Mode,
     /// Shell commands run in the OS sandbox, so in `ask` and `accept-edits`
     /// they run without asking unless they opt out of it.
@@ -186,6 +194,8 @@ pub struct Guard {
 }
 
 impl Guard {
+    /// A guard for `workspace` (canonical path) with these rules; the
+    /// sandbox starts off.
     pub fn new(workspace: PathBuf, mode: Mode, allow: Vec<Rule>, deny: Vec<Rule>) -> Self {
         Self {
             mode,
@@ -211,6 +221,7 @@ impl Guard {
         });
     }
 
+    /// The decision for one call of `tool` with its raw JSON input.
     pub fn check(&self, tool: Tool, input: &str) -> Decision {
         // A patch is judged file by file, as edit (or write for new files);
         // the strictest answer wins.

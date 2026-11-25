@@ -12,6 +12,8 @@ const INSTRUCTIONS_LIMIT: usize = 32 * 1024;
 /// Per directory, the first existing name wins.
 const FILE_NAMES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 
+/// The block that starts a thread's first message: environment facts,
+/// instruction files, and the skill index.
 pub fn preamble(cwd: &Path) -> String {
     let mut out = format!(
         "<environment>\nWorking directory: {}\nPlatform: {} ({})\nShell: bash\nDate: {} (UTC)\nGit repository: {}\n</environment>",

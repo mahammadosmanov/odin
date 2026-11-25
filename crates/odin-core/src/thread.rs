@@ -5,10 +5,15 @@ use super::*;
 /// One conversation: its messages, tool state, and log.
 #[derive(Debug)]
 pub struct Thread {
+    /// The session id (also its log's file name).
     pub id: String,
+    /// The working directory; tools and the guard use it.
     pub cwd: PathBuf,
+    /// The conversation, oldest first.
     pub messages: Vec<Message>,
+    /// Tokens of all model calls so far.
     pub usage: Usage,
+    /// Turns finished so far.
     pub turns: u64,
     pub(crate) tools: Arc<odin_tools::Context>,
     pub(crate) log: Option<SessionLog>,
@@ -287,6 +292,7 @@ impl Thread {
         }
     }
 
+    /// The session log, unless logging is off.
     pub fn log_path(&self) -> Option<&Path> {
         self.log.as_ref().map(SessionLog::path)
     }

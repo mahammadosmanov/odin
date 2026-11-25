@@ -4,6 +4,8 @@
 //! [`Response`] plus live [`StreamEvent`]s, so the agent loop never sees
 //! provider-specific wire formats.
 
+#![warn(missing_docs)]
+
 mod anthropic;
 mod http;
 mod openai_chat;

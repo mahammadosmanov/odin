@@ -7,6 +7,8 @@
 //! `render`). `Config::fullscreen` uses the alternate screen instead,
 //! with the transcript in a scrollable viewport (PgUp/PgDn).
 
+#![warn(missing_docs)]
+
 mod app;
 mod editor;
 mod render;
@@ -58,6 +60,7 @@ impl Renderer {
 /// What the session left behind.
 #[derive(Debug, Clone)]
 pub struct Exit {
+    /// The session that was open at the end.
     pub thread_id: String,
 }
 

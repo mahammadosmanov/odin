@@ -21,6 +21,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+/// Command hooks by event, in Claude Code's `hooks.json` format.
 #[derive(Debug, Default, Deserialize)]
 pub struct Hooks {
     #[serde(default)]
@@ -155,6 +156,7 @@ impl Hooks {
         self
     }
 
+    /// No event has a hook.
     pub fn is_empty(&self) -> bool {
         self.hooks.values().all(Vec::is_empty)
     }

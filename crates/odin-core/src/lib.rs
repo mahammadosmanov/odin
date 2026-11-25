@@ -5,6 +5,8 @@
 //! append its message, run the tools it asked for, append all results in one
 //! message, repeat until the model stops asking for tools.
 
+#![warn(missing_docs)]
+
 mod changes;
 mod context;
 pub mod guard;
@@ -46,13 +48,17 @@ pub(crate) const MAX_STOP_HOOK_ROUNDS: usize = 3;
 /// Default limit of model calls in one turn.
 pub const DEFAULT_MAX_ROUNDS: usize = 100;
 
+/// Why a turn or session operation failed.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// The model call failed.
     #[error(transparent)]
     Provider(#[from] odin_llm::Error),
     #[error("session log: {0}")]
+    /// The session log could not be read or written.
     Log(#[from] std::io::Error),
     #[error("{0}")]
+    /// The session cannot do this now.
     Session(String),
 }
 
@@ -135,6 +141,7 @@ pub(crate) async fn watched<C: Client, T>(
 /// The side of a turn that shows events and answers questions: the TUI,
 /// `odin exec`, or a protocol server.
 pub trait Client: Send {
+    /// Shows one event.
     fn event(&mut self, event: Event);
     /// Answers a permission question; the turn waits for it.
     fn approve(&mut self, request: &ApprovalRequest) -> impl Future<Output = Answer> + Send;
@@ -172,6 +179,7 @@ pub struct Engine {
     mcp_allowed: Mutex<std::collections::HashSet<String>>,
     system: String,
     tool_specs: Vec<ToolSpec>,
+    /// Model calls per turn before the turn stops (`RoundLimit`).
     pub max_rounds: usize,
     /// The model `/mimir` consults for a second opinion.
     oracle: Option<Provider>,
@@ -182,6 +190,7 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// An engine with the built-in tools for this provider and guard.
     pub fn new(provider: Provider, guard: Guard) -> Self {
         // apply_patch is for models trained on its format (OpenAI's); others
         // edit with edit and write (notes `harness_engineering_principles.md` §3.4).
@@ -266,6 +275,7 @@ impl Engine {
         self
     }
 
+    /// The model `/mimir` asks for a second opinion.
     pub fn with_oracle(mut self, oracle: Provider) -> Self {
         self.oracle = Some(oracle);
         self
@@ -281,9 +291,6 @@ impl Engine {
         self
     }
 
-    /// The control setup for evals: bash is the only tool (the
-    /// mini-swe-agent baseline in `docs/PLAN.md`), so a run shows what the
-    /// other tools add.
     /// Hashline edits instead of `edit` (the thread's `read` must tag lines:
     /// `Thread::set_hashline`).
     pub fn with_hashline(mut self) -> Self {
@@ -293,6 +300,9 @@ impl Engine {
         self
     }
 
+    /// The control setup for evals: bash is the only tool (the
+    /// mini-swe-agent baseline in `docs/PLAN.md`), so a run shows what the
+    /// other tools add.
     pub fn bash_only(mut self) -> Self {
         self.tool_specs.retain(|spec| spec.name == "bash");
         let tools = "- Explore with read, grep, and glob. Prefer them to shell equivalents.\n- Change existing files with edit (read the file first). Use write for new files or full rewrites.\n";
@@ -385,10 +395,12 @@ impl Engine {
         }
     }
 
+    /// The model provider.
     pub fn provider(&self) -> &Provider {
         &self.provider
     }
 
+    /// The approval mode now.
     pub fn mode(&self) -> Mode {
         self.guard().mode
     }

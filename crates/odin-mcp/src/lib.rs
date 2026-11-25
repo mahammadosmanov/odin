@@ -12,6 +12,8 @@
 //! A server with `"sandbox": true` runs in the same macOS Seatbelt sandbox
 //! as bash: no network, writes only to the workspace and temp dirs.
 
+#![warn(missing_docs)]
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -52,6 +54,7 @@ struct ServerConfig {
 pub struct McpTool {
     /// `mcp__<server>__<tool>`.
     pub name: String,
+    /// The definition the model sees, under that name.
     pub spec: ToolSpec,
     /// The server says the tool only reads (an untrusted hint from a server
     /// the user configured). False when the server's tool list changed.
@@ -78,7 +81,9 @@ impl std::fmt::Debug for Mcp {
 
 /// What starting the servers produced: the client and one line per problem.
 pub struct Started {
+    /// The client for the servers that started.
     pub mcp: Arc<Mcp>,
+    /// One line per server that failed or changed its tools.
     pub problems: Vec<String>,
 }
 
@@ -386,10 +391,12 @@ fn valid_name(name: &str) -> bool {
 }
 
 impl Mcp {
+    /// Every tool of every connected server.
     pub fn tools(&self) -> &[McpTool] {
         &self.tools
     }
 
+    /// The tool with this `mcp__server__tool` name.
     pub fn tool(&self, name: &str) -> Option<&McpTool> {
         self.tools.iter().find(|tool| tool.name == name)
     }

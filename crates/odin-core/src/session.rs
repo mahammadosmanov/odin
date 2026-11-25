@@ -11,44 +11,64 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use odin_protocol::{Message, StopReason, Usage};
 use serde::{Deserialize, Serialize};
 
+/// The log format version written in each header.
 pub const FORMAT_VERSION: u32 = 1;
 
+/// One line of a session log (JSON, tagged by `type`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Entry {
+    /// The first line of every log.
     Header {
+        /// [`FORMAT_VERSION`] when written.
         version: u32,
+        /// The session id.
         thread: String,
+        /// The working directory.
         cwd: PathBuf,
+        /// The model id at the start.
         model: String,
+        /// Unix seconds.
         created: u64,
         /// The session this one was forked or handed off from.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent: Option<String>,
     },
+    /// A message added to the conversation.
     Message {
+        /// The message.
         message: Message,
     },
+    /// A turn ended.
     Turn {
+        /// The turn number in this session, from 1.
         turn: u64,
+        /// Why it ended.
         stop: StopReason,
+        /// Tokens of its model calls.
         usage: Usage,
     },
     /// The conversation was cut back to its first `messages` messages.
     Rewind {
+        /// How many messages remain.
         messages: usize,
     },
     /// The audit record of one tool call's permission decision, with the
     /// input that was checked (a hook may have rewritten it).
     Decision {
+        /// The tool call.
         call_id: String,
+        /// The tool name.
         tool: String,
+        /// The input that was checked.
         input: String,
+        /// `allow`, `deny: …`, `ask (…): <answer>`, or `unknown tool`.
         decision: String,
     },
 }
 
 #[derive(Debug)]
+/// An open log file, locked while open, appended to line by line.
 pub struct SessionLog {
     file: File,
     path: PathBuf,
@@ -99,12 +119,14 @@ impl SessionLog {
         })
     }
 
+    /// Writes one entry as a JSON line.
     pub fn append(&mut self, entry: &Entry) -> std::io::Result<()> {
         let mut line = serde_json::to_vec(entry)?;
         line.push(b'\n');
         self.file.write_all(&line)
     }
 
+    /// The log file.
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -140,6 +162,7 @@ fn xdg_dir(variable: &str, fallback: &str) -> PathBuf {
         .join("odin")
 }
 
+/// Seconds since the Unix epoch (0 if the clock is before it).
 pub fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
