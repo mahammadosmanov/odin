@@ -431,4 +431,77 @@ mod tests {
         assert!(copy.file_stem().unwrap().to_str().unwrap().len() > 1);
         assert_eq!(SessionLog::read(&path).unwrap().len(), 2);
     }
+
+    /// A log of every entry kind in format version 1. Old logs must stay
+    /// readable for `--resume`: each line parses and writes back byte for
+    /// byte. A new entry kind fails to compile in `covered` until it gets a
+    /// line (`ODIN_BLESS=1` rewrites the file from `sample` after a
+    /// deliberate change).
+    #[test]
+    fn version_1_logs_stay_readable() {
+        fn covered(entry: &Entry) {
+            match entry {
+                Entry::Header { .. }
+                | Entry::Message { .. }
+                | Entry::Turn { .. }
+                | Entry::Rewind { .. }
+                | Entry::Decision { .. } => {}
+            }
+        }
+        let sample = [
+            Entry::Header {
+                version: 1,
+                thread: "20261125-080000-abcd".into(),
+                cwd: "/work".into(),
+                model: "claude-opus-5-5".into(),
+                created: 1_795_000_000,
+                parent: Some("20261124-080000-0123".into()),
+            },
+            Entry::Message {
+                message: Message::user_text("hi"),
+            },
+            Entry::Turn {
+                turn: 1,
+                stop: StopReason::ToolDeferred,
+                usage: Usage {
+                    input_tokens: 1,
+                    output_tokens: 2,
+                    cache_read_tokens: 3,
+                    cache_write_tokens: 4,
+                },
+            },
+            Entry::Rewind { messages: 0 },
+            Entry::Decision {
+                call_id: "c1".into(),
+                tool: "bash".into(),
+                input: r#"{"command":"ls"}"#.into(),
+                decision: "ask (runs a shell command): allow_once".into(),
+            },
+        ];
+        sample.iter().for_each(covered);
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/session_v1.jsonl");
+        if std::env::var_os("ODIN_BLESS").is_some() {
+            let text: String = sample
+                .iter()
+                .map(|entry| serde_json::to_string(entry).unwrap() + "\n")
+                .collect();
+            std::fs::write(path, text).unwrap();
+        }
+        let golden = include_str!("session_v1.jsonl");
+        let parsed: Vec<Entry> = golden
+            .lines()
+            .map(|line| serde_json::from_str(line).expect(line))
+            .collect();
+        assert_eq!(parsed, sample);
+        for (line, entry) in golden.lines().zip(&parsed) {
+            assert_eq!(serde_json::to_string(entry).unwrap(), line);
+        }
+        // Headers from before forks had no `parent`.
+        let old =
+            r#"{"type":"header","version":1,"thread":"t","cwd":"/w","model":"m","created":1}"#;
+        assert!(matches!(
+            serde_json::from_str(old),
+            Ok(Entry::Header { parent: None, .. })
+        ));
+    }
 }

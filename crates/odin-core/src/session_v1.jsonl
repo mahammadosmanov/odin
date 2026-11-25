@@ -1,0 +1,5 @@
+{"type":"header","version":1,"thread":"20261125-080000-abcd","cwd":"/work","model":"claude-opus-5-5","created":1795000000,"parent":"20261124-080000-0123"}
+{"type":"message","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}
+{"type":"turn","turn":1,"stop":"tool_deferred","usage":{"input_tokens":1,"output_tokens":2,"cache_read_tokens":3,"cache_write_tokens":4}}
+{"type":"rewind","messages":0}
+{"type":"decision","call_id":"c1","tool":"bash","input":"{\"command\":\"ls\"}","decision":"ask (runs a shell command): allow_once"}
