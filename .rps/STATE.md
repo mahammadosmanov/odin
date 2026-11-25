@@ -81,6 +81,11 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   it); protocol docs feed `odin schema` (103 descriptions). Doctor checks
   Ollama models and unknown Claude ids; error hints for 401, connect,
   missing model; model table: Fable 5.2, Haiku 5.5, Sonnet 5.5 cache fix.
+  Compatibility tests (2026-11-25): golden wire format of every event and
+  op (`odin-protocol/src/wire_format.jsonl`), golden v1 session log
+  (`odin-core/src/session_v1.jsonl`; `ODIN_BLESS=1` rewrites both after a
+  deliberate change), stdin fields of all 13 hook events, and every
+  status line field.
 - MCP stdio servers inherit only a safe variable list (Hermes, Gemini CLI);
   `env`, `url` and header values expand `${VAR}` / `${VAR:-default}` (Claude Code forms).
 - M5: Agent Skills (index + `skill` tool), handoff compaction (`/compact`,
