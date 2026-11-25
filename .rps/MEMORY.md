@@ -52,3 +52,8 @@
   credential stores without asking. A text check on the command line is
   easy to defeat (`cat ~/.s*h/id`), so none was added; `full` means the user
   accepts every action. File tools and sandboxed commands are covered.
+- 2026-11-25: Haiku 5.5's two price tiers (prompts over 100,000 tokens cost
+  5x, per request) are not modeled: Odin sums usage and prices it once
+  (footer, `--max-cost`, eval, `odin sessions`), and logs store usage per
+  turn, not per call. The table uses the higher tier, so costs are never
+  under-counted. Doing it right means a cost per call in events and logs.
