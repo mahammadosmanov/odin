@@ -1902,3 +1902,68 @@ async fn a_slow_hook_reports_that_it_is_still_running() {
     // 350 ms; a loaded machine may add more, never fewer.
     assert!(notices >= 2, "{notices} notices");
 }
+
+/// The fields a hook script reads on stdin: user scripts depend on them, so
+/// a rename fails here. Names as in Claude Code's hooks reference
+/// (code.claude.com/docs/en/hooks, read 2026-11-25: the common fields and
+/// PostToolUse verbatim, the others from a summary); Odin sends a subset
+/// (no `duration_ms`, `prompt_id`, `effort`, …).
+#[tokio::test]
+async fn hook_scripts_get_the_documented_input_fields() {
+    let s = setup();
+    let out = s.cwd.join("hook-input");
+    std::fs::create_dir(&out).unwrap();
+    let save = |event: &str| json!([{"hooks": [{"type": "command", "command": format!("cat > '{}/{event}.json'", out.display())}]}]);
+    let hooks: hooks::Hooks = serde_json::from_value(json!({"hooks": {
+        "UserPromptSubmit": save("UserPromptSubmit"),
+        "PreToolUse": save("PreToolUse"),
+        "PostToolUse": save("PostToolUse"),
+        "Stop": save("Stop"),
+    }}))
+    .unwrap();
+    std::fs::write(s.cwd.join("a.txt"), "x\n").unwrap();
+    let engine = engine(
+        vec![
+            calls(&[("c1", "read", json!({"path": "a.txt"}))]),
+            Response::text("done"),
+        ],
+        &s.cwd,
+        Mode::Full,
+        &[],
+    )
+    .with_hooks(hooks);
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    run(&engine, &mut thread, "go", &mut Recorder::default())
+        .await
+        .unwrap();
+    let common = [
+        "cwd",
+        "hook_event_name",
+        "permission_mode",
+        "session_id",
+        "transcript_path",
+    ];
+    for (event, own) in [
+        ("UserPromptSubmit", &["prompt"][..]),
+        ("PreToolUse", &["tool_input", "tool_name", "tool_use_id"]),
+        (
+            "PostToolUse",
+            &["tool_input", "tool_name", "tool_response", "tool_use_id"],
+        ),
+        ("Stop", &["last_assistant_message", "stop_hook_active"]),
+    ] {
+        let text = std::fs::read_to_string(out.join(format!("{event}.json"))).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut keys: Vec<&str> = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        let mut want: Vec<&str> = common.iter().chain(own).copied().collect();
+        want.sort_unstable();
+        assert_eq!(keys, want, "{event}");
+        assert_eq!(value["hook_event_name"], event);
+    }
+}
