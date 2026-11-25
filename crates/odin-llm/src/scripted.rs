@@ -8,6 +8,8 @@ use odin_protocol::{Message, Part, Role, StopReason, Usage};
 
 use crate::{Error, Request, Response, StreamEvent};
 
+/// A provider that returns fixed responses in order and records each
+/// request's messages (tests, `--replay`).
 #[derive(Debug, Default)]
 pub struct Scripted {
     responses: Mutex<VecDeque<Response>>,
@@ -15,6 +17,7 @@ pub struct Scripted {
 }
 
 impl Scripted {
+    /// A provider that answers with `responses`, one per call.
     pub fn new(responses: impl IntoIterator<Item = Response>) -> Self {
         Self {
             responses: Mutex::new(responses.into_iter().collect()),

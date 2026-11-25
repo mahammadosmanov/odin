@@ -23,47 +23,72 @@ pub use scripted::Scripted;
 /// One model call: everything the provider needs, borrowed from the thread.
 #[derive(Debug, Clone, Copy)]
 pub struct Request<'a> {
+    /// The system prompt.
     pub system: &'a str,
+    /// The conversation, oldest first.
     pub messages: &'a [Message],
+    /// The tools the model may call.
     pub tools: &'a [ToolSpec],
 }
 
 /// The finished assistant message of one model call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Response {
+    /// The assistant message: text, reasoning, and tool calls.
     pub message: Message,
+    /// Why the call ended.
     pub stop: StopReason,
+    /// The call's token counts.
     pub usage: Usage,
 }
 
 /// Live output while a model call streams.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamEvent {
+    /// More answer text.
     Text(String),
+    /// More readable reasoning.
     Reasoning(String),
     /// A tool call started; its input arrives with the final [`Response`].
     ToolCall {
+        /// The call id.
         id: String,
+        /// The tool name.
         name: String,
     },
 }
 
+/// Why a model call failed.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// The provider answered with an HTTP error status.
     #[error("HTTP {status}: {body}")]
     Http {
+        /// The status code.
         status: u16,
+        /// The response body.
         body: String,
+        /// The provider's `retry-after`, when it sent one.
         retry_after: Option<Duration>,
     },
+    /// An `error` event inside the stream.
     #[error("provider error ({kind}): {message}")]
-    Api { kind: String, message: String },
+    Api {
+        /// The provider's error type, such as `overloaded_error`.
+        kind: String,
+        /// The provider's message.
+        message: String,
+    },
+    /// The request could not be sent or the connection failed.
     #[error("network error: {0}")]
     Network(#[from] reqwest::Error),
+    /// The stream went silent for this long.
     #[error("no data from the provider for {0:?}")]
     Idle(Duration),
+    /// Stream data Odin could not read.
     #[error("unexpected stream data: {0}")]
     Decode(String),
+    /// A setup problem, such as a scripted provider with no answers left.
     #[error("{0}")]
     Config(String),
 }
@@ -90,9 +115,13 @@ impl Error {
 /// providers is small and known, and this keeps calls simple and static.
 #[derive(Debug)]
 pub enum Provider {
+    /// Anthropic's Messages API.
     Anthropic(Anthropic),
+    /// OpenAI Chat Completions, or any compatible API (Ollama, for one).
     OpenAiChat(OpenAiChat),
+    /// OpenAI's Responses API.
     OpenAiResponses(OpenAiResponses),
+    /// Fixed answers, for tests and `--replay`.
     Scripted(Scripted),
 }
 
@@ -122,6 +151,7 @@ impl Provider {
         }
     }
 
+    /// The model id requests go to.
     pub fn model(&self) -> &str {
         match self {
             Self::Anthropic(provider) => provider.model(),
@@ -135,7 +165,9 @@ impl Provider {
 /// What Odin knows about a model. Unknown models get conservative defaults.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ModelInfo {
+    /// The model id.
     pub id: &'static str,
+    /// Tokens of context the model takes.
     pub context_window: u64,
     /// Largest `max_tokens` the model accepts, when known.
     pub max_output: Option<u32>,
@@ -149,8 +181,11 @@ pub struct ModelInfo {
 /// `input` (claude-api skill, `shared/prompt-caching.md`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Price {
+    /// Per million uncached input tokens.
     pub input: f64,
+    /// Per million output tokens.
     pub output: f64,
+    /// Per million input tokens read from the cache.
     pub cache_read: f64,
 }
 

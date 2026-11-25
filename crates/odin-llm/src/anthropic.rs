@@ -23,6 +23,7 @@ pub(crate) const FAMILY: &str = "anthropic";
 const API_VERSION: &str = "2023-06-01";
 const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 
+/// A client for Anthropic's Messages API (streaming).
 #[derive(Debug, Clone)]
 pub struct Anthropic {
     http: reqwest::Client,
@@ -69,6 +70,7 @@ pub fn is_compaction(json: &str) -> bool {
 const MAX_RESUMES: usize = 5;
 
 impl Anthropic {
+    /// A client for `model` with this API key, at the default base URL.
     pub fn new(api_key: impl Into<String>, model: impl Into<String>) -> Self {
         let model = model.into();
         Self {
@@ -104,6 +106,7 @@ impl Anthropic {
         self
     }
 
+    /// Sends requests to another base URL (a proxy or a test server).
     pub fn with_base_url(mut self, base_url: &str) -> Self {
         self.base_url = base_url.trim_end_matches('/').to_owned();
         self
@@ -116,6 +119,7 @@ impl Anthropic {
         self
     }
 
+    /// The model id.
     pub fn model(&self) -> &str {
         &self.model
     }

@@ -39,6 +39,7 @@ pub struct SseParser {
 const BOM: &[u8] = b"\xEF\xBB\xBF";
 
 impl SseParser {
+    /// A parser with no buffered input.
     pub fn new() -> Self {
         Self::default()
     }

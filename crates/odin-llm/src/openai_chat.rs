@@ -16,6 +16,7 @@ use crate::{Error, Request, Response, StreamEvent, http};
 
 pub(crate) const FAMILY: &str = "openai-chat";
 
+/// A client for OpenAI Chat Completions and compatible APIs (streaming).
 #[derive(Debug, Clone)]
 pub struct OpenAiChat {
     http: reqwest::Client,
@@ -38,11 +39,13 @@ impl OpenAiChat {
         }
     }
 
+    /// Sets `max_tokens`; with `None` the field is not sent.
     pub fn with_max_tokens(mut self, max_tokens: Option<u32>) -> Self {
         self.max_tokens = max_tokens;
         self
     }
 
+    /// The model id.
     pub fn model(&self) -> &str {
         &self.model
     }

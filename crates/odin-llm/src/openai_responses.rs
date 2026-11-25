@@ -18,6 +18,7 @@ pub(crate) const FAMILY: &str = "openai-responses";
 /// Odin's wrapper type for a window from `/responses/compact`.
 pub(crate) const WINDOW: &str = "odin_compacted_window";
 
+/// A client for OpenAI's Responses API (streaming, stateless).
 #[derive(Debug, Clone)]
 pub struct OpenAiResponses {
     http: reqwest::Client,
@@ -45,6 +46,7 @@ impl OpenAiResponses {
         self
     }
 
+    /// The model id.
     pub fn model(&self) -> &str {
         &self.model
     }
