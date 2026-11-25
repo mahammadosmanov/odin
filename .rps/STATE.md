@@ -76,6 +76,11 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   `updatedToolOutput` capped like tool output; hook heartbeat notice every
   30 s; `openai-responses` sends attached images; `odin attach` header
   claims no mode or sandbox.
+  2026-11-25: every public item in the six library crates is documented
+  and `#![warn(missing_docs)]` is on (CI's clippy `-D warnings` enforces
+  it); protocol docs feed `odin schema` (103 descriptions). Doctor checks
+  Ollama models and unknown Claude ids; error hints for 401, connect,
+  missing model; model table: Fable 5.2, Haiku 5.5, Sonnet 5.5 cache fix.
 - MCP stdio servers inherit only a safe variable list (Hermes, Gemini CLI);
   `env`, `url` and header values expand `${VAR}` / `${VAR:-default}` (Claude Code forms).
 - M5: Agent Skills (index + `skill` tool), handoff compaction (`/compact`,
