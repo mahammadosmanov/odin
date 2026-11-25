@@ -354,6 +354,19 @@ async fn resume_restores_history_and_closes_dangling_calls() {
     assert_eq!(last.text(), "two", "no second preamble");
 }
 
+#[test]
+fn resume_refuses_a_session_whose_folder_is_gone() {
+    let s = setup();
+    let project = s.cwd.join("gone");
+    std::fs::create_dir(&project).unwrap();
+    let thread = Thread::new(project.clone(), "test", Some(&s.cwd.join("data"))).unwrap();
+    let path = thread.log_path().unwrap().to_owned();
+    drop(thread);
+    std::fs::remove_dir(&project).unwrap();
+    let error = Thread::resume(path, None).err().unwrap().to_string();
+    assert!(error.contains("no longer exists"), "{error}");
+}
+
 /// Drives `serve` like a UI: `script` gets the op sender and the event
 /// receiver; the server stops when `script` returns.
 async fn serve_with<F>(engine: &Engine, thread: Thread, script: impl FnOnce(Ops, Events) -> F)

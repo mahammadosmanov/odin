@@ -136,6 +136,13 @@ impl Thread {
                 session::FORMAT_VERSION
             )));
         }
+        // Tools would fail one by one with "No such file"; say it once.
+        if !cwd.is_dir() {
+            return Err(Error::Session(format!(
+                "the session's folder {} no longer exists",
+                cwd.display()
+            )));
+        }
         let mut thread = Self {
             tools: Arc::new(tool_context(cwd.clone(), spill_dir(data_dir, &id))),
             id,
