@@ -600,4 +600,166 @@ mod tests {
         assert_eq!(message.text(), "ab");
         assert_eq!(message.tool_calls().count(), 1);
     }
+
+    /// Every event and op, serialized: the exact wire format clients rely
+    /// on. A renamed field or tag fails here; a new variant fails to compile
+    /// in `covered` until it gets a line.
+    #[test]
+    fn wire_format_of_every_event_and_op() {
+        fn covered(event: &Event) {
+            match event {
+                Event::ThreadStarted { .. }
+                | Event::TurnStarted { .. }
+                | Event::ItemStarted { .. }
+                | Event::ItemDelta { .. }
+                | Event::ItemCompleted { .. }
+                | Event::TurnCompleted { .. }
+                | Event::Usage { .. }
+                | Event::SubagentUsage { .. }
+                | Event::Unqueued { .. }
+                | Event::ModeChanged { .. }
+                | Event::Notice { .. }
+                | Event::ApprovalRequested { .. }
+                | Event::Question { .. }
+                | Event::Error { .. } => {}
+            }
+        }
+        fn op_covered(op: &Op) {
+            match op {
+                Op::Send { .. }
+                | Op::Queue { .. }
+                | Op::Interrupt
+                | Op::Approve { .. }
+                | Op::Answer { .. }
+                | Op::SetMode { .. }
+                | Op::NewThread
+                | Op::Compact
+                | Op::Undo
+                | Op::Shell { .. }
+                | Op::Consult { .. }
+                | Op::Aside { .. }
+                | Op::Context
+                | Op::Unqueue
+                | Op::Export { .. }
+                | Op::Rewind => {}
+            }
+        }
+        let usage = Usage {
+            input_tokens: 1,
+            output_tokens: 2,
+            cache_read_tokens: 3,
+            cache_write_tokens: 4,
+        };
+        let call = Item::ToolCall {
+            name: "bash".into(),
+            subject: "ls".into(),
+            input: "{}".into(),
+            output: Some("a".into()),
+            is_error: true,
+        };
+        let events = [
+            Event::ThreadStarted {
+                thread_id: "t".into(),
+                items: vec![Item::UserMessage { text: "hi".into() }],
+            },
+            Event::TurnStarted {
+                turn_id: "1".into(),
+            },
+            Event::ItemStarted {
+                item_id: "i".into(),
+                item: Item::Reasoning { text: "r".into() },
+            },
+            Event::ItemDelta {
+                item_id: "i".into(),
+                delta: "d".into(),
+            },
+            Event::ItemCompleted {
+                item_id: "i".into(),
+                item: call,
+            },
+            Event::TurnCompleted {
+                turn_id: "1".into(),
+                stop: StopReason::EndTurn,
+                usage,
+            },
+            Event::Usage { usage },
+            Event::SubagentUsage { usage },
+            Event::Unqueued { text: "u".into() },
+            Event::ModeChanged { mode: "ask".into() },
+            Event::Notice {
+                message: "n".into(),
+            },
+            Event::ApprovalRequested {
+                request: ApprovalRequest {
+                    call_id: "c".into(),
+                    tool: "bash".into(),
+                    subject: "ls".into(),
+                    input: "{}".into(),
+                    reason: "why".into(),
+                },
+            },
+            Event::Question {
+                call_id: "q".into(),
+                question: "?".into(),
+                options: vec!["a".into()],
+            },
+            Event::Error {
+                message: "e".into(),
+            },
+        ];
+        let ops = [
+            Op::Send { text: "s".into() },
+            Op::Queue { text: "q".into() },
+            Op::Interrupt,
+            Op::Approve {
+                call_id: "c".into(),
+                answer: Answer::AllowSession,
+            },
+            Op::Answer {
+                call_id: "q".into(),
+                text: None,
+            },
+            Op::SetMode {
+                mode: "full".into(),
+            },
+            Op::NewThread,
+            Op::Compact,
+            Op::Undo,
+            Op::Shell {
+                command: "ls".into(),
+            },
+            Op::Consult {
+                question: "?".into(),
+            },
+            Op::Aside {
+                question: "?".into(),
+            },
+            Op::Context,
+            Op::Unqueue,
+            Op::Export {
+                path: "x.txt".into(),
+            },
+            Op::Rewind,
+        ];
+        events.iter().for_each(covered);
+        ops.iter().for_each(op_covered);
+        let lines: Vec<String> = events
+            .iter()
+            .map(|event| serde_json::to_string(event).unwrap())
+            .chain(ops.iter().map(|op| serde_json::to_string(op).unwrap()))
+            .collect();
+        let actual = lines.join("\n") + "\n";
+        // `ODIN_BLESS=1 cargo test -p odin-protocol` rewrites the file after
+        // a deliberate protocol change; review its diff.
+        if std::env::var_os("ODIN_BLESS").is_some() {
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/wire_format.jsonl");
+            std::fs::write(path, &actual).unwrap();
+        }
+        let expected = include_str!("wire_format.jsonl");
+        assert_eq!(
+            lines.join("\n") + "\n",
+            expected,
+            "wire format changed: update clients, then wire_format.jsonl"
+        );
+    }
 }
