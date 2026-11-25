@@ -1,6 +1,6 @@
 # Current project state
 
-Updated: 2026-11-24
+Updated: 2026-11-25
 RPS protocol: `.rps/PROTOCOL.md` (starter 0.1.0)
 Stage: implementation (M0, M1 done; M2 inline UI usable; M3, M4, M5 started)
 Profile: P1 (provisional: personal tool, one owner, no external users)
@@ -102,6 +102,12 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   odin-tools, odin-core, odin-mcp, odin-tui, odin-cli.
 
 ## Verification evidence
+
+- 2026-11-25, commit 2c52ed8: `cargo check` and `cargo clippy -D warnings`
+  for `odin-tools` (sandbox and bwrap code) and `cargo check` for
+  `odin-protocol` pass with `--target x86_64-unknown-linux-gnu`. Other
+  crates still need a Linux C cross-compiler for `aws-lc-sys` (not
+  installed; CI on Linux covers them once pushed).
 
 - 2026-11-24, commit b23dcc7: 244 tests (new: seeded random-input
   no-panic tests for patch, skills, rules, guard, SSE, hashline and patch
