@@ -193,6 +193,8 @@ async fn grep_and_glob_respect_gitignore() {
 
     let out = run(Tool::Glob, json!({"pattern": "**/*.rs"}), &ctx).await;
     assert_eq!(out.content, "src/lib.rs");
+    let out = run(Tool::Glob, json!({"pattern": "*.rs"}), &ctx).await;
+    assert!(out.content.ends_with("try **/*.rs"), "{}", out.content);
 }
 
 #[tokio::test]

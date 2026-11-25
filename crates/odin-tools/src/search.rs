@@ -132,6 +132,10 @@ pub(crate) async fn glob(input: GlobInput, ctx: &Context) -> Output {
         out
     });
     match task.await {
+        Ok(lines) if lines.is_empty() && !input.pattern.contains('/') => Output::ok(format!(
+            "No files found. Patterns match from the search folder; try **/{}",
+            input.pattern
+        )),
         Ok(lines) if lines.is_empty() => Output::ok("No files found."),
         Ok(lines) => Output::ok(lines.join("\n")),
         Err(error) => Output::error(format!("Search failed: {error}")),
