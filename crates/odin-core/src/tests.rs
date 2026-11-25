@@ -2039,3 +2039,83 @@ async fn more_hook_events_get_the_documented_input_fields() {
         assert_eq!(keys, want, "{event}");
     }
 }
+
+/// And for the subagent, compaction, and session-end events: a turn with a
+/// raven, then `/compact`, then the client hangs up.
+#[tokio::test]
+async fn lifecycle_hook_events_get_the_documented_input_fields() {
+    use odin_protocol::Op;
+    let s = setup();
+    let out = s.cwd.join("hook-input");
+    std::fs::create_dir(&out).unwrap();
+    let save = |event: &str| json!([{"hooks": [{"type": "command", "command": format!("cat > '{}/{event}.json'", out.display())}]}]);
+    let hooks: hooks::Hooks = serde_json::from_value(json!({"hooks": {
+        "SubagentStart": save("SubagentStart"),
+        "SubagentStop": save("SubagentStop"),
+        "PreCompact": save("PreCompact"),
+        "PostCompact": save("PostCompact"),
+        "SessionEnd": save("SessionEnd"),
+    }}))
+    .unwrap();
+    let engine = engine(
+        vec![
+            calls(&[("c1", "raven", json!({"task": "Look."}))]),
+            Response::text("Nothing found."),
+            Response::text("done"),
+            Response::text("SUMMARY: x"),
+        ],
+        &s.cwd,
+        Mode::Full,
+        &[],
+    )
+    .with_hooks(hooks);
+    let thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    serve_with(&engine, thread, |ops, mut events| async move {
+        ops.send(Op::Send { text: "go".into() }).unwrap();
+        until(&mut events, turn_end).await;
+        ops.send(Op::Compact).unwrap();
+        until(&mut events, |event| {
+            matches!(event, Event::ThreadStarted { .. })
+        })
+        .await;
+        drop(ops);
+        while events.recv().await.is_some() {}
+    })
+    .await;
+    let common = [
+        "cwd",
+        "hook_event_name",
+        "permission_mode",
+        "session_id",
+        "transcript_path",
+    ];
+    for (event, own) in [
+        ("SubagentStart", &["agent_id", "agent_type"][..]),
+        (
+            "SubagentStop",
+            &[
+                "agent_id",
+                "agent_type",
+                "last_assistant_message",
+                "stop_hook_active",
+            ],
+        ),
+        ("PreCompact", &["custom_instructions", "trigger"]),
+        ("PostCompact", &["compact_summary", "trigger"]),
+        ("SessionEnd", &["reason"]),
+    ] {
+        let text = std::fs::read_to_string(out.join(format!("{event}.json")))
+            .unwrap_or_else(|_| panic!("{event} hook did not run"));
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut keys: Vec<&str> = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        let mut want: Vec<&str> = common.iter().chain(own).copied().collect();
+        want.sort_unstable();
+        assert_eq!(keys, want, "{event}");
+    }
+}
