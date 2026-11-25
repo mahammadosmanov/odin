@@ -552,6 +552,24 @@ fn status_line_gets_claude_style_json_and_shows_its_rows() {
     assert_eq!(input["context_window"]["used_percentage"], 10);
     assert_eq!(input["context_window"]["remaining_percentage"], 90);
     assert_eq!(input["cost"]["total_cost_usd"], 0.42);
+    // Every field a status line script may read (Claude Code's names, plus
+    // `odin`); a rename fails here.
+    let keys = |value: &serde_json::Value| {
+        let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys.join(",")
+    };
+    assert_eq!(
+        keys(&input),
+        "context_window,cost,cwd,model,odin,session_id,transcript_path,version,workspace"
+    );
+    assert_eq!(keys(&input["model"]), "display_name,id");
+    assert_eq!(keys(&input["workspace"]), "current_dir,project_dir");
+    assert_eq!(
+        keys(&input["context_window"]),
+        "context_window_size,remaining_percentage,total_input_tokens,total_output_tokens,used_percentage"
+    );
+    assert_eq!(keys(&input["odin"]), "mode");
     app.status = vec!["main · 3 files".into()];
     let frame = app.frame();
     let rows: Vec<String> = frame.lines.iter().map(|line| plain(line)).collect();
