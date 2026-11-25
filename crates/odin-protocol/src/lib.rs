@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
+    /// The person, and tool results (providers take them as user content).
     User,
+    /// The model.
     Assistant,
 }
 
@@ -23,11 +25,14 @@ pub enum Role {
 /// history check both depend on byte-identical history).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
+    /// Who wrote it.
     pub role: Role,
+    /// The parts, in order.
     pub content: Vec<Part>,
 }
 
 impl Message {
+    /// A user message with one text part.
     pub fn user_text(text: impl Into<String>) -> Self {
         Self {
             role: Role::User,
@@ -58,8 +63,11 @@ impl Message {
 /// Borrowed view of a [`Part::ToolCall`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolCall<'a> {
+    /// The call id; its result carries the same id.
     pub id: &'a str,
+    /// The tool name.
     pub name: &'a str,
+    /// Raw JSON input, as the model wrote it.
     pub input: &'a str,
 }
 
@@ -67,33 +75,46 @@ pub struct ToolCall<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Part {
+    /// Plain text.
     Text {
+        /// The text.
         text: String,
     },
     /// Model reasoning. `text` is the readable summary (may be empty).
     /// `replay` holds the provider's exact block; it is sent back only to the
     /// provider that produced it.
     Reasoning {
+        /// Readable summary (may be empty).
         text: String,
+        /// The provider's exact block, for replay to that provider.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         replay: Option<Opaque>,
     },
     /// A tool call. `input` is the raw JSON text exactly as the model produced
     /// it, so history replays byte for byte.
     ToolCall {
+        /// The call id; its result carries the same id.
         id: String,
+        /// The tool name.
         name: String,
+        /// Raw JSON input, as the model wrote it.
         input: String,
     },
+    /// The result of a tool call.
     ToolResult {
+        /// The id of the call it answers.
         call_id: String,
+        /// The result text.
         content: String,
+        /// The call failed or was refused.
         #[serde(default, skip_serializing_if = "is_false")]
         is_error: bool,
     },
     /// An image the user attached: base64 data of a JPEG, PNG, GIF, or WebP.
     Image {
+        /// `image/jpeg`, `image/png`, `image/gif`, or `image/webp`.
         media_type: String,
+        /// Base64 of the image bytes.
         data: String,
     },
     /// A provider block Odin does not interpret (for example a redacted
@@ -104,7 +125,9 @@ pub enum Part {
 /// Exact provider JSON for a block, tagged with the provider that produced it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Opaque {
+    /// The provider family that produced it.
     pub provider: String,
+    /// The block's JSON, byte for byte.
     pub json: String,
 }
 
@@ -115,8 +138,11 @@ fn is_false(value: &bool) -> bool {
 /// A tool definition as the model sees it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolSpec {
+    /// The name the model calls it by.
     pub name: String,
+    /// What it does, for the model.
     pub description: String,
+    /// JSON Schema of its input.
     pub input_schema: serde_json::Value,
 }
 
@@ -125,9 +151,13 @@ pub struct ToolSpec {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Usage {
+    /// Input tokens not read from or written to the cache.
     pub input_tokens: u64,
+    /// Output tokens, reasoning included.
     pub output_tokens: u64,
+    /// Input tokens read from the prompt cache.
     pub cache_read_tokens: u64,
+    /// Input tokens written to the prompt cache.
     pub cache_write_tokens: u64,
 }
 
@@ -171,22 +201,33 @@ pub enum StopReason {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Item {
+    /// Text the user sent.
     UserMessage {
+        /// The text.
         text: String,
     },
+    /// The model's answer text.
     AgentMessage {
+        /// The text.
         text: String,
     },
+    /// The model's readable reasoning summary.
     Reasoning {
+        /// The text.
         text: String,
     },
+    /// A tool call and, once finished, its result.
     ToolCall {
+        /// The tool name.
         name: String,
         /// The command, path, or pattern the call acts on (may be empty).
         subject: String,
+        /// Raw JSON input of the call.
         input: String,
+        /// The result text, once the call finished.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output: Option<String>,
+        /// The call failed or was refused.
         #[serde(default, skip_serializing_if = "is_false")]
         is_error: bool,
     },
@@ -201,68 +242,94 @@ pub enum Event {
     /// A thread is active: at the start and after [`Op::NewThread`].
     /// `items` is the conversation so far when the thread is resumed.
     ThreadStarted {
+        /// The session id; its log is `sessions/<id>.jsonl` in the data folder.
         thread_id: String,
+        /// The conversation so far (empty for a new thread).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         items: Vec<Item>,
     },
+    /// A turn began.
     TurnStarted {
+        /// The turn's id.
         turn_id: String,
     },
+    /// A new item: text, reasoning, or a tool call.
     ItemStarted {
+        /// The id that later deltas and the completion use.
         item_id: String,
+        /// The item as far as it is known.
         item: Item,
     },
     /// More text for an agent message or reasoning item, or output of a
     /// running tool call (shown live; the final output comes with
     /// `item_completed`).
     ItemDelta {
+        /// The item it belongs to.
         item_id: String,
+        /// The new text.
         delta: String,
     },
+    /// An item in its final form.
     ItemCompleted {
+        /// The item's id.
         item_id: String,
+        /// The final item.
         item: Item,
     },
+    /// A turn ended.
     TurnCompleted {
+        /// The turn's id.
         turn_id: String,
+        /// Why it ended.
         stop: StopReason,
+        /// Tokens of all the turn's model calls.
         usage: Usage,
     },
     /// Token counts of one model call, for context and cache displays.
     Usage {
+        /// The call's token counts.
         usage: Usage,
     },
     /// Tokens a helper agent (raven) used: they count toward cost, not
     /// toward this thread's context.
     SubagentUsage {
+        /// The helper's token counts.
         usage: Usage,
     },
     /// Text taken back by [`Op::Unqueue`]; it will not reach the model.
     Unqueued {
+        /// The text taken back.
         text: String,
     },
     /// The approval mode now in force: sent after each thread start and
     /// after every mode change, so clients that attach later know it.
     ModeChanged {
+        /// read-only, ask, accept-edits, or full.
         mode: String,
     },
     /// Information for the user, not part of a turn.
     Notice {
+        /// The text to show.
         message: String,
     },
     /// The turn waits for an [`Op::Approve`] with this call id.
     ApprovalRequested {
+        /// What needs approval.
         request: ApprovalRequest,
     },
     /// The model asks the user a question (the `question` tool). The turn
     /// waits for an [`Op::Answer`] with this call id, with no time limit.
     Question {
+        /// The `question` tool call that waits.
         call_id: String,
+        /// The question text.
         question: String,
         /// Suggested answers; the user may also answer in their own words.
         options: Vec<String>,
     },
+    /// Something failed; the turn (if any) ends with stop `error`.
     Error {
+        /// The text to show.
         message: String,
     },
 }
@@ -271,7 +338,9 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ApprovalRequest {
+    /// The tool call that waits; answer with [`Op::Approve`] and this id.
     pub call_id: String,
+    /// The tool name.
     pub tool: String,
     /// The command or path the call acts on.
     pub subject: String,
@@ -286,6 +355,7 @@ pub struct ApprovalRequest {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
+    /// Run this call only.
     AllowOnce,
     /// Allow, and allow this exact action again without asking for the rest
     /// of the session.
@@ -302,20 +372,36 @@ pub enum Op {
     /// Starts a turn. While a turn runs, the text joins the conversation at
     /// the next tool boundary (steering), or starts the next turn if the
     /// model stops first.
-    Send { text: String },
+    Send {
+        /// The message text.
+        text: String,
+    },
     /// Runs the text as its own turn after the current turn.
-    Queue { text: String },
+    Queue {
+        /// The message text.
+        text: String,
+    },
     /// Stops the current turn. Finished tool results are kept.
     Interrupt,
     /// Answers an [`Event::ApprovalRequested`].
-    Approve { call_id: String, answer: Answer },
+    Approve {
+        /// The `call_id` of the request.
+        call_id: String,
+        /// The decision.
+        answer: Answer,
+    },
     /// Answers an [`Event::Question`]; `None` means no one can answer.
     Answer {
+        /// The `call_id` of the question.
         call_id: String,
+        /// The answer text.
         text: Option<String>,
     },
     /// Changes the approval mode: read-only, ask, accept-edits, or full.
-    SetMode { mode: String },
+    SetMode {
+        /// The new mode.
+        mode: String,
+    },
     /// Starts a new thread (only between turns).
     NewThread,
     /// Summarizes the thread and continues in a new thread that starts with
@@ -327,14 +413,23 @@ pub enum Op {
     /// Runs the user's own shell command (outside the sandbox, without
     /// approval: the user typed it) between turns. Its output shows as a
     /// tool item and is told to the agent with the next message.
-    Shell { command: String },
+    Shell {
+        /// The command line, run by `bash -c`.
+        command: String,
+    },
     /// Asks the oracle model (Mímir) for a second opinion on the thread
     /// (only between turns). Its answer arrives as a notice and is told to
     /// the agent with the next message.
-    Consult { question: String },
+    Consult {
+        /// The question for the oracle.
+        question: String,
+    },
     /// A side question (`/btw`): the model answers from the session so far;
     /// nothing is added to the conversation (only between turns).
-    Aside { question: String },
+    Aside {
+        /// The side question.
+        question: String,
+    },
     /// Report what the next request holds, by part (a notice).
     Context,
     /// Take back the newest text sent or queued during the running turn
@@ -342,7 +437,10 @@ pub enum Op {
     Unqueue,
     /// Write the conversation as plain text to `path` (relative paths are
     /// in the thread's directory; an existing file is not replaced).
-    Export { path: String },
+    Export {
+        /// Where to write the text.
+        path: String,
+    },
     /// Removes the last turn from the conversation and restores the files
     /// it changed with write and edit (only between turns).
     Rewind,
