@@ -1045,3 +1045,19 @@ fn renderers_never_panic_on_random_sessions_at_tiny_sizes() {
     // The prompts were really drawn, not skipped.
     assert_eq!(prompts_drawn.len(), 4, "{prompts_drawn:?}");
 }
+
+/// A very large paste (a log file, say) must not stall the UI.
+#[test]
+fn a_huge_paste_is_handled_quickly() {
+    let mut app = app();
+    let started = std::time::Instant::now();
+    app.on_paste(&"a line of pasted text, wide 日本語\n".repeat(200_000)); // about 6 MB
+    let _ = app.frame();
+    app.on_key(key(KeyCode::Char('x')));
+    let _ = app.frame();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+}
