@@ -212,6 +212,20 @@ async fn long_output_is_cut_and_saved() {
     assert_eq!(saved.len(), 110_000);
 }
 
+#[tokio::test]
+async fn output_ending_in_a_huge_line_then_a_blank_line_is_kept() {
+    // pi once returned "(no output)" for this shape (its changelog, 2026-11).
+    let (_dir, ctx) = setup();
+    let out = run(
+        Tool::Bash,
+        json!({"command": "head -c 60000 /dev/zero | tr '\\0' a; echo; echo"}),
+        &ctx,
+    )
+    .await;
+    assert!(out.content.contains("aaaa"), "{}", out.content.len());
+    assert!(!out.content.contains("no output"));
+}
+
 #[test]
 fn a_failed_save_says_why() {
     let (_dir, mut ctx) = setup();
