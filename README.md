@@ -155,6 +155,11 @@ glob there, once per folder, so the cached prompt prefix does not change.
 Characters that hide text (zero-width, bidi controls, Unicode tag
 characters) reach the model as `<U+XXXX>`, in instruction files, skills, and MCP
 tool definitions; an MCP tool with them always asks.
+An instruction file that is a link must resolve to a regular file of at most
+1 MB, outside credential stores (`~/.ssh` and the like); in a project it must
+also stay inside the repository (your own `~/.config/odin/` may link anywhere
+else). Otherwise Odin skips it without a message, so a repository cannot make
+Odin send a key file to the model.
 
 MCP servers: put `{"mcpServers": {"name": {"command": "...", "args": [],
 "env": {}}}}` in `~/.config/odin/mcp.json` (or pass `--mcp FILE`). Their tools
