@@ -124,6 +124,9 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   100k-message resume; resume refuses a missing session folder; glob hint;
   save-failure reason in the cut-output note. Source: pi changelog
   (research note `alternative_harnesses.md`).
+  Later the same day: 267 tests (random-input tests for hook output, MCP
+  `${VAR}` expansion, TUI keys and events, and `serve` ops order). Release
+  binary 12,688,768 bytes; `--version` 0.00 s (first cold run 0.51 s).
 
 - 2026-11-24, commit b23dcc7: 244 tests (new: seeded random-input
   no-panic tests for patch, skills, rules, guard, SSE, hashline and patch
