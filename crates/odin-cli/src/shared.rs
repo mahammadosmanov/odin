@@ -210,6 +210,17 @@ async fn unix_client(stream: tokio::net::UnixStream, hub: Hub) {
 
 // The callback's error type is fixed by tungstenite's `Callback` trait.
 #[allow(clippy::result_large_err)]
+/// Compares tokens without stopping at the first different byte, so the
+/// time taken tells a caller nothing about how much of a guess was right.
+fn same_token(given: &str, token: &str) -> bool {
+    given.len() == token.len()
+        && given
+            .bytes()
+            .zip(token.bytes())
+            .fold(0, |diff, (a, b)| diff | (a ^ b))
+            == 0
+}
+
 async fn web_client(stream: tokio::net::TcpStream, token: String, hub: Hub) {
     use tokio_tungstenite::tungstenite::Message;
     use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
@@ -220,7 +231,7 @@ async fn web_client(stream: tokio::net::TcpStream, token: String, hub: Hub) {
             .into_iter()
             .flat_map(|query| query.split('&'))
             .find_map(|pair| pair.strip_prefix("token="));
-        if given == Some(token.as_str()) {
+        if given.is_some_and(|given| same_token(given, &token)) {
             Ok(response)
         } else {
             let mut refused = ErrorResponse::new(Some("bad or missing token".into()));
@@ -228,7 +239,10 @@ async fn web_client(stream: tokio::net::TcpStream, token: String, hub: Hub) {
             Err(refused)
         }
     };
-    let Ok(socket) = tokio_tungstenite::accept_hdr_async(stream, check).await else {
+    // A client that connects and says nothing gets 10 s for the handshake.
+    let handshake = tokio_tungstenite::accept_hdr_async(stream, check);
+    let Ok(Ok(socket)) = tokio::time::timeout(std::time::Duration::from_secs(10), handshake).await
+    else {
         return;
     };
     let (mut write, mut read) = socket.split();
@@ -254,5 +268,18 @@ async fn web_client(stream: tokio::net::TcpStream, token: String, hub: Hub) {
         if write.send(Message::text(out)).await.is_err() {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_token;
+
+    #[test]
+    fn tokens_compare_exactly() {
+        assert!(same_token("abc123", "abc123"));
+        assert!(!same_token("abc124", "abc123"));
+        assert!(!same_token("abc12", "abc123"));
+        assert!(!same_token("", "abc123"));
     }
 }

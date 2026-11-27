@@ -99,6 +99,11 @@
   stdout stays exact (scripts want the real bytes). Test (fails on the old
   code): `plain_mode_approval_prompt_drops_control_characters`. The terminal
   branch of the answer text is not tested (no terminal in tests).
+- 2026-11-27: The WebSocket server compares its token without early exit
+  (`same_token`) and gives a silent client 10 s for the handshake. The token
+  is 128 random bits and the listener is on 127.0.0.1, so this is hardening,
+  not a found exploit. The handshake timeout has no test; the compare has a
+  unit test.
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child
