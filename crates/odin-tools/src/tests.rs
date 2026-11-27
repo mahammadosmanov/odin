@@ -877,3 +877,132 @@ async fn random_hashline_edits_never_panic() {
         "{applied} applied, {refused} refused"
     );
 }
+
+/// Tool input comes from the model: any JSON, any field type, any number.
+/// A tool answers with an error (or a result) and never panics.
+#[tokio::test]
+async fn tools_never_panic_on_odd_json_input() {
+    let (_dir, ctx) = setup();
+    std::fs::write(ctx.cwd.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    let values = [
+        json!(null),
+        json!(true),
+        json!(0),
+        json!(1),
+        json!(2),
+        json!(-1),
+        json!(u64::MAX),
+        json!(i64::MIN),
+        json!(1.5),
+        json!(1e300),
+        json!(""),
+        json!("a.txt"),
+        json!("../../etc/passwd"),
+        json!("x".repeat(5000)),
+        json!("日本語\u{0}\u{1b}"),
+        json!([]),
+        json!([1, "a"]),
+        json!({}),
+        json!({"a": {"b": [1, 2, {"c": null}]}}),
+    ];
+    let fields = [
+        "path",
+        "file_path",
+        "offset",
+        "limit",
+        "pattern",
+        "glob",
+        "ignore_case",
+        "max_results",
+        "command",
+        "timeout_ms",
+        "outside_sandbox",
+        "content",
+        "old_string",
+        "new_string",
+        "replace_all",
+        "input",
+        "action",
+        "query",
+        "name",
+        "plan",
+        "edits",
+        "tag",
+        "line",
+        "text",
+    ];
+    let mut state = 0x7001_u64;
+    let mut next = move |bound: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % bound as u64) as usize
+    };
+    for tool in Tool::ALL {
+        for _ in 0..600 {
+            // Start from valid fields so the odd ones reach deep code.
+            let mut object = serde_json::Map::new();
+            if next(2) == 0 {
+                for (name, value) in [("path", "a.txt"), ("pattern", "one"), ("old_string", "one")]
+                {
+                    object.insert(name.to_owned(), json!(value));
+                }
+            }
+            for _ in 0..next(5) {
+                object.insert(
+                    fields[next(fields.len())].to_owned(),
+                    values[next(values.len())].clone(),
+                );
+            }
+            let input = if next(10) == 0 {
+                values[next(values.len())].to_string()
+            } else {
+                serde_json::Value::Object(object).to_string()
+            };
+            // `bash` runs real commands: only inputs whose command is not a
+            // string or is empty reach it here, so nothing odd is executed.
+            if tool == Tool::Bash && input.contains("\"command\":\"") {
+                continue;
+            }
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                tool.run(&input, "call_1", &ctx, None),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("{} hung on {input}", tool.name()));
+        }
+    }
+}
+
+#[tokio::test]
+async fn read_with_extreme_offset_and_limit_does_not_overflow() {
+    let (_dir, ctx) = setup();
+    std::fs::write(ctx.cwd.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    for (offset, limit) in [
+        (1, u64::MAX),
+        (u64::MAX, 1),
+        (u64::MAX, u64::MAX),
+        (0, 0),
+        (2, u64::MAX),
+    ] {
+        let out = run(
+            Tool::Read,
+            json!({"path": "a.txt", "offset": offset, "limit": limit}),
+            &ctx,
+        )
+        .await;
+        // Either lines or an "offset past the end" error; never a panic.
+        assert!(!out.content.is_empty(), "{offset} {limit}");
+    }
+    let out = run(
+        Tool::Read,
+        json!({"path": "a.txt", "offset": 2, "limit": u64::MAX}),
+        &ctx,
+    )
+    .await;
+    assert!(
+        out.content.contains("two") && out.content.contains("three"),
+        "{}",
+        out.content
+    );
+}

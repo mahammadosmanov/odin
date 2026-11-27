@@ -145,6 +145,13 @@
   Tests: `the_prompt_history_file_is_private_and_skips_huge_prompts`, mode
   asserts in the export and proxy tests. Not changed: trust files (they hold
   hashes only) and files the agent writes in your project (normal mode).
+- 2026-11-27: BUG FIXED. `read` computed `(offset - 1) + limit` in plain
+  `usize`: a model-chosen `limit` near u64::MAX with `offset` >= 2 overflowed
+  (panic in debug builds; in release it wraps, giving a wrong "more lines"
+  note). Now `saturating_add`. Test `read_with_extreme_offset_and_limit_does_not_overflow`
+  failed on the old code. The broad test `tools_never_panic_on_odd_json_input`
+  (odd JSON in every tool field) did NOT catch it even on the old code: random
+  fuzzing needs the right combination of fields; targeted tests found it.
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child

@@ -750,7 +750,8 @@ async fn read(input: ReadInput, ctx: &Context) -> Output {
             out.push_str(&format!("{:>6}\t{shown}\n", number + 1));
         }
     }
-    let shown_to = (start - 1 + limit).min(total);
+    // Model-chosen numbers can be as big as u64: no plain addition.
+    let shown_to = (start - 1).saturating_add(limit).min(total);
     if start > total {
         return Output::error(format!("offset {start} is past the end ({total} lines)."));
     }
