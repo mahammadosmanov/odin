@@ -410,6 +410,21 @@ fn resume_handles_a_very_long_log() {
 }
 
 #[test]
+fn a_fork_resumes_after_its_parent_log_is_gone() {
+    let s = setup();
+    let path = s.cwd.join("fork.jsonl");
+    let header = format!(
+        "{{\"type\":\"header\",\"version\":1,\"thread\":\"fork\",\"cwd\":{:?},\"model\":\"m\",\"created\":1,\"parent\":\"removed-parent\"}}\n",
+        s.cwd.to_str().unwrap()
+    );
+    let message =
+        r#"{"type":"message","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}"#;
+    std::fs::write(&path, format!("{header}{message}\n")).unwrap();
+    let thread = Thread::resume(path, None).unwrap();
+    assert_eq!(thread.messages.len(), 1);
+}
+
+#[test]
 fn resume_refuses_a_session_whose_folder_is_gone() {
     let s = setup();
     let project = s.cwd.join("gone");
