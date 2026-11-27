@@ -44,6 +44,11 @@
   data. Before, a server that never sent a newline could fill memory (the idle
   timeout does not help while bytes arrive). Cut data fails to decode, which
   ends the call with an error. Test `a_line_without_a_newline_stops_growing`.
+- 2026-11-27: Model API error bodies are read up to 64 KB and compact
+  replies up to 64 MB, each with the 300 s idle timeout (`http::body_text`).
+  Before, `response.text()` had neither limit. Test
+  `an_error_body_is_cut_at_the_limit`. A network error while reading a compact
+  reply now shows as a decode error, not a network error.
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child

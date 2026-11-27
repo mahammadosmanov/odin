@@ -93,7 +93,7 @@ impl OpenAiResponses {
         }
         let response = call.send().await?;
         let status = response.status();
-        let text = response.text().await?;
+        let text = crate::http::body_text(response, 64 * 1024 * 1024).await;
         if !status.is_success() {
             return Err(Error::Http {
                 status: status.as_u16(),

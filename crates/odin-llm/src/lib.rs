@@ -279,7 +279,7 @@ pub async fn ollama_models(base_url: &str) -> Result<Vec<String>, Error> {
     if !response.status().is_success() {
         return Err(Error::Http {
             status: response.status().as_u16(),
-            body: response.text().await.unwrap_or_default(),
+            body: http::body_text(response, 64 * 1024).await,
             retry_after: None,
         });
     }

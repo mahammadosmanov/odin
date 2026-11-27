@@ -115,6 +115,25 @@ fn trace(line: impl FnOnce() -> serde_json::Value) {
         .and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()));
 }
 
+/// Error bodies are only shown to the user; 64 KB is plenty.
+const ERROR_BODY_LIMIT: usize = 64 * 1024;
+
+/// The body as text, at most `limit` bytes, giving up after the idle timeout.
+/// A server cannot fill memory or hang the call with an endless or stalled body.
+pub(crate) async fn body_text(mut response: reqwest::Response, limit: usize) -> String {
+    let mut bytes = Vec::new();
+    while bytes.len() < limit {
+        match tokio::time::timeout(IDLE_TIMEOUT, response.chunk()).await {
+            Ok(Ok(Some(chunk))) => {
+                let take = chunk.len().min(limit - bytes.len());
+                bytes.extend_from_slice(&chunk[..take]);
+            }
+            _ => break,
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 async fn http_error(response: reqwest::Response) -> Error {
     let status = response.status().as_u16();
     let retry_after = response
@@ -123,7 +142,7 @@ async fn http_error(response: reqwest::Response) -> Error {
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.trim().parse::<u64>().ok())
         .map(Duration::from_secs);
-    let body = response.text().await.unwrap_or_default();
+    let body = body_text(response, ERROR_BODY_LIMIT).await;
     Error::Http {
         status,
         body,
@@ -169,5 +188,30 @@ mod tests {
             Some(std::io::ErrorKind::WouldBlock),
             "the key went to the redirect target"
         );
+    }
+
+    #[tokio::test]
+    async fn an_error_body_is_cut_at_the_limit() {
+        let api = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", api.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = api.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request).unwrap();
+            let body = vec![b'e'; 300_000];
+            let head = format!(
+                "HTTP/1.1 500 Internal Server Error\r\ncontent-length: {}\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&body);
+        });
+        let response = super::client().get(&url).send().await.unwrap();
+        let error = super::http_error(response).await;
+        server.join().unwrap();
+        let super::Error::Http { status, body, .. } = error else {
+            panic!("not an HTTP error")
+        };
+        assert_eq!((status, body.len()), (500, super::ERROR_BODY_LIMIT));
     }
 }
