@@ -127,6 +127,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   Later the same day: 267 tests (random-input tests for hook output, MCP
   `${VAR}` expansion, TUI keys and events, and `serve` ops order). Release
   binary 12,688,768 bytes; `--version` 0.00 s (first cold run 0.51 s).
+  269 tests after: cut-off handoff summary asked again shorter (commit
+  bf98add); `strip_preamble` suffix property test.
 
 - 2026-11-24, commit b23dcc7: 244 tests (new: seeded random-input
   no-panic tests for patch, skills, rules, guard, SSE, hashline and patch
