@@ -129,6 +129,10 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   binary 12,688,768 bytes; `--version` 0.00 s (first cold run 0.51 s).
   269 tests after: cut-off handoff summary asked again shorter (commit
   bf98add); `strip_preamble` suffix property test.
+  278 tests at commit 507a4f5 (limits on bash output, file reads, proxy head,
+  SSE lines, API bodies and head wait, MCP calls, status line, hooks). TUI
+  smoke 27/27 on the release build of commit 382aa63; release binary
+  12,705,328 bytes (budget Q4: under 30 MB).
 
 - 2026-11-24, commit b23dcc7: 244 tests (new: seeded random-input
   no-panic tests for patch, skills, rules, guard, SSE, hashline and patch
