@@ -25,6 +25,11 @@
   commands (`cargo test && rm -rf ~`). Deny patterns over shell text stay
   best effort ("a denylist over shell strings is structurally incomplete":
   Hermes SECURITY.md, cited in `.../general_agents_and_security.md`).
+- 2026-11-27: Egress allowlist now accepts only host-name characters
+  (letters, digits, `-`, `.`, `_`, `:`). Before, `evil.test#.good.test`
+  passed the suffix check; a resolver that stops at `#` could then reach
+  `evil.test`. Found by review of `proxy.rs`, not by an exploit; test
+  `allowlist_and_address_rules` fails on the old code.
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child

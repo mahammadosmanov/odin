@@ -158,7 +158,11 @@ async fn refuse(client: &mut TcpStream, status: &str, reason: &str) -> std::io::
 
 /// `host` is an allowlisted domain or one of its subdomains.
 pub fn allowed(host: &str, allow: &[String]) -> bool {
+    // Only host-name characters: `evil.test#.good.test` must not pass the
+    // suffix check below and then reach a resolver that stops at `#`.
+    let name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | ':');
     !host.is_empty()
+        && host.chars().all(name)
         && allow
             .iter()
             .filter(|domain| !domain.is_empty())
@@ -242,6 +246,18 @@ mod tests {
         assert!(allowed("crates.io", &allow) && allowed("static.crates.io", &allow));
         assert!(!allowed("evilcrates.io", &allow) && !allowed("crates.io.evil.com", &allow));
         assert!(!allowed("", &[String::new()]) && !allowed("any.", &[String::new()]));
+        for odd in [
+            "evil.test#.crates.io",
+            "evil.test/.crates.io",
+            "evil.test?.crates.io",
+            "evil.test@.crates.io",
+            "evil.test\\.crates.io",
+            "evil.test .crates.io",
+            "evil.test\0.crates.io",
+            "évil.crates.io",
+        ] {
+            assert!(!allowed(odd, &allow), "{odd}");
+        }
         for private in [
             "127.0.0.1",
             "10.1.2.3",
