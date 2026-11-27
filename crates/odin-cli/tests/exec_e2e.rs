@@ -2341,6 +2341,23 @@ fn file_tools_ask_for_credential_stores_in_every_mode() {
         "{asked}"
     );
     assert_eq!(patched(&home.path().join("notes.txt")), "allow");
+    // Two files, one of them a credential file: the whole patch asks.
+    let both = format!(
+        "*** Begin Patch\n*** Update File: {}\n@@\n-x\n+y\n*** Update File: {}\n@@\n-x\n+y\n*** End Patch",
+        home.path().join("notes.txt").display(),
+        key.display()
+    );
+    let output = odin()
+        .env("HOME", home.path())
+        .args(["check", "--mode", "full", "apply_patch"])
+        .arg(both)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        text.starts_with("ask: ") && text.contains("id_test") && text.contains("credential"),
+        "{text}"
+    );
 }
 
 /// A repository (or the global folder) can make `AGENTS.md` a link to a
