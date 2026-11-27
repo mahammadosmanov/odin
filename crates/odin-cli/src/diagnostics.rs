@@ -254,6 +254,9 @@ pub(crate) async fn doctor(common: Common) -> Result<ExitCode, String> {
             );
         }
     }
+    if let Some(note) = data_size_note(crate::sessions::folder_size(&data)) {
+        println!("warn  {} {note}", data.display());
+    }
     check(
         "git",
         std::process::Command::new("git")
@@ -269,4 +272,31 @@ pub(crate) async fn doctor(common: Common) -> Result<ExitCode, String> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// A hint when the data folder (session logs and saved tool output, which
+/// nothing removes on its own) has grown past 1 GiB.
+fn data_size_note(bytes: u64) -> Option<String> {
+    const LIMIT: u64 = 1 << 30;
+    (bytes > LIMIT).then(|| {
+        format!(
+            "holds {} MB of session logs and saved output. `odin prune 30` lists what is older than 30 days",
+            bytes / 1_000_000
+        )
+    })
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::data_size_note;
+
+    #[test]
+    fn a_big_data_folder_gets_a_prune_hint() {
+        assert_eq!(data_size_note(1 << 30), None);
+        let note = data_size_note(3_000_000_000).unwrap();
+        assert!(
+            note.contains("3000 MB") && note.contains("odin prune 30"),
+            "{note}"
+        );
+    }
 }

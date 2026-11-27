@@ -103,7 +103,7 @@ pub(crate) fn prune(days: u64, delete: bool) -> Result<ExitCode, String> {
 }
 
 /// Bytes of the regular files under `dir` (links are not followed).
-fn folder_size(dir: &std::path::Path) -> u64 {
+pub(crate) fn folder_size(dir: &std::path::Path) -> u64 {
     std::fs::read_dir(dir)
         .into_iter()
         .flatten()
