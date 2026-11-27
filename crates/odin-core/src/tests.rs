@@ -354,6 +354,42 @@ async fn resume_restores_history_and_closes_dangling_calls() {
     assert_eq!(last.text(), "two", "no second preamble");
 }
 
+#[tokio::test]
+async fn a_cut_off_summary_is_asked_again_shorter() {
+    let s = setup();
+    let mut cut = Response::text("the long summary, cut");
+    cut.stop = StopReason::MaxTokens;
+    let engine = engine(
+        vec![cut, Response::text("short summary")],
+        &s.cwd,
+        Mode::Ask,
+        &[],
+    );
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    thread.push(Message::user_text("work")).unwrap();
+    let (text, _) = engine.summarize(&thread, None).await.unwrap();
+    assert_eq!(text, "short summary");
+    let sent = requests(&engine);
+    assert_eq!(sent.len(), 2);
+    assert!(
+        sent[1]
+            .last()
+            .unwrap()
+            .text()
+            .contains("cut off at the output limit")
+    );
+
+    // Cut off twice: the summary is kept, marked.
+    let mut cut = Response::text("again cut");
+    cut.stop = StopReason::MaxTokens;
+    let engine = self::engine(vec![cut.clone(), cut], &s.cwd, Mode::Ask, &[]);
+    let (text, _) = engine.summarize(&thread, None).await.unwrap();
+    assert!(
+        text.starts_with("again cut") && text.contains("was cut off"),
+        "{text}"
+    );
+}
+
 #[test]
 fn resume_handles_a_very_long_log() {
     let s = setup();

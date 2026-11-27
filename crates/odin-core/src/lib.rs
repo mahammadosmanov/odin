@@ -37,6 +37,9 @@ pub use thread::Thread;
 /// Odin's built-in system prompt ("Words of the High One").
 pub const SYSTEM_PROMPT: &str = include_str!("havamal.md");
 
+/// Added to the request when the first summary hit the output limit.
+const SHORTER_SUMMARY: &str = "Your last summary was cut off at the output limit. Write a shorter one: keep the goals, decisions, current file state and exact next steps; drop narration.";
+
 /// The request for a handoff summary (compaction ladder step 3,
 /// `docs/PLAN.md` §4.7).
 const SUMMARY_PROMPT: &str = "Stop the task here. Do not call tools. Write a handoff summary of this whole conversation so that a new session can continue the work without it: the user's goals and constraints, decisions made and why, files changed and their current state, commands and results that matter, open problems, and the exact next steps. Quote exact names, paths, commands, and values. Reply with the summary only.";
@@ -454,7 +457,18 @@ impl Engine {
             Some(extra) => format!("{SUMMARY_PROMPT}\n\nInstructions for this summary:\n{extra}"),
             None => SUMMARY_PROMPT.into(),
         };
-        let (text, usage) = self.side_call(thread, ask).await?;
+        let (mut text, stop, mut usage) = self.side_call(thread, ask.clone()).await?;
+        if stop == StopReason::MaxTokens {
+            // Claude Code asks for a shorter summary after a cut-off one
+            // (changelog 2.1.332); Odin asks once.
+            let again = format!("{ask}\n\n{SHORTER_SUMMARY}");
+            let (retry, stop, more) = self.side_call(thread, again).await?;
+            usage += more;
+            text = retry;
+            if stop == StopReason::MaxTokens {
+                text.push_str("\n[This summary was cut off at the output limit.]");
+            }
+        }
         if text.trim().is_empty() {
             return Err(Error::Session("the model returned no summary".into()));
         }
@@ -492,7 +506,7 @@ impl Engine {
     /// Answers a side question (`/btw`) about `thread` without adding
     /// anything to it. Like `summarize`, it reads from the prompt cache.
     pub async fn aside(&self, thread: &Thread, question: &str) -> Result<(String, Usage), Error> {
-        let (text, usage) = self
+        let (text, _, usage) = self
             .side_call(thread, format!("{ASIDE_PROMPT}\n\n{question}"))
             .await?;
         if text.trim().is_empty() {
@@ -505,7 +519,11 @@ impl Engine {
     /// open tool calls closed first; tool calls in the answer are ignored.
     /// Same system, tools, and model, so the call reads from the cache
     /// (notes `anthropic_api_constraints.md`: forks copy them byte-for-byte).
-    async fn side_call(&self, thread: &Thread, ask: String) -> Result<(String, Usage), Error> {
+    async fn side_call(
+        &self,
+        thread: &Thread,
+        ask: String,
+    ) -> Result<(String, StopReason, Usage), Error> {
         let mut messages = closed_calls(&thread.messages);
         let ask = Part::Text { text: ask };
         match messages.last_mut() {
@@ -521,7 +539,7 @@ impl Engine {
             tools: &self.tool_specs,
         };
         let response = self.provider.stream(&request, &mut |_| {}).await?;
-        Ok((response.message.text(), response.usage))
+        Ok((response.message.text(), response.stop, response.usage))
     }
 
     /// Runs one user turn to the end and returns why it stopped. When
