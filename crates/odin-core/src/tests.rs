@@ -390,6 +390,19 @@ async fn a_cut_off_summary_is_asked_again_shorter() {
     );
 }
 
+/// The system prompt is part of the cached prefix and of server-compaction
+/// requests, so it is frozen on purpose (notes `anthropic_api_constraints.md`).
+/// A change costs every resumed session one cache miss. Change it only on
+/// purpose, then update this hash.
+#[test]
+fn the_system_prompt_is_frozen() {
+    assert_eq!(
+        session::sha256_hex(SYSTEM_PROMPT.as_bytes()),
+        "3a3c6e349fdb22007fa9cc94fd1fd9e5c609788fe51cb410ca40837082e0e142",
+        "the system prompt changed; see this test's comment before updating the hash"
+    );
+}
+
 #[test]
 fn resume_handles_a_very_long_log() {
     let s = setup();
