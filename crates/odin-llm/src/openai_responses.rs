@@ -393,6 +393,30 @@ mod tests {
     }
 
     #[test]
+    fn damaged_streams_never_panic() {
+        let call = json!({"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "read", "arguments": "{\"path\":\"a\"}", "status": "completed"});
+        let valid: String = [
+            json!({"type": "response.output_text.delta", "item_id": "m", "output_index": 0, "content_index": 0, "delta": "Hi", "sequence_number": 1}),
+            json!({"type": "response.reasoning_summary_text.delta", "item_id": "r", "output_index": 1, "summary_index": 0, "delta": "Hm", "sequence_number": 2}),
+            json!({"type": "response.output_item.added", "output_index": 2, "item": call, "sequence_number": 3}),
+            json!({"type": "response.output_item.done", "output_index": 2, "item": call, "sequence_number": 4}),
+            json!({"type": "response.completed", "sequence_number": 5, "response": {"status": "completed", "usage": {"input_tokens": 10, "input_tokens_details": {"cached_tokens": 4}, "output_tokens": 2}}}),
+        ]
+        .iter()
+        .map(|data| format!("event: {}\ndata: {data}\n\n", data["type"].as_str().unwrap()))
+        .collect();
+        for stream in crate::sse::mutations(&valid, 0x2e5, 3000) {
+            let mut decoder = Decoder::default();
+            for event in crate::sse::SseParser::new().feed(stream.as_bytes()) {
+                if decoder.on_event(&event, &mut |_| {}).is_err() {
+                    break;
+                }
+            }
+            let _ = decoder.finish();
+        }
+    }
+
+    #[test]
     fn decodes_reasoning_text_and_a_function_call() {
         let reasoning = json!({"id": "rs_1", "type": "reasoning", "summary": [{"type": "summary_text", "text": "Check the file."}], "encrypted_content": "enc"});
         let call = json!({"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "read", "arguments": "{\"path\":\"a\"}", "status": "completed"});

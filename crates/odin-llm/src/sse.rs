@@ -120,6 +120,58 @@ impl SseParser {
     }
 }
 
+/// Test helper: `count` seeded random damages of a valid stream (cut, dropped
+/// or swapped characters, odd JSON tokens), for no-panic tests of decoders.
+#[cfg(test)]
+pub(crate) fn mutations(valid: &str, seed: u64, count: usize) -> Vec<String> {
+    const ODD: &[&str] = &[
+        "null",
+        "[]",
+        "{}",
+        "\"",
+        "\\",
+        "-1",
+        "99999999999",
+        "1e999",
+        "é",
+        "\u{0}",
+        "\n\n",
+    ];
+    let mut state = seed | 1;
+    let mut next = move |bound: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % bound as u64) as usize
+    };
+    (0..count)
+        .map(|_| {
+            let mut chars: Vec<char> = valid.chars().collect();
+            for _ in 0..=next(4) {
+                let at = next(chars.len());
+                match next(4) {
+                    0 => chars.truncate(at),
+                    1 => {
+                        chars.remove(at);
+                    }
+                    2 => {
+                        let odd: Vec<char> = ODD[next(ODD.len())].chars().collect();
+                        chars.splice(at..at, odd);
+                    }
+                    _ => {
+                        let other = next(chars.len());
+                        chars.swap(at, other);
+                    }
+                }
+                if chars.is_empty() {
+                    break;
+                }
+            }
+            chars.into_iter().collect()
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

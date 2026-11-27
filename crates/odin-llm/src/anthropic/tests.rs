@@ -344,3 +344,10 @@ fn models_without_adaptive_thinking_get_no_thinking_fields() {
     );
     assert!(body.contains(r#""max_tokens":64000"#));
 }
+
+#[test]
+fn damaged_streams_never_panic() {
+    for stream in crate::sse::mutations(STREAM, 0xa11, 3000) {
+        let _ = decode(&stream);
+    }
+}

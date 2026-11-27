@@ -119,6 +119,12 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   crates still need a Linux C cross-compiler for `aws-lc-sys` (not
   installed; CI on Linux covers them once pushed).
 
+- 2026-11-27: 262 tests. New: damaged-stream no-panic tests for the three
+  provider decoders (3000 seeded mutations each); a 200k-entry log read and
+  100k-message resume; resume refuses a missing session folder; glob hint;
+  save-failure reason in the cut-output note. Source: pi changelog
+  (research note `alternative_harnesses.md`).
+
 - 2026-11-24, commit b23dcc7: 244 tests (new: seeded random-input
   no-panic tests for patch, skills, rules, guard, SSE, hashline and patch
   apply; malformed JSON-RPC and non-UTF-8 lines for `acp` and `serve`,

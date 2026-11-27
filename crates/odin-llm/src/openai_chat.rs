@@ -418,6 +418,13 @@ mod tests {
     );
 
     #[test]
+    fn damaged_streams_never_panic() {
+        for stream in crate::sse::mutations(STREAM, 0xc4a7, 3000) {
+            let _ = decode(&stream);
+        }
+    }
+
+    #[test]
     fn decodes_text_parallel_tool_calls_and_usage() {
         let (response, events) = decode(STREAM);
         let response = response.unwrap();
