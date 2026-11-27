@@ -833,3 +833,56 @@ fn header_makes_no_sandbox_claim_when_unknown() {
         "Odin · claude-opus-5-5 · /work"
     );
 }
+
+/// Any key and paste sequence, at any width, must leave a drawable frame.
+#[test]
+fn random_keys_and_pastes_never_panic() {
+    const CODES: &[KeyCode] = &[
+        KeyCode::Enter,
+        KeyCode::Backspace,
+        KeyCode::Delete,
+        KeyCode::Left,
+        KeyCode::Right,
+        KeyCode::Up,
+        KeyCode::Down,
+        KeyCode::Home,
+        KeyCode::End,
+        KeyCode::Tab,
+        KeyCode::BackTab,
+        KeyCode::Esc,
+        KeyCode::PageUp,
+        KeyCode::PageDown,
+    ];
+    const TEXT: &[char] = &[
+        'a', 'é', '日', '😀', ' ', '/', '@', '!', '\n', '\t', '\u{200b}',
+    ];
+    let mut state = 0x7e57_u64;
+    let mut next = move |bound: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % bound as u64) as usize
+    };
+    for width in [1, 2, 7, 60] {
+        let mut app = app();
+        app.width = width;
+        app.height = 5;
+        for _ in 0..3000 {
+            let mods = [
+                KeyModifiers::NONE,
+                KeyModifiers::CONTROL,
+                KeyModifiers::ALT,
+                KeyModifiers::SHIFT,
+            ][next(4)];
+            match next(6) {
+                0 => {
+                    let paste: String = (0..next(20)).map(|_| TEXT[next(TEXT.len())]).collect();
+                    app.on_paste(&paste);
+                }
+                1 | 2 => app.on_key(KeyEvent::new(KeyCode::Char(TEXT[next(TEXT.len())]), mods)),
+                _ => app.on_key(KeyEvent::new(CODES[next(CODES.len())], mods)),
+            }
+            let _ = app.frame();
+        }
+    }
+}
