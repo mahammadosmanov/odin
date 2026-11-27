@@ -89,6 +89,16 @@
   list (`STARTUP_TIMEOUT`). Before, the tool list had no limit: a server that
   answered `initialize` but never `tools/list` hung Odin before the UI
   opened. Test `a_server_that_never_lists_its_tools_is_skipped`.
+- 2026-11-27: SECURITY. `odin exec` and `--plain` printed model text, tool
+  names, commands and approval prompts raw. A `\r` or escape sequence in a
+  command could rewrite the approval prompt on screen, set the window title
+  or write the clipboard (the full-screen UI already cleaned text). Now
+  `text::printable` drops control characters other than newline and tab: in
+  approval prompts and questions always; in notes, reasoning and errors when
+  stderr is a terminal; in answer text when stdout is a terminal. Piped
+  stdout stays exact (scripts want the real bytes). Test (fails on the old
+  code): `plain_mode_approval_prompt_drops_control_characters`. The terminal
+  branch of the answer text is not tested (no terminal in tests).
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child

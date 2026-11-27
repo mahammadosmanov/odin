@@ -67,10 +67,30 @@ impl Budget {
     }
 }
 
+/// Text safe to print on a terminal: control characters other than newline
+/// and tab are dropped. Model text, tool names and commands come from outside
+/// the user's trust; an escape sequence in them could rewrite the screen (a
+/// carriage return can hide what an approval prompt shows), set the window
+/// title, or write to the clipboard. Dropping `ESC` is enough to make the
+/// rest plain text, and works one character at a time, so a sequence split
+/// across streamed chunks is also safe.
+pub(crate) fn printable(text: &str) -> String {
+    text.chars()
+        .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
+        .collect()
+}
+
+/// Whether stdout is a terminal (looked up once).
+fn stdout_is_terminal() -> bool {
+    use std::io::IsTerminal;
+    static TTY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TTY.get_or_init(|| std::io::stdout().is_terminal())
+}
+
 impl ExecClient {
     pub(crate) fn note(&mut self, text: &str) {
         if self.styled {
-            eprintln!("\x1b[2m{text}\x1b[0m");
+            eprintln!("\x1b[2m{}\x1b[0m", printable(text));
         } else {
             eprintln!("{text}");
         }
@@ -127,7 +147,7 @@ impl Client for ExecClient {
                     eprint!(
                         "{}",
                         if self.styled {
-                            format!("\x1b[2m{delta}\x1b[0m")
+                            format!("\x1b[2m{}\x1b[0m", printable(&delta))
                         } else {
                             delta
                         }
@@ -137,7 +157,11 @@ impl Client for ExecClient {
             // Live tool output; the result line comes with the completed item.
             Event::ItemDelta { item_id, .. } if self.tool_items.contains(&item_id) => {}
             Event::ItemDelta { delta, .. } => {
-                print!("{delta}");
+                if stdout_is_terminal() {
+                    print!("{}", printable(&delta));
+                } else {
+                    print!("{delta}"); // A pipe or file gets the exact text.
+                }
                 let _ = std::io::stdout().flush();
                 self.line_open = !delta.ends_with('\n');
             }
@@ -161,7 +185,11 @@ impl Client for ExecClient {
             }
             Event::Error { message } => {
                 self.end_line();
-                eprintln!("error: {message}");
+                if self.styled {
+                    eprintln!("error: {}", printable(&message));
+                } else {
+                    eprintln!("error: {message}");
+                }
             }
             _ => {}
         }
@@ -170,12 +198,16 @@ impl Client for ExecClient {
     fn approve(&mut self, request: &ApprovalRequest) -> impl Future<Output = Answer> + Send {
         if self.ask {
             self.end_line();
-            println!("Odin asks to run {}: {}", request.tool, request.subject);
-            println!("Reason: {}", request.reason);
+            println!(
+                "Odin asks to run {}: {}",
+                printable(&request.tool),
+                printable(&request.subject)
+            );
+            println!("Reason: {}", printable(&request.reason));
             // Diffs as +/- lines, as Claude Code's screen reader mode does
             // (notes `ui_ux_patterns.md`).
             for line in change_lines(&request.tool, &request.input) {
-                println!("{line}");
+                println!("{}", printable(&line));
             }
             print!("Allow? 1 once, 2 always this session, 3 no: \x07");
             let _ = std::io::stdout().flush();
@@ -215,9 +247,9 @@ impl Client for ExecClient {
             return std::future::ready(None);
         }
         self.end_line();
-        println!("Odin asks: {question}");
+        println!("Odin asks: {}", printable(question));
         for (number, option) in options.iter().enumerate() {
-            println!("  {}. {option}", number + 1);
+            println!("  {}. {}", number + 1, printable(option));
         }
         print!("Answer: \x07");
         let _ = std::io::stdout().flush();
@@ -316,4 +348,21 @@ fn approvals_list_the_change_as_plain_lines() {
         serde_json::json!({"path": "a", "old_string": "x\ny", "new_string": "z"}).to_string();
     assert_eq!(change_lines("edit", &edit), ["- x", "- y", "+ z"]);
     assert!(change_lines("bash", r#"{"command": "ls"}"#).is_empty());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::printable;
+
+    #[test]
+    fn printable_drops_control_characters_only() {
+        assert_eq!(
+            printable("a\x1b[31mb\x1b]52;c;x\x07c\rd\u{9b}e"),
+            "a[31mb]52;c;xcde"
+        );
+        assert_eq!(
+            printable("tab\there\nnew 日本 👩\u{200d}💻"),
+            "tab\there\nnew 日本 👩\u{200d}💻"
+        );
+    }
 }

@@ -1374,6 +1374,62 @@ fn check_prints_the_guard_decision() {
     assert!(text.starts_with("deny: ") && code == Some(1), "{text}");
 }
 
+/// A command with escape and carriage-return bytes must not reshape the
+/// approval prompt (a `\r` could overwrite the real command on screen).
+#[test]
+fn plain_mode_approval_prompt_drops_control_characters() {
+    use std::io::Write as _;
+    let work = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let (url, _) = serve(vec![
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_1", "name": "bash", "input": {"command": "echo safe\r\u{1b}]0;pwned\u{7}\u{1b}[2Jrm -rf x"}}),
+            )],
+            "tool_use",
+        ),
+        message(&[("text", "Done.".into())], "end_turn"),
+    ]);
+    let mut child = odin()
+        .env("XDG_DATA_HOME", data.path())
+        .args([
+            "--plain",
+            "--sandbox",
+            "off",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "-C",
+        ])
+        .arg(work.path())
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"go\n3\n/quit\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    let prompt = text
+        .lines()
+        .find(|line| line.contains("Odin asks to run"))
+        .unwrap_or_else(|| panic!("no approval prompt: {text}"));
+    // Only the bell that ends the prompt line may remain; the command's own
+    // ESC, BEL and CR bytes are gone and the rest shows as plain text.
+    assert!(
+        !prompt.contains('\x1b') && !prompt.contains('\r') && !prompt.contains('\x07'),
+        "{prompt:?}"
+    );
+    assert!(prompt.contains("echo safe"), "{prompt:?}");
+}
+
 #[test]
 fn plain_mode_chats_line_by_line_and_asks_with_numbers() {
     use std::io::Write as _;
