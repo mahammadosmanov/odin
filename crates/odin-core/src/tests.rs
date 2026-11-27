@@ -7,6 +7,8 @@ struct Recorder {
     events: Vec<Event>,
     approvals: Vec<ApprovalRequest>,
     allow: bool,
+    /// With `allow`: answer "allow for this session" instead of "once".
+    session: bool,
     /// Acts as a headless client (hooks may defer).
     headless: bool,
 }
@@ -18,7 +20,9 @@ impl Client for Recorder {
 
     fn approve(&mut self, request: &ApprovalRequest) -> impl Future<Output = Answer> + Send {
         self.approvals.push(request.clone());
-        let answer = if self.allow {
+        let answer = if self.allow && self.session {
+            Answer::AllowSession
+        } else if self.allow {
             Answer::AllowOnce
         } else {
             Answer::Deny
@@ -469,6 +473,59 @@ fn the_built_in_tool_definitions_are_frozen() {
         "5a88127ec696f2bd79ec29e4033f825936c5e566e874d4bd67fcc5e59db0dc62",
         "hashline tool definitions changed; see this test's comment"
     );
+}
+
+/// An "allow for this session" answer lives in the running engine only: a
+/// resumed session asks again (Goose 1.61.1 made the same choice for imports).
+#[tokio::test]
+async fn session_approvals_are_not_restored_on_resume() {
+    let s = setup();
+    let data = s.cwd.join("data");
+    let call = || {
+        calls(&[(
+            "c1",
+            "bash",
+            json!({"command": "echo hi", "outside_sandbox": true}),
+        )])
+    };
+    let first = engine(
+        vec![call(), Response::text("ok"), call(), Response::text("ok")],
+        &s.cwd,
+        Mode::Ask,
+        &[],
+    );
+    let mut thread = Thread::new(s.cwd.clone(), "test", Some(&data)).unwrap();
+    let mut client = Recorder {
+        allow: true,
+        session: true,
+        ..Recorder::default()
+    };
+    run(&first, &mut thread, "one", &mut client).await.unwrap();
+    assert_eq!(client.approvals.len(), 1, "the first run asks");
+    // Same engine, same session: the answer holds, no second question.
+    let mut client = Recorder {
+        allow: true,
+        ..Recorder::default()
+    };
+    run(&first, &mut thread, "two", &mut client).await.unwrap();
+    assert_eq!(
+        client.approvals.len(),
+        0,
+        "allow-for-session holds in one engine"
+    );
+    // A new engine on the resumed log asks again.
+    let path = thread.log_path().unwrap().to_owned();
+    drop(thread);
+    let second = engine(vec![call(), Response::text("ok")], &s.cwd, Mode::Ask, &[]);
+    let mut resumed = Thread::resume(path, Some(&data)).unwrap();
+    let mut client = Recorder {
+        allow: true,
+        ..Recorder::default()
+    };
+    run(&second, &mut resumed, "three", &mut client)
+        .await
+        .unwrap();
+    assert_eq!(client.approvals.len(), 1, "a resumed session asks again");
 }
 
 #[test]
