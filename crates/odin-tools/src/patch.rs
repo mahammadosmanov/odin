@@ -279,6 +279,9 @@ pub(crate) async fn run(input: &str, ctx: &Context) -> Output {
                 sections,
             } => {
                 let full = resolve_path(&ctx.cwd, path);
+                if let Err(error) = crate::check_readable(&full) {
+                    return Output::error(format!("Cannot read {path}: {error}"));
+                }
                 let text = match tokio::fs::read_to_string(&full).await {
                     Ok(text) => text,
                     Err(error) => return Output::error(format!("Cannot read {path}: {error}")),

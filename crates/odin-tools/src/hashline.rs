@@ -66,6 +66,9 @@ pub(crate) async fn run(input: Input, ctx: &Context) -> Output {
     // The tags are the freshness check: they prove the model saw the lines
     // it changes (from read or grep), so no earlier read is required.
     let path = resolve_path(&ctx.cwd, &input.path);
+    if let Err(error) = crate::check_readable(&path) {
+        return Output::error(format!("Cannot read {}: {error}", input.path));
+    }
     let text = match tokio::fs::read_to_string(&path).await {
         Ok(text) => text,
         Err(error) => return Output::error(format!("Cannot read {}: {error}", input.path)),

@@ -36,6 +36,8 @@
   before skipping them. Test `pipes_devices_and_huge_files_are_not_read_whole`
   hangs on the old code (negative check). `write` to an existing pipe is
   refused too (it needs a prior `read`, which fails); tested.
+  `hashline_edit` and `apply_patch` got the same check later the same day
+  (they read whole files too); tested with a pipe.
 - 2026-11-27: `bash` keeps at most 32 MB of output in memory (`CAPTURE_LIMIT`);
   the rest is read and dropped, with a note. Before, a command such as `yes`
   filled memory until its 120 s timeout. Test

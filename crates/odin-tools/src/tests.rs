@@ -266,6 +266,37 @@ async fn pipes_devices_and_huge_files_are_not_read_whole() {
     .await
     .expect("write to a pipe did not return");
     assert!(out.is_error, "{}", out.content);
+    // The other edit tools refuse them too (no whole-file read of a pipe).
+    let out = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        run(
+            Tool::HashlineEdit,
+            json!({"path": "pipe", "edits": [{"start": "1#abc", "text": "x"}]}),
+            &ctx,
+        ),
+    )
+    .await
+    .expect("hashline_edit on a pipe did not return");
+    assert!(
+        out.is_error && out.content.contains("Cannot read"),
+        "{}",
+        out.content
+    );
+    let out = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        run(
+            Tool::ApplyPatch,
+            json!({"input": "*** Begin Patch\n*** Update File: pipe\n@@\n-a\n+b\n*** End Patch"}),
+            &ctx,
+        ),
+    )
+    .await
+    .expect("apply_patch on a pipe did not return");
+    assert!(
+        out.is_error && out.content.contains("Cannot read"),
+        "{}",
+        out.content
+    );
     // grep walks past both without opening them.
     std::fs::write(ctx.cwd.join("a.txt"), "needle\n").unwrap();
     let out = tokio::time::timeout(
