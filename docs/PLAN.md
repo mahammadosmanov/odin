@@ -310,6 +310,21 @@ Approvals bind to the exact action. Protected paths (`.git`, `.odin`,
 are removed from child processes. Every tool call and decision goes to an
 append-only audit log.
 
+Untrusted input and unbounded resources (added 2026-11-27; reasons and
+tests in `.rps/MEMORY.md`, entries of that date):
+- Files that go into the prompt without a tool call (`AGENTS.md`,
+  `CLAUDE.md`, `SKILL.md`) must be regular files, at most 1 MB (skills 10 MB),
+  must not resolve into a credential store, and in a project must not resolve
+  outside it.
+- Text from the model, tools and commands is printed to a terminal without
+  control characters (the full-screen UI, `odin exec`, `--plain`); piped
+  output stays exact.
+- Every wait has a limit: model call 30 s to connect and 300 s to answer,
+  MCP startup 30 s and call 600 s, hook 600 s by default, status line 10 s,
+  proxy request head 10 s. Every capture has a limit: `bash` 32 MB, file
+  tools 10 MB, hook output 1 MB per stream, status line 64 KB, API error
+  body 64 KB, SSE line 64 MB.
+
 ### 4.9 Extensibility
 
 - **MCP** client via `rmcp` (pinned); target spec `2026-07-28` with
