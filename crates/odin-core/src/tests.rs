@@ -404,17 +404,32 @@ fn the_system_prompt_is_frozen() {
 }
 
 /// Tool definitions come before the system prompt in the cached prefix, so
-/// they are frozen like the prompt. Change a tool's name, description or
-/// schema only on purpose, then update this hash.
+/// they are frozen like the prompt. This is the list a default engine sends
+/// (the built-in tools plus `raven` and `question`, sorted by name; not
+/// `apply_patch`, which only OpenAI-family providers get). Change a tool's
+/// name, description or schema only on purpose, then update this hash.
 #[test]
 fn the_built_in_tool_definitions_are_frozen() {
-    let specs: Vec<_> = odin_tools::Tool::ALL
+    let s = setup();
+    let engine = engine(Vec::new(), &s.cwd, Mode::Ask, &[]);
+    let names: Vec<&str> = engine
+        .tool_specs
         .iter()
-        .map(|tool| tool.spec())
+        .map(|spec| spec.name.as_str())
         .collect();
     assert_eq!(
-        session::sha256_hex(serde_json::to_string(&specs).unwrap().as_bytes()),
-        "0b70825a44106ac3c81cfbfc2500a900659f7ae784e80260f5fc57d73794c91f",
+        names,
+        [
+            "bash", "edit", "glob", "grep", "plan", "question", "raven", "read", "skill", "write"
+        ]
+    );
+    assert_eq!(
+        session::sha256_hex(
+            serde_json::to_string(&engine.tool_specs)
+                .unwrap()
+                .as_bytes()
+        ),
+        "9312ecc1870e50b5d0260b968648a6f337fa1645205ce3bc6e2f8cd807b7551c",
         "tool definitions changed; see this test's comment before updating the hash"
     );
 }
