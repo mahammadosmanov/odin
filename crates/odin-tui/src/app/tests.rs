@@ -1098,3 +1098,36 @@ fn the_prompt_history_file_is_private_and_skips_huge_prompts() {
         0o600
     );
 }
+
+/// Every slash command with odd arguments: the UI answers (a note, an op, or
+/// nothing) and stays drawable.
+#[test]
+fn every_slash_command_survives_odd_arguments() {
+    let args = [
+        "",
+        " ",
+        "x",
+        "日本語",
+        "0",
+        "-1",
+        "99999999999999999999999",
+        "../../etc/passwd",
+        "a b c d e f",
+        "\u{1b}[2J",
+        "\u{200b}",
+        &"y".repeat(5000),
+    ];
+    for command in commands::COMMANDS {
+        for arg in args {
+            let mut app = app();
+            for width in [1, 60] {
+                app.width = width;
+                app.on_paste(&format!("/{command} {arg}"));
+                app.on_key(key(KeyCode::Enter));
+                let _ = app.frame();
+                let _ = app.take_history();
+                app.ops.clear();
+            }
+        }
+    }
+}
