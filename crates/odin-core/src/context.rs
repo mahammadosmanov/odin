@@ -223,6 +223,37 @@ mod tests {
     }
 
     #[test]
+    fn strip_preamble_on_random_text_gives_a_suffix() {
+        const TOKENS: &[&str] = &[
+            "<environment>\n",
+            "</environment>",
+            "\n<project_instructions>\n",
+            "</project_instructions>",
+            "\n<skills>\n",
+            "</skills>",
+            "\n\n<handoff",
+            "</handoff>",
+            "\n<mode>\n",
+            "</mode>",
+            "\n\n",
+            "\n",
+            "é",
+            "hi",
+        ];
+        let mut state = 0xc07_u64;
+        let mut next = move |bound: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % bound as u64) as usize
+        };
+        for _ in 0..5000 {
+            let text: String = (0..next(12)).map(|_| TOKENS[next(TOKENS.len())]).collect();
+            assert!(text.ends_with(strip_preamble(&text)), "{text:?}");
+        }
+    }
+
+    #[test]
     fn folder_instructions_once_per_folder_below_cwd() {
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path().join("work");
