@@ -879,7 +879,16 @@ fn random_keys_and_pastes_never_panic() {
                     let paste: String = (0..next(20)).map(|_| TEXT[next(TEXT.len())]).collect();
                     app.on_paste(&paste);
                 }
-                1 | 2 => app.on_key(KeyEvent::new(KeyCode::Char(TEXT[next(TEXT.len())]), mods)),
+                1 | 2 => {
+                    // Half the time any ASCII letter, so Ctrl and Alt
+                    // combinations (kill, yank, word moves) are all reached.
+                    let c = if next(2) == 0 {
+                        TEXT[next(TEXT.len())]
+                    } else {
+                        char::from(b'a' + next(26) as u8)
+                    };
+                    app.on_key(KeyEvent::new(KeyCode::Char(c), mods));
+                }
                 _ => app.on_key(KeyEvent::new(CODES[next(CODES.len())], mods)),
             }
             let _ = app.frame();
