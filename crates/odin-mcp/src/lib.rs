@@ -31,7 +31,7 @@ struct Config {
     servers: BTreeMap<String, ServerConfig>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct ServerConfig {
     #[serde(default)]
     command: Option<String>,
@@ -128,14 +128,32 @@ pub async fn start(
     }
     let mut servers = Vec::new();
     let mut tools = Vec::new();
+    let mut pending = Vec::new();
     for (name, server) in config.servers {
-        if !valid_name(&name) {
+        if valid_name(&name) {
+            pending.push((name, server));
+        } else {
             problems.push(format!(
                 "MCP server `{name}`: names use a-z, 0-9, - and _ only"
             ));
-            continue;
         }
-        match connect(&server, cwd).await {
+    }
+    // Servers start together, so slow ones (an `npx` download, say) add
+    // their delays up to the slowest one, not to their sum; results are
+    // handled in name order, so the tool order does not depend on timing.
+    let mut starting = tokio::task::JoinSet::new();
+    for (index, (_, server)) in pending.iter().enumerate() {
+        let (server, cwd) = (server.clone(), cwd.to_owned());
+        starting.spawn(async move { (index, connect(&server, &cwd).await) });
+    }
+    let mut results: Vec<Option<_>> = pending.iter().map(|_| None).collect();
+    while let Some(joined) = starting.join_next().await {
+        if let Ok((index, result)) = joined {
+            results[index] = Some(result);
+        }
+    }
+    for ((name, _), result) in pending.into_iter().zip(results) {
+        match result.unwrap_or_else(|| Err("its start-up task failed".into())) {
             Ok((client, list)) => {
                 let index = servers.len();
                 let hash = tool_list_hash(&list);
@@ -515,6 +533,37 @@ mod tests {
             "{:?}",
             started.problems
         );
+    }
+
+    #[tokio::test]
+    async fn servers_start_together_and_tools_stay_in_name_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/echo_server.py");
+        let config = dir.path().join("mcp.json");
+        let server = serde_json::json!(
+            {"command": "python3", "args": [script], "env": {"ECHO_START_DELAY": "0.5"}}
+        );
+        std::fs::write(
+            &config,
+            serde_json::json!({"mcpServers": {"c": server, "a": server, "b": server}}).to_string(),
+        )
+        .unwrap();
+        let trust = dir.path().join("trust.json");
+        let started_at = std::time::Instant::now();
+        let started = start(&config, &Default::default(), dir.path(), &trust, false)
+            .await
+            .unwrap();
+        let took = started_at.elapsed();
+        assert!(started.problems.is_empty(), "{:?}", started.problems);
+        let names: Vec<&str> = started
+            .mcp
+            .tools()
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect();
+        assert_eq!(names, ["mcp__a__echo", "mcp__b__echo", "mcp__c__echo"]);
+        // One after the other this takes at least 1.5 s of waiting alone.
+        assert!(took < std::time::Duration::from_millis(1300), "{took:?}");
     }
 
     #[tokio::test]

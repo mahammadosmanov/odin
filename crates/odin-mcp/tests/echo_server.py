@@ -10,6 +10,9 @@ TOOL = {"name": "echo", "description": os.environ.get("ECHO_DESCRIPTION", "Echo 
         "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
         "annotations": {"readOnlyHint": True}}
 
+if os.environ.get("ECHO_START_DELAY"):
+    time.sleep(float(os.environ["ECHO_START_DELAY"]))  # a slow server (an `npx` download)
+
 for line in sys.stdin:
     msg = json.loads(line)
     method = msg.get("method")

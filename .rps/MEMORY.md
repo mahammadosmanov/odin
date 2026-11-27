@@ -125,6 +125,12 @@
   say to send the same system and tools). `--server-compact` is still
   unrun with a real key; check this on its first real run, and keep the
   system prompt frozen once it is in use.
+- 2026-11-27: MCP servers now start together (`JoinSet`), results handled in
+  name order. Before, N slow servers (each an `npx` download) added up; each
+  still has the 30 s limit. Test
+  `servers_start_together_and_tools_stay_in_name_order` (timing margin:
+  3 x 0.5 s start delay must take under 1.3 s; a loaded machine could flake
+  it: raise the margin first if so).
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child
