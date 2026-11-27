@@ -257,6 +257,15 @@ async fn pipes_devices_and_huge_files_are_not_read_whole() {
             out.content
         );
     }
+    // `write` cannot reach a pipe either: it needs a prior `read`, and the
+    // pipe cannot be read.
+    let out = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        run(Tool::Write, json!({"path": "pipe", "content": "x"}), &ctx),
+    )
+    .await
+    .expect("write to a pipe did not return");
+    assert!(out.is_error, "{}", out.content);
     // grep walks past both without opening them.
     std::fs::write(ctx.cwd.join("a.txt"), "needle\n").unwrap();
     let out = tokio::time::timeout(

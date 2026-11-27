@@ -34,8 +34,8 @@
   10 MB before reading (`check_readable`). Before, `read` of a FIFO blocked
   and of `/dev/zero` or a huge file filled memory; `grep` read huge files
   before skipping them. Test `pipes_devices_and_huge_files_are_not_read_whole`
-  hangs on the old code (negative check). `write` of a path that is a pipe
-  is not covered.
+  hangs on the old code (negative check). `write` to an existing pipe is
+  refused too (it needs a prior `read`, which fails); tested.
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child
