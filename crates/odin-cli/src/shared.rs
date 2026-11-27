@@ -224,6 +224,8 @@ fn same_token(given: &str, token: &str) -> bool {
 async fn web_client(stream: tokio::net::TcpStream, token: String, hub: Hub) {
     use tokio_tungstenite::tungstenite::Message;
     use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+    // The callback's error type is tungstenite's, and large.
+    #[allow(clippy::result_large_err)]
     let check = |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
         let given = request
             .uri()
