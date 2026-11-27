@@ -355,6 +355,25 @@ async fn resume_restores_history_and_closes_dangling_calls() {
 }
 
 #[test]
+fn resume_handles_a_very_long_log() {
+    let s = setup();
+    let path = s.cwd.join("big.jsonl");
+    let mut text = format!(
+        "{{\"type\":\"header\",\"version\":1,\"thread\":\"t\",\"cwd\":{:?},\"model\":\"m\",\"created\":1}}\n",
+        s.cwd.to_str().unwrap()
+    );
+    for index in 0..100_000 {
+        let role = if index % 2 == 0 { "user" } else { "assistant" };
+        text.push_str(&format!(
+            "{{\"type\":\"message\",\"message\":{{\"role\":\"{role}\",\"content\":[{{\"type\":\"text\",\"text\":\"x\"}}]}}}}\n"
+        ));
+    }
+    std::fs::write(&path, text).unwrap();
+    let thread = Thread::resume(path, None).unwrap();
+    assert_eq!(thread.messages.len(), 100_000);
+}
+
+#[test]
 fn resume_refuses_a_session_whose_folder_is_gone() {
     let s = setup();
     let project = s.cwd.join("gone");
