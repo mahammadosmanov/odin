@@ -1037,3 +1037,10 @@ async fn read_with_extreme_offset_and_limit_does_not_overflow() {
         out.content
     );
 }
+
+#[tokio::test]
+async fn a_command_with_a_nul_byte_is_an_error_not_a_panic() {
+    let (_dir, ctx) = setup();
+    let out = run(Tool::Bash, json!({"command": "echo a\u{0}b"}), &ctx).await;
+    assert!(out.is_error, "{}", out.content);
+}
