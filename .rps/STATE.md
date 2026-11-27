@@ -19,6 +19,10 @@ Profile: P1 (provisional: personal tool, one owner, no external users)
   data.
 - Behavior to know: a slow local model needing over 300 s to start answering
   now fails (retried twice); `read` refuses files over 10 MB.
+- Bugs found by new fuzz-style tests and fixed: a full-screen renderer panic
+  in a tiny terminal, and an overflow in `read` with a huge `limit`. New
+  files for prompt history, exports and the egress log are mode 0600.
+  300 tests at commit 26d6d98.
 - Prompt and tool definitions are frozen by hash tests: change them on
   purpose, then update the hash.
 - Your data folder `~/.local/share/odin` is mode 755; `odin doctor` suggests
