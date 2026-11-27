@@ -2367,6 +2367,12 @@ fn file_tools_ask_for_credential_stores_in_every_mode() {
             notes.display(),
             key.display()
         ),
+        // Moving a credential file out to a normal path.
+        format!(
+            "*** Update File: {}\n*** Move to: {}\n@@\n-x\n+y\n",
+            key.display(),
+            notes.display()
+        ),
     ] {
         let output = odin()
             .env("HOME", home.path())
