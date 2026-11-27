@@ -967,6 +967,16 @@ fn renderers_never_panic_on_random_sessions_at_tiny_sizes() {
             serde_json::from_value(serde_json::json!({"event": "notice", "message": text}))
                 .unwrap(),
         );
+        // A finished tool call whose every field is long, wide or odd.
+        for is_error in [false, true] {
+            events.push(
+                serde_json::from_value(serde_json::json!({"event": "item_completed",
+                    "item_id": format!("t{index}"),
+                    "item": {"kind": "tool_call", "name": text, "subject": text,
+                        "input": text, "output": text, "is_error": is_error}}))
+                .unwrap(),
+            );
+        }
     }
     // Approval prompts show the input (a diff for edits), so give them
     // long, wide and multi-line input of every shape.
