@@ -425,7 +425,7 @@ impl App {
             }
             Event::ApprovalRequested { request } => {
                 if !self.focused {
-                    self.notify = Some(format!("Odin asks: allow {}?", request.tool));
+                    self.notify = Some(format!("Odin asks: allow {}?", clean(&request.tool)));
                 }
                 self.approval = Some(request);
             }
