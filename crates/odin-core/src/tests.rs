@@ -403,6 +403,22 @@ fn the_system_prompt_is_frozen() {
     );
 }
 
+/// Tool definitions come before the system prompt in the cached prefix, so
+/// they are frozen like the prompt. Change a tool's name, description or
+/// schema only on purpose, then update this hash.
+#[test]
+fn the_built_in_tool_definitions_are_frozen() {
+    let specs: Vec<_> = odin_tools::Tool::ALL
+        .iter()
+        .map(|tool| tool.spec())
+        .collect();
+    assert_eq!(
+        session::sha256_hex(serde_json::to_string(&specs).unwrap().as_bytes()),
+        "0b70825a44106ac3c81cfbfc2500a900659f7ae784e80260f5fc57d73794c91f",
+        "tool definitions changed; see this test's comment before updating the hash"
+    );
+}
+
 #[test]
 fn resume_handles_a_very_long_log() {
     let s = setup();
