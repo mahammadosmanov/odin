@@ -49,6 +49,12 @@
   Before, `response.text()` had neither limit. Test
   `an_error_body_is_cut_at_the_limit`. A network error while reading a compact
   reply now shows as a decode error, not a network error.
+- 2026-11-27: Model API calls time out at 30 s to connect and 300 s to
+  receive the response head (the same 300 s as mid-stream silence). Before, a
+  server that took the request and never answered hung the call until the
+  user interrupted. A slow local model that needs more than 300 s to start
+  answering fails with the idle error and is retried twice. Test
+  `a_server_that_never_answers_ends_the_call` (3.9 s: retries wait 1 s, 2 s).
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child

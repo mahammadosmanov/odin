@@ -14,7 +14,12 @@ const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
 /// Longest silence accepted mid-stream. Anthropic sends `ping` events while a
 /// response is in progress, so a healthy stream is never this quiet.
 // ponytail: fixed value; make it configurable if slow local models need more.
+#[cfg(not(test))]
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+#[cfg(test)]
+const IDLE_TIMEOUT: Duration = Duration::from_millis(200);
+/// Longest wait to open a connection.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The HTTP client for model APIs. It follows no redirects: reqwest drops
 /// only `Authorization`, cookies, and proxy auth on a cross-host redirect
@@ -23,6 +28,7 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 pub(crate) fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(CONNECT_TIMEOUT)
         .build()
         // As `reqwest::Client::new()`, which panics on the same failure;
         // never fall back to a client that follows redirects.
@@ -54,10 +60,13 @@ pub(crate) async fn post_sse(
         for (name, value) in headers {
             builder = builder.header(*name, *value);
         }
-        let result = match builder.send().await {
-            Ok(response) if response.status().is_success() => Ok(response),
-            Ok(response) => Err(http_error(response).await),
-            Err(error) => Err(Error::Network(error)),
+        // The response head also gets the idle timeout: a server that takes
+        // the request and never answers must not hang the call.
+        let result = match tokio::time::timeout(IDLE_TIMEOUT, builder.send()).await {
+            Ok(Ok(response)) if response.status().is_success() => Ok(response),
+            Ok(Ok(response)) => Err(http_error(response).await),
+            Ok(Err(error)) => Err(Error::Network(error)),
+            Err(_) => Err(Error::Idle(IDLE_TIMEOUT)),
         };
         match result {
             Ok(response) => break response,
@@ -213,5 +222,30 @@ mod tests {
             panic!("not an HTTP error")
         };
         assert_eq!((status, body.len()), (500, super::ERROR_BODY_LIMIT));
+    }
+
+    #[tokio::test]
+    async fn a_server_that_never_answers_ends_the_call() {
+        let api = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", api.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            // Three attempts (first call and two retries); read, never reply.
+            let mut held = Vec::new();
+            for _ in 0..3 {
+                let (mut stream, _) = api.accept().unwrap();
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request).unwrap();
+                held.push(stream);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        });
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            super::post_sse(&super::client(), &url, &[], "{}".into(), |_| Ok(true)),
+        )
+        .await
+        .expect("the call hung");
+        assert!(matches!(result, Err(crate::Error::Idle(_))), "{result:?}");
+        server.join().unwrap();
     }
 }
