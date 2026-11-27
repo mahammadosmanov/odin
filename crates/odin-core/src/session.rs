@@ -504,4 +504,22 @@ mod tests {
             Ok(Entry::Header { parent: None, .. })
         ));
     }
+
+    /// pi once failed on 120k entries after a compaction (stack overflow;
+    /// its changelog, 2026-11). Odin parses line by line; this pins it.
+    #[test]
+    fn a_log_of_200k_entries_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.jsonl");
+        let mut text = String::from(
+            r#"{"type":"header","version":1,"thread":"t","cwd":"/w","model":"m","created":1}"#,
+        );
+        text.push('\n');
+        for _ in 0..200_000 {
+            text.push_str(r#"{"type":"message","message":{"role":"user","content":[{"type":"text","text":"x"}]}}"#);
+            text.push('\n');
+        }
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(SessionLog::read(&path).unwrap().len(), 200_001);
+    }
 }
