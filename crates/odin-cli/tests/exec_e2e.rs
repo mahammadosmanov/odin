@@ -2438,6 +2438,20 @@ fn prune_lists_first_then_removes_old_sessions_only() {
     assert!(running.exists() && spill.join("old-running").exists());
 }
 
+#[test]
+fn ollama_without_a_model_points_to_doctor() {
+    let output = odin()
+        .args(["exec", "--provider", "ollama", "hi"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("--model is required") && stderr.contains("odin doctor --provider ollama"),
+        "{stderr}"
+    );
+}
+
 /// `odin doctor --provider ollama` lists the pulled models from a (fake)
 /// Ollama's `GET /api/tags` and fails when the chosen model is missing or
 /// Ollama is not running.

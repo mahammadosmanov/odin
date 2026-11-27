@@ -24,9 +24,14 @@ pub(crate) fn provider(args: &Common) -> Result<(Provider, Vec<String>), String>
         return Err("--web needs the anthropic provider".into());
     }
     let need_model = || {
-        args.model
-            .clone()
-            .ok_or_else(|| format!("--model is required for provider `{name}`"))
+        args.model.clone().ok_or_else(|| {
+            let hint = if name == "ollama" {
+                " (`odin doctor --provider ollama` lists the models you have pulled)"
+            } else {
+                ""
+            };
+            format!("--model is required for provider `{name}`{hint}")
+        })
     };
     match name.as_str() {
         "anthropic" => {
