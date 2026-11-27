@@ -135,6 +135,10 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   12,705,328 bytes (budget Q4: under 30 MB).
   `--version` peak memory 7.7 MB; 0.00 s warm (0.34 s on the first run after a
   rebuild, as before).
+  282 tests at commit 5e83f63. Security fix 337f432: instruction files that
+  link to credential stores or out of the project are no longer sent to the
+  model (see MEMORY); skills got the same check (634c773); MCP startup and
+  tool-list timeouts (5e83f63).
 
 - 2026-11-24, commit b23dcc7: 244 tests (new: seeded random-input
   no-panic tests for patch, skills, rules, guard, SSE, hashline and patch
