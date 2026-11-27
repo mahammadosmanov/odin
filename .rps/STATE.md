@@ -133,6 +133,8 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   SSE lines, API bodies and head wait, MCP calls, status line, hooks). TUI
   smoke 27/27 on the release build of commit 382aa63; release binary
   12,705,328 bytes (budget Q4: under 30 MB).
+  `--version` peak memory 7.7 MB; 0.00 s warm (0.34 s on the first run after a
+  rebuild, as before).
 
 - 2026-11-24, commit b23dcc7: 244 tests (new: seeded random-input
   no-panic tests for patch, skills, rules, guard, SSE, hashline and patch
