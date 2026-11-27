@@ -67,6 +67,11 @@
 - 2026-11-27: The status line command runs at most 10 s and only its first
   64 KB of output is read. Before, `wait_with_output` held all output in
   memory and a hung script never ended. Test `endless_or_hung_commands_end`.
+- 2026-11-27: Hook commands: writing stdin now happens inside the hook
+  timeout, and each of stdout and stderr is read up to 1 MB. Before, a hook
+  that never read its stdin hung the turn once the input passed the pipe
+  buffer (about 64 KB; the write came before the timeout), and a flooding hook
+  filled memory. Test `hooks_that_ignore_input_flood_output_or_hang_end`.
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child

@@ -360,21 +360,46 @@ async fn run_command(
     let Ok(mut child) = command.spawn() else {
         return (None, String::new(), "hook did not start".into());
     };
-    if let Some(mut pipe) = child.stdin.take() {
-        let _ = pipe.write_all(stdin.as_bytes()).await;
-    }
     let timeout = handler.timeout.map_or(
         Duration::from_secs_f64(default_timeout),
         Duration::from_secs,
     );
-    match tokio::time::timeout(timeout, child.wait_with_output()).await {
-        Ok(Ok(output)) => (
-            output.status.code(),
-            String::from_utf8_lossy(&output.stdout).into_owned(),
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        ),
-        _ => (None, String::new(), "hook timed out".into()),
+    // Input, output and exit are all inside the timeout: a hook that never
+    // reads its stdin (a large input fills the pipe) or never exits must not
+    // hang the turn. Each output stream is read up to `HOOK_OUTPUT_LIMIT`.
+    let mut pipe = child.stdin.take();
+    let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
+        return (None, String::new(), "hook did not start".into());
+    };
+    let feed = async move {
+        if let Some(pipe) = pipe.as_mut() {
+            let _ = pipe.write_all(stdin.as_bytes()).await;
+        }
+        drop(pipe); // End of input.
+    };
+    let work = async {
+        let (_, out, err, status) =
+            tokio::join!(feed, read_limited(out), read_limited(err), async {
+                child.wait().await
+            });
+        (status.ok().and_then(|status| status.code()), out, err)
+    };
+    match tokio::time::timeout(timeout, work).await {
+        Ok((code, out, err)) => (code, out, err),
+        Err(_) => (None, String::new(), "hook timed out".into()),
     }
+}
+
+/// Most bytes kept from one output stream of a hook.
+const HOOK_OUTPUT_LIMIT: u64 = 1024 * 1024;
+
+/// Reads up to `HOOK_OUTPUT_LIMIT` bytes, then closes the pipe (a hook that
+/// keeps writing gets SIGPIPE).
+async fn read_limited(stream: impl tokio::io::AsyncRead + Unpin) -> String {
+    use tokio::io::AsyncReadExt;
+    let mut bytes = Vec::new();
+    let _ = stream.take(HOOK_OUTPUT_LIMIT).read_to_end(&mut bytes).await;
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// The tool name a Claude Code hook expects (`Bash`, `Edit`, ...).
@@ -535,6 +560,48 @@ mod tests {
 
     /// Hook output is untrusted program output: any text, any exit code,
     /// any event name must give an outcome, never a panic.
+    fn handler(command: &str, timeout: Option<u64>) -> Handler {
+        Handler {
+            kind: "command".into(),
+            command: command.into(),
+            args: None,
+            timeout,
+            condition: None,
+        }
+    }
+
+    /// A hook that ignores its input, one that floods its output, and one
+    /// that never exits must each end the call.
+    #[tokio::test]
+    async fn hooks_that_ignore_input_flood_output_or_hang_end() {
+        let cwd = std::env::temp_dir();
+        let big = "x".repeat(5 * 1024 * 1024);
+        // Exits at once without reading 5 MB of input.
+        let (code, out, _) = tokio::time::timeout(
+            Duration::from_secs(10),
+            run_command(&handler("echo ok", None), &big, &cwd, 600.0),
+        )
+        .await
+        .expect("a hook that ignores its input hung the call");
+        assert_eq!((code, out.trim()), (Some(0), "ok"));
+        // Endless output is cut at the limit.
+        let (_, out, _) = tokio::time::timeout(
+            Duration::from_secs(10),
+            run_command(&handler("yes", None), "", &cwd, 600.0),
+        )
+        .await
+        .expect("a flooding hook hung the call");
+        assert_eq!(out.len() as u64, HOOK_OUTPUT_LIMIT);
+        // Never exits, never reads: the timeout ends it.
+        let (code, _, err) = tokio::time::timeout(
+            Duration::from_secs(10),
+            run_command(&handler("sleep 30", Some(1)), &big, &cwd, 600.0),
+        )
+        .await
+        .expect("the hook timeout did not apply to input");
+        assert_eq!((code, err.as_str()), (None, "hook timed out"));
+    }
+
     #[test]
     fn random_hook_output_never_panics() {
         const EVENTS: &[&str] = &[
