@@ -147,6 +147,9 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   bytes, `--version` 3.24 ms, peak memory 7.77 MB, Q6 0.054 ms per tool call
   (was 0.045 before the file-type checks). Per-crate `cargo check`, rustdoc
   and fmt pass.
+  `cargo audit --no-fetch`: no findings in 280 crates against the local
+  advisory database dated 2026-10-27 (not refreshed: a fetch needs network
+  permission; CI fetches a fresh one).
 
 - 2026-11-24, commit b23dcc7: 244 tests (new: seeded random-input
   no-panic tests for patch, skills, rules, guard, SSE, hashline and patch
