@@ -292,7 +292,9 @@ fn child(server: &ServerConfig, program: &str, cwd: &Path) -> Result<TokioChildP
             .envs(inherited_env(std::env::vars_os()))
             .args(&server.args)
             .envs(&env)
-            .current_dir(cwd);
+            .current_dir(cwd)
+            // A server that ignores a closed stdin must not outlive Odin.
+            .kill_on_drop(true);
     });
     TokioChildProcess::new(command).map_err(|error| error.to_string())
 }
@@ -516,7 +518,7 @@ mod tests {
         std::fs::write(
             &config,
             serde_json::json!({"mcpServers": {
-                "echo": {"command": "python3", "args": [script], "env": {"ECHO_HANG": "1"}}
+                "echo": {"command": "python3", "args": [script], "env": {"ECHO_HANG": "1", "ECHO_PID": dir.path().join("pid")}}
             }})
             .to_string(),
         )
@@ -530,6 +532,25 @@ mod tests {
             .call("mcp__echo__echo", r#"{"text":"hi"}"#)
             .await;
         assert!(is_error && text.contains("timed out"), "{text}");
+        // Dropping the servers ends a hung one.
+        let pid = std::fs::read_to_string(dir.path().join("pid")).unwrap();
+        let alive = || {
+            std::process::Command::new("kill")
+                .args(["-0", pid.trim()])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(alive(), "the server should be running before the drop");
+        drop(started);
+        for _ in 0..100 {
+            if !alive() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        panic!("the hung server outlived its handle");
     }
 
     #[tokio::test]

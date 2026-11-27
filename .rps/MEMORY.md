@@ -57,10 +57,13 @@
   `a_server_that_never_answers_ends_the_call` (3.9 s: retries wait 1 s, 2 s).
 - 2026-11-27: An MCP call with no answer for 10 minutes fails (`CALL_TIMEOUT`),
   as `bash`'s longest timeout. Test `a_call_the_server_never_answers_times_out`
-  (fixture `ECHO_HANG`). Observed: a hung server child was NOT killed when its
-  handle dropped (the test's fixture kept running until its own sleep ended);
-  servers that read stdin exit when it closes. Not fixed: no sourced need to
-  kill stuck servers; revisit if users report orphaned MCP processes.
+  (fixture `ECHO_HANG`). Dropping the servers ends a hung one within about
+  3 s (rmcp's own graceful close; test checks this and passes with or without
+  `kill_on_drop`). The first test run left the fixture alive because the
+  runtime ended before that async close ran: when Odin exits at once, a server
+  that ignores a closed stdin may linger. `kill_on_drop(true)` is set on the
+  server command as a cheap guard for that case (not separately testable
+  in-process).
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child

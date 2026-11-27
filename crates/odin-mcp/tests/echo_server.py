@@ -3,6 +3,8 @@ request method to the file named in ECHO_LOG. With ECHO_HANG set,
 calls never get an answer."""
 import json, os, sys, time
 
+if os.environ.get("ECHO_PID"):
+    open(os.environ["ECHO_PID"], "w").write(str(os.getpid()))
 log = open(os.environ["ECHO_LOG"], "a") if os.environ.get("ECHO_LOG") else None
 TOOL = {"name": "echo", "description": os.environ.get("ECHO_DESCRIPTION", "Echo the text back."),
         "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
@@ -22,7 +24,7 @@ for line in sys.stdin:
         result = {"tools": [TOOL]}
     elif method == "tools/call":
         if os.environ.get("ECHO_HANG"):
-            time.sleep(5)  # longer than the test's call timeout
+            time.sleep(30)  # longer than the tests wait
             sys.exit(0)  # then leave, so no orphan keeps the test's pipes open
         text = msg["params"].get("arguments", {}).get("text", "")
         result = {"content": [{"type": "text", "text": "echo: " + text}], "isError": False}
