@@ -228,9 +228,9 @@ async fn connect(
         }
         _ => return Err("give either `command` or `url`".into()),
     };
-    let tools = client
-        .list_all_tools()
+    let tools = tokio::time::timeout(STARTUP_TIMEOUT, client.list_all_tools())
         .await
+        .map_err(|_| format!("no tool list within {} s", STARTUP_TIMEOUT.as_secs_f64()))?
         .map_err(|error| error.to_string())?;
     Ok((client, tools))
 }
@@ -238,9 +238,9 @@ async fn connect(
 async fn handshake<E: std::fmt::Display>(
     serving: impl std::future::Future<Output = Result<RunningService<RoleClient, ()>, E>>,
 ) -> Result<RunningService<RoleClient, ()>, String> {
-    tokio::time::timeout(std::time::Duration::from_secs(30), serving)
+    tokio::time::timeout(STARTUP_TIMEOUT, serving)
         .await
-        .map_err(|_| "no answer within 30 s".to_owned())?
+        .map_err(|_| format!("no answer within {} s", STARTUP_TIMEOUT.as_secs_f64()))?
         .map_err(|error| error.to_string())
 }
 
@@ -298,6 +298,13 @@ fn child(server: &ServerConfig, program: &str, cwd: &Path) -> Result<TokioChildP
     });
     TokioChildProcess::new(command).map_err(|error| error.to_string())
 }
+
+/// A server gets this long to answer the handshake and the tool list; one
+/// that does not is reported and skipped, and Odin starts without it.
+#[cfg(not(test))]
+const STARTUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+#[cfg(test)]
+const STARTUP_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(700);
 
 /// A call that gets no answer for this long fails, as `bash` does (its
 /// longest timeout is the same 10 minutes). Without it, a hung server holds
@@ -505,6 +512,35 @@ mod tests {
         assert_eq!(tool.spec.description, "Echo.<U+E0068><U+E0069>");
         assert!(
             started.problems[0].contains("hidden characters"),
+            "{:?}",
+            started.problems
+        );
+    }
+
+    #[tokio::test]
+    async fn a_server_that_never_lists_its_tools_is_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/echo_server.py");
+        let config = dir.path().join("mcp.json");
+        std::fs::write(
+            &config,
+            serde_json::json!({"mcpServers": {
+                "echo": {"command": "python3", "args": [script], "env": {"ECHO_NO_LIST": "1"}}
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let trust = dir.path().join("trust.json");
+        let started = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            start(&config, &Default::default(), dir.path(), &trust, false),
+        )
+        .await
+        .expect("a silent server hung startup")
+        .unwrap();
+        assert!(started.mcp.tools().is_empty());
+        assert!(
+            started.problems.iter().any(|p| p.contains("no tool list")),
             "{:?}",
             started.problems
         );

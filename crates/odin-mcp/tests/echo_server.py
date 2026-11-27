@@ -21,6 +21,9 @@ for line in sys.stdin:
         result = {"protocolVersion": msg["params"].get("protocolVersion", "2025-11-25"),
                   "capabilities": {"tools": {}}, "serverInfo": {"name": "echo", "version": "1"}}
     elif method == "tools/list":
+        if os.environ.get("ECHO_NO_LIST"):
+            time.sleep(3)  # longer than the test's startup timeout
+            sys.exit(0)
         result = {"tools": [TOOL]}
     elif method == "tools/call":
         if os.environ.get("ECHO_HANG"):

@@ -85,6 +85,10 @@
   same day (`skill_file_ok`: regular file, under 10 MB, not in a credential
   store); `odin doctor` with 299 skills still takes about 0.01 s. Not covered:
   hooks files (trust-hashed, and the agent cannot write `.odin`).
+- 2026-11-27: An MCP server gets 30 s for the handshake and 30 s for its tool
+  list (`STARTUP_TIMEOUT`). Before, the tool list had no limit: a server that
+  answered `initialize` but never `tools/list` hung Odin before the UI
+  opened. Test `a_server_that_never_lists_its_tools_is_skipped`.
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child
