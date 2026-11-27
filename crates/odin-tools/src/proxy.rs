@@ -18,6 +18,13 @@ use tokio::net::{TcpListener, TcpStream};
 /// Request heads larger than this are refused.
 const HEAD_LIMIT: usize = 16 * 1024;
 
+/// A client has this long to send its whole request head, so one that sends
+/// nothing cannot hold a task open.
+#[cfg(not(test))]
+const HEAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+#[cfg(test)]
+const HEAD_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(200);
+
 /// Starts the proxy on 127.0.0.1 and returns its port. `allow` holds
 /// domains; each also allows its subdomains. With `log`, every request's
 /// target and verdict is appended there as a JSON line (the egress audit).
@@ -55,12 +62,21 @@ async fn handle(
 ) -> std::io::Result<()> {
     let mut head = Vec::new();
     let mut buffer = [0u8; 4096];
-    while !head.windows(4).any(|window| window == b"\r\n\r\n") {
-        let read = client.read(&mut buffer).await?;
-        if read == 0 || head.len() > HEAD_LIMIT {
-            return Ok(());
+    let read_head = async {
+        while !head.windows(4).any(|window| window == b"\r\n\r\n") {
+            let read = client.read(&mut buffer).await?;
+            if read == 0 || head.len() > HEAD_LIMIT {
+                return Ok(false);
+            }
+            head.extend_from_slice(&buffer[..read]);
         }
-        head.extend_from_slice(&buffer[..read]);
+        Ok::<bool, std::io::Error>(true)
+    };
+    if !tokio::time::timeout(HEAD_TIMEOUT, read_head)
+        .await
+        .unwrap_or(Ok(false))?
+    {
+        return Ok(());
     }
     let line = String::from_utf8_lossy(&head);
     let target: String = line
@@ -301,6 +317,22 @@ mod tests {
             let ip: IpAddr = edge.parse().unwrap();
             assert_eq!(public(ip), !ip.is_multicast(), "{edge}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_silent_client_is_dropped() {
+        let port = start(vec!["localhost".into()], None).await.unwrap();
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let mut reply = Vec::new();
+        // The proxy closes the connection; without the timeout this waits.
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            stream.read_to_end(&mut reply),
+        )
+        .await
+        .expect("proxy kept a silent client open")
+        .unwrap();
+        assert!(reply.is_empty());
     }
 
     #[tokio::test]
