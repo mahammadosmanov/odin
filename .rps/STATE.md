@@ -143,6 +143,10 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   (e03ec2d), WebSocket token compare and handshake timeout (f4a1654),
   `odin prune` (756285e). Linux cross-check of `odin-tools` and
   `odin-protocol` passes; other crates need CI.
+  Budgets at commit 8b3c880 (`scripts/check-budgets.sh`): binary 12,738,528
+  bytes, `--version` 3.24 ms, peak memory 7.77 MB, Q6 0.054 ms per tool call
+  (was 0.045 before the file-type checks). Per-crate `cargo check`, rustdoc
+  and fmt pass.
 
 - 2026-11-24, commit b23dcc7: 244 tests (new: seeded random-input
   no-panic tests for patch, skills, rules, guard, SSE, hashline and patch
