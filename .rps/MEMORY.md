@@ -111,6 +111,12 @@
   comparable setting, not checked this session). Forks keep working after
   their parent is removed (they only name it). Test
   `prune_lists_first_then_removes_old_sessions_only`.
+- 2026-11-27: Interaction of two limits: `bash` output can be saved up to
+  32 MB, but `read` refuses files over 10 MB, and the system prompt says to
+  `read` the saved file. The cut-output note now says "too big for read (use
+  grep, or bash with sed -n or tail)" when the saved file is over 10 MB.
+  `read` itself does not page through big files (not built; grep and
+  `sed -n` do the job).
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child

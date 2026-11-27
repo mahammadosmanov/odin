@@ -578,6 +578,10 @@ pub fn cap(output: Output, call_id: &str, ctx: &Context) -> Output {
     let tail = ceil_char(&output.content, output.content.len() - OUTPUT_LIMIT / 2);
     let omitted = tail - head;
     let note = match saved {
+        Ok(()) if output.content.len() as u64 > MAX_FILE_BYTES => format!(
+            "\n[... {omitted} bytes omitted. Full output, too big for read (use grep, or bash with sed -n or tail): {} ...]\n",
+            path.display()
+        ),
         Ok(()) => format!(
             "\n[... {omitted} bytes omitted. Full output: {} ...]\n",
             path.display()

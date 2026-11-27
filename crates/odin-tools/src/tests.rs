@@ -296,6 +296,8 @@ async fn endless_output_is_dropped_past_a_capture_limit() {
         .unwrap()
         .len();
     assert!(saved < 33 * 1024 * 1024, "{saved}");
+    // The saved file is over what `read` loads, so the note says what to use.
+    assert!(out.content.contains("too big for read"));
 }
 
 #[test]
