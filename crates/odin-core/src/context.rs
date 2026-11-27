@@ -126,14 +126,7 @@ pub fn strip_preamble(text: &str) -> &str {
 /// The global file first, then each directory from the repository root (or
 /// `cwd` outside a repository) down to `cwd`.
 pub fn instruction_files(global_dir: &Path, cwd: &Path) -> Vec<(PathBuf, String)> {
-    let root = git_root(cwd).unwrap_or_else(|| cwd.to_owned());
-    let mut dirs: Vec<PathBuf> = cwd
-        .ancestors()
-        .take_while(|dir| dir.starts_with(&root))
-        .map(Path::to_path_buf)
-        .collect();
-    dirs.push(global_dir.to_owned());
-    dirs.reverse();
+    let (root, dirs) = instruction_dirs(global_dir, cwd);
     dirs.into_iter()
         .filter_map(|dir| {
             // The global folder is the user's own (it may link into a
@@ -145,6 +138,39 @@ pub fn instruction_files(global_dir: &Path, cwd: &Path) -> Vec<(PathBuf, String)
             })
         })
         .collect()
+}
+
+/// The repository root (or `cwd`) and the folders instruction files are
+/// read from: the global one first, then root down to `cwd`.
+fn instruction_dirs(global_dir: &Path, cwd: &Path) -> (PathBuf, Vec<PathBuf>) {
+    let root = git_root(cwd).unwrap_or_else(|| cwd.to_owned());
+    let mut dirs: Vec<PathBuf> = cwd
+        .ancestors()
+        .take_while(|dir| dir.starts_with(&root))
+        .map(Path::to_path_buf)
+        .collect();
+    dirs.push(global_dir.to_owned());
+    dirs.reverse();
+    (root, dirs)
+}
+
+/// Instruction files that exist but are not read (a link out of the project
+/// or into a credential store, a folder, an oversized file), for `odin doctor`.
+pub fn skipped_instruction_files(global_dir: &Path, cwd: &Path) -> Vec<PathBuf> {
+    let (root, dirs) = instruction_dirs(global_dir, cwd);
+    let mut skipped = Vec::new();
+    for dir in dirs {
+        let boundary = (dir != global_dir).then_some(root.as_path());
+        for name in FILE_NAMES {
+            let path = dir.join(name);
+            if std::fs::symlink_metadata(&path).is_ok()
+                && instruction_text(&path, boundary).is_none()
+            {
+                skipped.push(path);
+            }
+        }
+    }
+    skipped
 }
 
 /// An instruction file's text, or `None` if it is not a regular file of at
@@ -295,11 +321,16 @@ mod tests {
         std::os::unix::fs::symlink(outside.join("secret.txt"), project.join("AGENTS.md")).unwrap();
         let files = instruction_files(&global, &project);
         assert!(files.is_empty(), "{files:?}");
+        assert_eq!(
+            skipped_instruction_files(&global, &project),
+            [project.join("AGENTS.md")]
+        );
         std::fs::remove_file(project.join("AGENTS.md")).unwrap();
         std::os::unix::fs::symlink(project.join("real.md"), project.join("AGENTS.md")).unwrap();
         let files = instruction_files(&global, &project);
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].1, "project rules");
+        assert!(skipped_instruction_files(&global, &project).is_empty());
         // The global folder may link out (dotfile managers do).
         std::os::unix::fs::symlink(outside.join("secret.txt"), global.join("AGENTS.md")).unwrap();
         let files = instruction_files(&global, &project);

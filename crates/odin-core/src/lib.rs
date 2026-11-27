@@ -28,7 +28,7 @@ pub use odin_protocol::{Answer, ApprovalRequest};
 use odin_protocol::{Event, Item, Message, Part, Role, StopReason, ToolSpec, Usage};
 use odin_tools::{Output, Tool};
 
-pub use context::{instruction_files, preamble, strip_preamble};
+pub use context::{instruction_files, preamble, skipped_instruction_files, strip_preamble};
 pub use guard::{Decision, Guard, Mode, Rule};
 pub use server::serve;
 use session::{Entry, SessionLog};

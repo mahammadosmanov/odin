@@ -228,6 +228,12 @@ pub(crate) async fn doctor(common: Common) -> Result<ExitCode, String> {
                 .join(", "),
         }),
     );
+    for path in odin_core::skipped_instruction_files(&config, &cwd) {
+        println!(
+            "warn  {} is not read: it is not a regular file under 1 MB, or it links into a credential store or (in a project) out of the repository",
+            path.display()
+        );
+    }
     let data = data_dir();
     check(
         "data",
