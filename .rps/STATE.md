@@ -1,9 +1,28 @@
 # Current project state
 
-Updated: 2026-11-25
+Updated: 2026-11-27
 RPS protocol: `.rps/PROTOCOL.md` (starter 0.1.0)
 Stage: implementation (M0, M1 done; M2 inline UI usable; M3, M4, M5 started)
 Profile: P1 (provisional: personal tool, one owner, no external users)
+
+## Review first (changes of 2026-11-27, all local commits, none pushed)
+
+- Security: `AGENTS.md`/`CLAUDE.md`/`SKILL.md` links into credential stores or
+  out of the project are no longer read (they used to reach the model);
+  `odin exec` and `--plain` no longer print control characters from model
+  text and commands; the egress allowlist rejects odd host names.
+- Limits added (details: `docs/PLAN.md` §4.8): timeouts for model calls, MCP,
+  hooks, the status line and the proxy; size limits for `bash` output, file
+  reads, SSE lines and API error bodies.
+- New: `odin prune DAYS [--delete]` (nothing removes old sessions on its
+  own); `odin doctor` names unread instruction files and warns at 1 GiB of
+  data.
+- Behavior to know: a slow local model needing over 300 s to start answering
+  now fails (retried twice); `read` refuses files over 10 MB.
+- Prompt and tool definitions are frozen by hash tests: change them on
+  purpose, then update the hash.
+- Your data folder `~/.local/share/odin` is mode 755; `odin doctor` suggests
+  `chmod 700` (not done: your folder, your call).
 
 ## Product and current objective
 
