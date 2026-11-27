@@ -452,6 +452,23 @@ fn the_built_in_tool_definitions_are_frozen() {
         "2e1ee7fa6871b5a19370db7ecbb1d04de74654bf20fc09815d10354b098ba0f5",
         "OpenAI-family tool definitions changed; see this test's comment"
     );
+    // `--hashline` swaps `edit` for `hashline_edit`.
+    let hashline = self::engine(Vec::new(), &s.cwd, Mode::Ask, &[]).with_hashline();
+    assert!(
+        hashline
+            .tool_specs
+            .iter()
+            .any(|spec| spec.name == "hashline_edit")
+    );
+    assert_eq!(
+        session::sha256_hex(
+            serde_json::to_string(&hashline.tool_specs)
+                .unwrap()
+                .as_bytes()
+        ),
+        "5a88127ec696f2bd79ec29e4033f825936c5e566e874d4bd67fcc5e59db0dc62",
+        "hashline tool definitions changed; see this test's comment"
+    );
 }
 
 #[test]
