@@ -530,6 +530,26 @@ async fn random_op_order_never_panics_or_hangs_serve() {
         .map(|line| serde_json::from_str(line).expect(line))
         .collect();
     assert!(ops.len() >= 15);
+    // Odd arguments too (no `..` in export paths: they would write outside
+    // the test folder).
+    let mut ops = ops;
+    for line in [
+        r#"{"op":"set_mode","mode":"bogus"}"#,
+        r#"{"op":"set_mode","mode":""}"#,
+        r#"{"op":"export","path":""}"#,
+        r#"{"op":"export","path":"/"}"#,
+        r#"{"op":"export","path":"a\u0000b"}"#,
+        r#"{"op":"export","path":"missing/dir/file.txt"}"#,
+        r#"{"op":"shell","command":""}"#,
+        r#"{"op":"approve","call_id":"nope","answer":"deny"}"#,
+        r#"{"op":"answer","call_id":"nope","text":"x"}"#,
+        r#"{"op":"consult","question":""}"#,
+        r#"{"op":"aside","question":"日本語"}"#,
+        r#"{"op":"send","text":""}"#,
+        r#"{"op":"queue","text":"q"}"#,
+    ] {
+        ops.push(serde_json::from_str(line).expect(line));
+    }
     let mut state = 0x5e7_u64;
     let mut next = move |bound: usize| {
         state ^= state << 13;
