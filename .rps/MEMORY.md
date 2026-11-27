@@ -30,6 +30,12 @@
   passed the suffix check; a resolver that stops at `#` could then reach
   `evil.test`. Found by review of `proxy.rs`, not by an exploit; test
   `allowlist_and_address_rules` fails on the old code.
+- 2026-11-27: `read`, `edit` and `grep` refuse pipes, devices and files over
+  10 MB before reading (`check_readable`). Before, `read` of a FIFO blocked
+  and of `/dev/zero` or a huge file filled memory; `grep` read huge files
+  before skipping them. Test `pipes_devices_and_huge_files_are_not_read_whole`
+  hangs on the old code (negative check). `write` of a path that is a pipe
+  is not covered.
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child

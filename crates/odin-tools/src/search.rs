@@ -10,7 +10,6 @@ use crate::{Context, Output, display, is_binary, resolve_path, truncate_chars};
 
 const GREP_DEFAULT_RESULTS: usize = 200;
 const GLOB_RESULTS: usize = 200;
-const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const MATCH_LINE_CHARS: usize = 300;
 
 #[derive(Deserialize)]
@@ -48,11 +47,14 @@ pub(crate) async fn grep(input: GrepInput, ctx: &Context) -> Output {
             {
                 continue;
             }
-            let too_big = std::fs::metadata(&path).is_ok_and(|meta| meta.len() > MAX_FILE_BYTES);
+            // Pipes, devices and huge files are skipped before any read.
+            if crate::check_readable(&path).is_err() {
+                continue;
+            }
             let Ok(bytes) = std::fs::read(&path) else {
                 continue;
             };
-            if too_big || is_binary(&bytes) {
+            if is_binary(&bytes) {
                 continue;
             }
             let text = String::from_utf8_lossy(&bytes);

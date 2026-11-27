@@ -22,6 +22,9 @@ pub(crate) async fn edit(input: EditInput, ctx: &Context) -> Output {
     if input.old_string == input.new_string {
         return Output::error("old_string and new_string are the same.");
     }
+    if let Err(error) = crate::check_readable(&path) {
+        return Output::error(format!("Cannot read {}: {error}", input.path));
+    }
     let text = match tokio::fs::read_to_string(&path).await {
         Ok(text) => text,
         Err(error) => return Output::error(format!("Cannot read {}: {error}", input.path)),

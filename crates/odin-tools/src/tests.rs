@@ -226,6 +226,48 @@ async fn output_ending_in_a_huge_line_then_a_blank_line_is_kept() {
     assert!(!out.content.contains("no output"));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn pipes_devices_and_huge_files_are_not_read_whole() {
+    let (_dir, ctx) = setup();
+    // A pipe with no writer would block `read` forever; /dev/zero never ends.
+    let fifo = ctx.cwd.join("pipe");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let huge = ctx.cwd.join("huge.txt");
+    std::fs::File::create(&huge)
+        .unwrap()
+        .set_len(MAX_FILE_BYTES + 1)
+        .unwrap();
+    for path in ["pipe", "/dev/zero", "huge.txt"] {
+        let out = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            run(Tool::Read, json!({"path": path}), &ctx),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("read {path} did not return"));
+        assert!(
+            out.is_error && out.content.contains("Cannot read"),
+            "{path}: {}",
+            out.content
+        );
+    }
+    // grep walks past both without opening them.
+    std::fs::write(ctx.cwd.join("a.txt"), "needle\n").unwrap();
+    let out = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        run(Tool::Grep, json!({"pattern": "needle"}), &ctx),
+    )
+    .await
+    .expect("grep hung on a pipe");
+    assert_eq!(out.content, "a.txt:1:needle");
+}
+
 #[test]
 fn a_failed_save_says_why() {
     let (_dir, mut ctx) = setup();

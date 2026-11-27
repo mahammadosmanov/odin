@@ -37,6 +37,8 @@ pub use skills::{Skill, list_skills, metadata as skill_metadata, skill_roots};
 /// Output longer than this is cut, and the full text is saved to a file.
 const OUTPUT_LIMIT: usize = 40_000;
 const READ_LINES: usize = 2_000;
+/// Largest file `read`, `edit` and `grep` load whole.
+pub(crate) const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const LINE_CHARS: usize = 2_000;
 const BASH_TIMEOUT_MS: u64 = 120_000;
 const BASH_TIMEOUT_MAX_MS: u64 = 600_000;
@@ -679,6 +681,22 @@ fn display(cwd: &Path, path: &Path) -> String {
     path.strip_prefix(cwd).unwrap_or(path).display().to_string()
 }
 
+/// Refuses what a whole-file read must not touch: a pipe or device (it can
+/// block or never end) and a file too big to hold in memory.
+pub(crate) fn check_readable(path: &Path) -> Result<(), String> {
+    let meta = std::fs::metadata(path).map_err(|error| error.to_string())?;
+    if !meta.is_file() {
+        return Err("not a regular file".into());
+    }
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(format!(
+            "{} bytes is over the {MAX_FILE_BYTES}-byte limit; use grep, or bash with head or sed",
+            meta.len()
+        ));
+    }
+    Ok(())
+}
+
 fn is_binary(bytes: &[u8]) -> bool {
     bytes.iter().take(8_000).any(|&byte| byte == 0)
 }
@@ -697,6 +715,9 @@ async fn read(input: ReadInput, ctx: &Context) -> Output {
             "{} is a directory. Use glob to list files.",
             display(&ctx.cwd, &path)
         ));
+    }
+    if let Err(error) = check_readable(&path) {
+        return Output::error(format!("Cannot read {}: {error}", input.path));
     }
     let bytes = match tokio::fs::read(&path).await {
         Ok(bytes) => bytes,
