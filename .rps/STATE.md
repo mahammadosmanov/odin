@@ -139,6 +139,10 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   link to credential stores or out of the project are no longer sent to the
   model (see MEMORY); skills got the same check (634c773); MCP startup and
   tool-list timeouts (5e83f63).
+  288 tests at commit 48a9f0c: terminal-safe printing in `exec`/`--plain`
+  (e03ec2d), WebSocket token compare and handshake timeout (f4a1654),
+  `odin prune` (756285e). Linux cross-check of `odin-tools` and
+  `odin-protocol` passes; other crates need CI.
 
 - 2026-11-24, commit b23dcc7: 244 tests (new: seeded random-input
   no-panic tests for patch, skills, rules, guard, SSE, hashline and patch
