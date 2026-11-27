@@ -919,3 +919,54 @@ fn random_event_order_with_keys_never_panics() {
         }
     }
 }
+
+/// The renderers draw whatever the app shows, at any terminal size, as the
+/// real loop does: new history lines, then the frame.
+#[test]
+fn renderers_never_panic_on_random_sessions_at_tiny_sizes() {
+    use crate::render::{FullScreen, Screen};
+    let golden = include_str!("../../../odin-protocol/src/wire_format.jsonl");
+    let events: Vec<Event> = golden
+        .lines()
+        .filter(|line| line.contains("\"event\""))
+        .map(|line| serde_json::from_str(line).expect(line))
+        .collect();
+    let mut state = 0x5c7ee_u64;
+    let mut next = move |bound: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % bound as u64) as usize
+    };
+    for (width, height) in [(0u16, 0u16), (1, 1), (2, 3), (5, 2), (10, 4), (40, 10)] {
+        for full in [false, true] {
+            let mut app = app();
+            app.width = usize::from(width);
+            app.height = usize::from(height);
+            let mut inline = Screen::new(width, height);
+            let mut fullscreen = FullScreen::new(width, height);
+            for step in 0..1500 {
+                match next(6) {
+                    0 => app.on_key(key(KeyCode::Enter)),
+                    1 => app.on_key(key(KeyCode::Char('x'))),
+                    2 => app.on_paste("wide 日本語 😀 text\nline two"),
+                    _ => app.on_event(events[next(events.len())].clone()),
+                }
+                if step % 500 == 499 {
+                    // A resize in the middle, as a terminal can do.
+                    inline.resize(width + 1, height + 1);
+                    fullscreen.resize(width + 1, height + 1);
+                    inline.resize(width, height);
+                    fullscreen.resize(width, height);
+                }
+                let history = app.take_history();
+                let frame = app.frame();
+                let _ = if full {
+                    fullscreen.draw(&history, &frame)
+                } else {
+                    inline.draw(&history, &frame)
+                };
+            }
+        }
+    }
+}

@@ -255,7 +255,9 @@ impl FullScreen {
         if let Some(marker) = marker {
             out.push_str(&format!("\x1b[{};1H{marker}", avail + 1));
         }
-        let top = self.height - live;
+        // One live line can be taller than the screen (a tiny window): its
+        // top then starts at row 0 and the terminal clips the rest.
+        let top = self.height.saturating_sub(live);
         let mut row = top;
         for line in lines {
             out.push_str(&format!("\x1b[{};1H{line}\x1b[0m", row + 1));

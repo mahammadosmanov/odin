@@ -131,6 +131,11 @@
   `servers_start_together_and_tools_stay_in_name_order` (timing margin:
   3 x 0.5 s start delay must take under 1.3 s; a loaded machine could flake
   it: raise the margin first if so).
+- 2026-11-27: BUG FIXED. The full-screen renderer panicked ("attempt to
+  subtract with overflow", `render.rs`, `height - live`) when one live line was
+  taller than the screen, as in a tiny terminal window. Found by the new
+  `renderers_never_panic_on_random_sessions_at_tiny_sizes` (it failed before
+  the fix). Now `saturating_sub`; the line is clipped by the terminal.
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child
