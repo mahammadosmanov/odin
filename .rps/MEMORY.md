@@ -64,6 +64,9 @@
   that ignores a closed stdin may linger. `kill_on_drop(true)` is set on the
   server command as a cheap guard for that case (not separately testable
   in-process).
+- 2026-11-27: The status line command runs at most 10 s and only its first
+  64 KB of output is read. Before, `wait_with_output` held all output in
+  memory and a hung script never ended. Test `endless_or_hung_commands_end`.
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child

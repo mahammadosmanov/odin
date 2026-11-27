@@ -5,6 +5,13 @@ use tokio::io::AsyncWriteExt;
 
 /// At most this many rows are shown.
 const ROWS: usize = 5;
+/// Most output bytes read from the command.
+const LIMIT: u64 = 64 * 1024;
+/// Longest the command may run.
+#[cfg(not(test))]
+const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+#[cfg(test)]
+const TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Runs `command` in `sh` with `input` on stdin; returns its cleaned rows.
 /// Dropping the future kills the command (a newer update replaces it).
@@ -23,14 +30,28 @@ pub async fn run(command: String, input: String, columns: usize) -> Vec<String> 
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(input.as_bytes()).await;
     }
-    match child.wait_with_output().await {
-        Ok(output) if output.status.success() => {
-            crate::render::clean(&String::from_utf8_lossy(&output.stdout))
-                .lines()
-                .take(ROWS)
-                .map(str::to_owned)
-                .collect()
-        }
+    // Output past the first 64 KB is never read, and the command gets
+    // `TIMEOUT`; `yes` or a hung script must not fill memory or run forever.
+    let Some(stdout) = child.stdout.take() else {
+        return Vec::new();
+    };
+    let work = async {
+        let mut bytes = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(
+            &mut tokio::io::AsyncReadExt::take(stdout, LIMIT),
+            &mut bytes,
+        )
+        .await
+        .ok()?;
+        let status = child.wait().await.ok()?;
+        status.success().then_some(bytes)
+    };
+    match tokio::time::timeout(TIMEOUT, work).await {
+        Ok(Some(bytes)) => crate::render::clean(&String::from_utf8_lossy(&bytes))
+            .lines()
+            .take(ROWS)
+            .map(str::to_owned)
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -51,5 +72,21 @@ mod tests {
                 .await
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn endless_or_hung_commands_end() {
+        let started = std::time::Instant::now();
+        // Endless output: only the first 64 KB are read. `yes` gets SIGPIPE
+        // when the pipe closes after that.
+        let rows = super::run("yes".into(), String::new(), 80).await;
+        assert!(rows.len() <= super::ROWS);
+        // A command that prints nothing and never exits is cut at the timeout.
+        assert!(
+            super::run("sleep 30".into(), String::new(), 80)
+                .await
+                .is_empty()
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 }
