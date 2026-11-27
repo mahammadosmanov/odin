@@ -25,6 +25,7 @@ pub struct Skill {
 /// name so the list (and any prompt built from it) is stable.
 pub fn list_skills(roots: &[PathBuf]) -> Vec<Skill> {
     let mut skills: Vec<Skill> = Vec::new();
+    let secrets = crate::secret_paths(); // Once: ~600 skills are common.
     for root in roots {
         let Ok(entries) = std::fs::read_dir(root) else {
             continue;
@@ -32,6 +33,9 @@ pub fn list_skills(roots: &[PathBuf]) -> Vec<Skill> {
         let mut dirs: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
         dirs.sort();
         for dir in dirs {
+            if !skill_file_ok(&dir.join("SKILL.md"), &secrets) {
+                continue;
+            }
             let Some(text) = frontmatter(&dir.join("SKILL.md")) else {
                 continue;
             };
@@ -50,6 +54,15 @@ pub fn list_skills(roots: &[PathBuf]) -> Vec<Skill> {
     }
     skills.sort_by(|a, b| a.name.cmp(&b.name));
     skills
+}
+
+/// A `SKILL.md` must be a regular file of normal size that does not resolve
+/// into a credential store: a repository can link its skill file anywhere.
+fn skill_file_ok(path: &Path, secrets: &[PathBuf]) -> bool {
+    let Ok(real) = path.canonicalize() else {
+        return false;
+    };
+    crate::check_readable(&real).is_ok() && !secrets.iter().any(|secret| real.starts_with(secret))
 }
 
 /// The file up to the end of its frontmatter (64 KiB at most): the index
@@ -166,7 +179,12 @@ pub(crate) fn run(input: SkillInput, roots: &[PathBuf]) -> Output {
             )
         }
         "load" => match skills.iter().find(|skill| skill.name == input.name) {
-            Some(skill) => match std::fs::read_to_string(skill.dir.join("SKILL.md")) {
+            Some(skill) => match Some(skill.dir.join("SKILL.md"))
+                .filter(|path| skill_file_ok(path, &crate::secret_paths()))
+                .map_or_else(
+                    || Err(std::io::Error::other("not a readable skill file")),
+                    std::fs::read_to_string,
+                ) {
                 Ok(text) => Output::ok(format!(
                     "Skill `{}` (directory: {}; paths in it are relative to that directory):\n\n{}",
                     skill.name,
@@ -242,6 +260,32 @@ mod tests {
         assert_eq!(metadata(folded).unwrap().1, "one two");
         assert_eq!(metadata("no frontmatter"), None);
         assert_eq!(body("---\nname: x\n---\n# Title\n"), "# Title\n");
+    }
+
+    #[test]
+    fn skill_files_that_are_huge_or_not_files_are_skipped() {
+        let root = tempfile::tempdir().unwrap();
+        let ok = root.path().join("ok");
+        std::fs::create_dir(&ok).unwrap();
+        std::fs::write(
+            ok.join("SKILL.md"),
+            "---\nname: ok\ndescription: fine\n---\n",
+        )
+        .unwrap();
+        // Valid frontmatter, but a file over the read limit.
+        let huge = root.path().join("huge");
+        std::fs::create_dir(&huge).unwrap();
+        let mut text = "---\nname: huge\ndescription: big\n---\n".to_owned();
+        text.push_str(&"x".repeat(crate::MAX_FILE_BYTES as usize));
+        std::fs::write(huge.join("SKILL.md"), text).unwrap();
+        // A folder named SKILL.md.
+        let odd = root.path().join("odd");
+        std::fs::create_dir_all(odd.join("SKILL.md")).unwrap();
+        let names: Vec<String> = list_skills(&[root.path().to_owned()])
+            .into_iter()
+            .map(|skill| skill.name)
+            .collect();
+        assert_eq!(names, ["ok"]);
     }
 
     #[test]

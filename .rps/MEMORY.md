@@ -81,8 +81,10 @@
   the global folder may link anywhere except credential stores), is not a
   regular file, or is over 1 MB. Tests: `instruction_links_must_stay_in_the_project`
   and e2e `instruction_links_to_credential_stores_are_not_sent` (fails on the
-  old code: the canary text was sent). Not covered: skills (`SKILL.md` must
-  have valid frontmatter, which credential files lack) and hooks files.
+  old code: the canary text was sent). Skills got the same check later the
+  same day (`skill_file_ok`: regular file, under 10 MB, not in a credential
+  store); `odin doctor` with 299 skills still takes about 0.01 s. Not covered:
+  hooks files (trust-hashed, and the agent cannot write `.odin`).
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child
