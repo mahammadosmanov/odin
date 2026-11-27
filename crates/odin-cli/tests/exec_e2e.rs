@@ -2378,6 +2378,66 @@ fn instruction_links_to_credential_stores_are_not_sent() {
     );
 }
 
+/// `odin prune DAYS` lists old sessions, removes them (with their saved tool
+/// output) only with `--delete`, and keeps new and running ones.
+#[test]
+fn prune_lists_first_then_removes_old_sessions_only() {
+    let data = tempfile::tempdir().unwrap();
+    let sessions = data.path().join("odin/sessions");
+    let spill = data.path().join("odin/spill");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let old_time = std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 86_400);
+    let make = |id: &str, old: bool| {
+        let path = sessions.join(format!("{id}.jsonl"));
+        std::fs::write(&path, "{}\n").unwrap();
+        std::fs::create_dir_all(spill.join(id)).unwrap();
+        std::fs::write(spill.join(id).join("call_1.txt"), "saved output").unwrap();
+        if old {
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(old_time)
+                .unwrap();
+        }
+        path
+    };
+    make("old-a", true);
+    make("new-b", false);
+    // Old but running: a process holds its lock.
+    let running = make("old-running", true);
+    let held = std::fs::File::options()
+        .append(true)
+        .open(&running)
+        .unwrap();
+    held.lock().unwrap();
+    let prune = |args: &[&str]| {
+        let output = odin()
+            .env("XDG_DATA_HOME", data.path())
+            .arg("prune")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let text = prune(&["30"]);
+    assert!(text.contains("would remove old-a"), "{text}");
+    assert!(
+        !text.contains("new-b") && !text.contains("old-running"),
+        "{text}"
+    );
+    assert!(
+        sessions.join("old-a.jsonl").exists(),
+        "listing must not delete"
+    );
+    let text = prune(&["30", "--delete"]);
+    assert!(text.contains("removed old-a"), "{text}");
+    assert!(!sessions.join("old-a.jsonl").exists() && !spill.join("old-a").exists());
+    assert!(sessions.join("new-b.jsonl").exists() && spill.join("new-b").exists());
+    assert!(running.exists() && spill.join("old-running").exists());
+}
+
 /// `odin doctor --provider ollama` lists the pulled models from a (fake)
 /// Ollama's `GET /api/tags` and fails when the chosen model is missing or
 /// Ollama is not running.

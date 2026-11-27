@@ -104,6 +104,13 @@
   is 128 random bits and the listener is on 127.0.0.1, so this is hardening,
   not a found exploit. The handshake timeout has no test; the compare has a
   unit test.
+- 2026-11-27: Session logs and `spill/<id>` folders had no cleanup and grew
+  without limit. Added `odin prune DAYS` (lists; `--delete` removes; running
+  sessions kept; by log mtime). Not automatic: deleting your data is your
+  call, not a background job (Claude Code's `cleanupPeriodDays` is the
+  comparable setting, not checked this session). Forks keep working after
+  their parent is removed (they only name it). Test
+  `prune_lists_first_then_removes_old_sessions_only`.
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child

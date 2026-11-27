@@ -96,6 +96,9 @@ target/release/odin --provider ollama --model <model>
   and compaction handoffs record their parent; `odin sessions` shows `from <id>`;
   `odin sessions --tree` shows forks below their parent (Yggdrasil); `--limit N`
   (default 20) sets how many are listed.
+- Logs and saved tool output are never removed on their own. `odin prune 30`
+  lists the sessions not changed for 30 days; `odin prune 30 --delete`
+  removes them and their saved output (running sessions stay).
 - `odin eval evals -k 3` runs the eval tasks in `evals/` three times each
   and prints pass@1, pass@k, and pass^k (calls the model; costs money).
   `--trials N` is the long form of `-k`; `--bash-only` is a control run

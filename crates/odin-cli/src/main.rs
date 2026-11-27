@@ -87,6 +87,16 @@ enum Command {
         #[arg(long)]
         prune: bool,
     },
+    /// Remove session logs (and their saved tool output) not changed for
+    /// DAYS days. Without `--delete` it only lists what it would remove.
+    /// Sessions that are running are kept.
+    Prune {
+        /// Age in days.
+        days: u64,
+        /// Really remove them.
+        #[arg(long)]
+        delete: bool,
+    },
     /// List recent sessions.
     Sessions {
         /// How many to show.
@@ -612,6 +622,7 @@ fn main() -> ExitCode {
             search,
             tree,
         }) => sessions(limit, search.as_deref(), tree),
+        Some(Command::Prune { days, delete }) => sessions::prune(days, delete),
         Some(Command::Worktrees { prune }) => worktree::list(prune),
         Some(Command::Schema) => {
             let schema = serde_json::json!({

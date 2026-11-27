@@ -38,6 +38,89 @@ pub(crate) fn sessions(limit: usize, search: Option<&str>, tree: bool) -> Result
     Ok(ExitCode::SUCCESS)
 }
 
+/// `odin prune DAYS`: logs (and their `spill/<id>` folders) last changed
+/// more than `days` days ago, except running ones. Lists them; with `delete`,
+/// removes them.
+pub(crate) fn prune(days: u64, delete: bool) -> Result<ExitCode, String> {
+    let data = data_dir();
+    let cutoff = std::time::SystemTime::now()
+        .checked_sub(std::time::Duration::from_secs(days.saturating_mul(86_400)))
+        .ok_or("DAYS is too large")?;
+    let entries = match std::fs::read_dir(data.join("sessions")) {
+        Ok(entries) => entries,
+        Err(_) => {
+            println!("No sessions ({}).", data.join("sessions").display());
+            return Ok(ExitCode::SUCCESS);
+        }
+    };
+    let (mut count, mut bytes) = (0u64, 0u64);
+    let mut paths: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        if path.extension().is_none_or(|ext| ext != "jsonl") {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.modified().is_ok_and(|modified| modified < cutoff) || SessionLog::in_use(&path) {
+            continue;
+        }
+        let id = session_id(&path).to_owned();
+        let spill = data.join("spill").join(&id);
+        // Only a real folder: never follow a link out of the data folder.
+        let spill_real = std::fs::symlink_metadata(&spill).is_ok_and(|m| m.is_dir());
+        let size = meta.len() + if spill_real { folder_size(&spill) } else { 0 };
+        count += 1;
+        bytes += size;
+        println!(
+            "{} {id} ({size} bytes)",
+            if delete { "removed" } else { "would remove" }
+        );
+        if delete {
+            std::fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            if spill_real {
+                std::fs::remove_dir_all(&spill)
+                    .map_err(|error| format!("{}: {error}", spill.display()))?;
+            }
+        }
+    }
+    println!(
+        "{count} session{} {} ({bytes} bytes){}",
+        if count == 1 { "" } else { "s" },
+        if delete {
+            "removed"
+        } else {
+            "older than the limit"
+        },
+        if delete || count == 0 {
+            ""
+        } else {
+            "; run again with --delete to remove them"
+        }
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Bytes of the regular files under `dir` (links are not followed).
+fn folder_size(dir: &std::path::Path) -> u64 {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let meta = std::fs::symlink_metadata(entry.path()).ok()?;
+            Some(if meta.is_dir() {
+                folder_size(&entry.path())
+            } else if meta.is_file() {
+                meta.len()
+            } else {
+                0
+            })
+        })
+        .sum()
+}
+
 fn session_id(path: &std::path::Path) -> &str {
     path.file_stem()
         .and_then(|stem| stem.to_str())
