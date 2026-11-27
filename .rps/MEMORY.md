@@ -72,6 +72,17 @@
   that never read its stdin hung the turn once the input passed the pipe
   buffer (about 64 KB; the write came before the timeout), and a flooding hook
   filled memory. Test `hooks_that_ignore_input_flood_output_or_hang_end`.
+- 2026-11-27: SECURITY. `AGENTS.md` / `CLAUDE.md` read at session start (and
+  folder instructions read after a tool call) followed symlinks: a repository
+  could link `AGENTS.md` to `~/.ssh/id_rsa` and its text (up to 32 KiB) went to
+  the model provider with the first request, in any mode. Now
+  `instruction_text` refuses any instruction file that resolves into a
+  credential store (`secret_paths`), outside the project (git root or cwd;
+  the global folder may link anywhere except credential stores), is not a
+  regular file, or is over 1 MB. Tests: `instruction_links_must_stay_in_the_project`
+  and e2e `instruction_links_to_credential_stores_are_not_sent` (fails on the
+  old code: the canary text was sent). Not covered: skills (`SKILL.md` must
+  have valid frontmatter, which credential files lack) and hooks files.
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child

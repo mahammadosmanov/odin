@@ -2265,6 +2265,63 @@ fn file_tools_ask_for_credential_stores_in_every_mode() {
     assert_eq!(check("read", &home.path().join("notes.txt")), "allow");
 }
 
+/// A repository (or the global folder) can make `AGENTS.md` a link to a
+/// credential file; its text must not reach the model provider.
+#[cfg(unix)]
+#[test]
+fn instruction_links_to_credential_stores_are_not_sent() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(home.path().join(".ssh")).unwrap();
+    let key = home.path().join(".ssh/id_test");
+    std::fs::write(&key, "CANARY-PRIVATE-KEY").unwrap();
+    let global = home.path().join(".config/odin");
+    std::fs::create_dir_all(&global).unwrap();
+    std::os::unix::fs::symlink(&key, global.join("AGENTS.md")).unwrap();
+    let request_text = |link_project: bool| {
+        let work = tempfile::tempdir().unwrap();
+        if link_project {
+            std::os::unix::fs::symlink(&key, work.path().join("AGENTS.md")).unwrap();
+        } else {
+            std::fs::write(work.path().join("AGENTS.md"), "CANARY-RULES").unwrap();
+        }
+        let log = work.path().join("requests.jsonl");
+        let (url, _) = serve(vec![message(&[("text", "Hi.".into())], "end_turn")]);
+        let output = odin()
+            .args([
+                "exec",
+                "--provider",
+                "anthropic",
+                "--base-url",
+                &url,
+                "--no-log",
+                "-C",
+            ])
+            .arg(work.path())
+            .arg("hello")
+            .env("HOME", home.path())
+            .env_remove("XDG_CONFIG_HOME")
+            .env("ANTHROPIC_API_KEY", "fake-key")
+            .env("ODIN_LOG_REQUESTS", &log)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        std::fs::read_to_string(&log).unwrap()
+    };
+    // Control: a plain project file is sent, so the check below can fail.
+    let text = request_text(false);
+    assert!(text.contains("CANARY-RULES"));
+    assert!(!text.contains("CANARY-PRIVATE-KEY"), "global link was sent");
+    let text = request_text(true);
+    assert!(
+        !text.contains("CANARY-PRIVATE-KEY"),
+        "project link was sent"
+    );
+}
+
 /// `odin doctor --provider ollama` lists the pulled models from a (fake)
 /// Ollama's `GET /api/tags` and fails when the chosen model is missing or
 /// Ollama is not running.

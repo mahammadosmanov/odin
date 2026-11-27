@@ -136,14 +136,39 @@ pub fn instruction_files(global_dir: &Path, cwd: &Path) -> Vec<(PathBuf, String)
     dirs.reverse();
     dirs.into_iter()
         .filter_map(|dir| {
-            let path = FILE_NAMES
-                .iter()
-                .map(|name| dir.join(name))
-                .find(|path| path.is_file())?;
-            let text = std::fs::read_to_string(&path).ok()?;
-            Some((path, text))
+            // The global folder is the user's own (it may link into a
+            // dotfiles repository); project folders must stay in the project.
+            let boundary = (dir != global_dir).then_some(root.as_path());
+            FILE_NAMES.iter().find_map(|name| {
+                let path = dir.join(name);
+                Some((path.clone(), instruction_text(&path, boundary)?))
+            })
         })
         .collect()
+}
+
+/// An instruction file's text, or `None` if it is not a regular file of at
+/// most 1 MB, resolves into a credential store, or (with `boundary`) resolves
+/// outside that folder. A repository can plant `AGENTS.md` as a link to
+/// `~/.ssh/id_rsa`; its text would go to the model provider at session start.
+fn instruction_text(path: &Path, boundary: Option<&Path>) -> Option<String> {
+    let real = path.canonicalize().ok()?;
+    if odin_tools::secret_paths()
+        .iter()
+        .any(|secret| real.starts_with(secret))
+    {
+        return None;
+    }
+    if let Some(boundary) = boundary
+        && !real.starts_with(boundary.canonicalize().ok()?)
+    {
+        return None;
+    }
+    let meta = std::fs::metadata(&real).ok()?;
+    if !meta.is_file() || meta.len() > 1024 * 1024 {
+        return None;
+    }
+    std::fs::read_to_string(&real).ok()
 }
 
 /// The instruction files of `path`'s folder and its parents below `cwd`
@@ -177,7 +202,7 @@ pub(crate) fn folder_instructions(
         }
         let Some((path, text)) = FILE_NAMES.iter().find_map(|name| {
             let path = dir.join(name);
-            Some((path.clone(), std::fs::read_to_string(&path).ok()?))
+            Some((path.clone(), instruction_text(&path, Some(&cwd))?))
         }) else {
             continue;
         };
@@ -251,6 +276,41 @@ mod tests {
             let text: String = (0..next(12)).map(|_| TOKENS[next(TOKENS.len())]).collect();
             assert!(text.ends_with(strip_preamble(&text)), "{text:?}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn instruction_links_must_stay_in_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let project = root.join("project");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(project.join(".git")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret.txt"), "PRIVATE KEY").unwrap();
+        std::fs::write(project.join("real.md"), "project rules").unwrap();
+        let global = root.join("global");
+        std::fs::create_dir(&global).unwrap();
+        // A link out of the project is not read; one inside is.
+        std::os::unix::fs::symlink(outside.join("secret.txt"), project.join("AGENTS.md")).unwrap();
+        let files = instruction_files(&global, &project);
+        assert!(files.is_empty(), "{files:?}");
+        std::fs::remove_file(project.join("AGENTS.md")).unwrap();
+        std::os::unix::fs::symlink(project.join("real.md"), project.join("AGENTS.md")).unwrap();
+        let files = instruction_files(&global, &project);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].1, "project rules");
+        // The global folder may link out (dotfile managers do).
+        std::os::unix::fs::symlink(outside.join("secret.txt"), global.join("AGENTS.md")).unwrap();
+        let files = instruction_files(&global, &project);
+        assert_eq!(files.len(), 2);
+        // Folder instructions apply the same rule.
+        std::fs::create_dir(project.join("sub")).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.txt"), project.join("sub/AGENTS.md"))
+            .unwrap();
+        let mut checked = std::collections::HashSet::new();
+        let text = folder_instructions(&project, &project.join("sub/x.rs"), &mut checked);
+        assert!(!text.contains("PRIVATE KEY"), "{text}");
     }
 
     #[test]
