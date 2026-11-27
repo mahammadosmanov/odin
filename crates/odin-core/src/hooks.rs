@@ -532,6 +532,59 @@ mod tests {
         assert_eq!(input["file_path"], "a");
         assert_eq!(odin_tool_input(input), r#"{"path":"a"}"#);
     }
+
+    /// Hook output is untrusted program output: any text, any exit code,
+    /// any event name must give an outcome, never a panic.
+    #[test]
+    fn random_hook_output_never_panics() {
+        const EVENTS: &[&str] = &[
+            "PreToolUse",
+            "PostToolUse",
+            "PostToolUseFailure",
+            "PermissionRequest",
+            "UserPromptSubmit",
+            "Stop",
+            "SubagentStop",
+            "SessionStart",
+            "SessionEnd",
+            "PreCompact",
+            "Notification",
+            "Nope",
+        ];
+        const TOKENS: &[&str] = &[
+            "{",
+            "}",
+            "\"decision\":",
+            "\"block\"",
+            "\"reason\":",
+            "\"continue\":false",
+            "\"hookSpecificOutput\":",
+            "\"permissionDecision\":\"deny\"",
+            "\"additionalContext\":",
+            "\"updatedInput\":",
+            "\"updatedToolOutput\":",
+            "\"é\"",
+            "null",
+            "[]",
+            ",",
+            ":",
+            "\n",
+            "x",
+        ];
+        let mut state = 0x4b0b_u64;
+        let mut next = move |bound: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % bound as u64) as usize
+        };
+        for _ in 0..5000 {
+            let text: String = (0..next(12)).map(|_| TOKENS[next(TOKENS.len())]).collect();
+            let code = [None, Some(0), Some(1), Some(2), Some(-1)][next(5)];
+            let mut outcome = Outcome::default();
+            apply(EVENTS[next(EVENTS.len())], code, &text, &text, &mut outcome);
+        }
+    }
 }
 
 #[cfg(test)]
