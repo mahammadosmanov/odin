@@ -252,6 +252,12 @@ LEVEL` sets their own (lower effort suits subagents, per Claude's effort
 docs). A report over 40,000 characters goes to a file, like other long tool
 output.
 
+Tool limits: `read`, `edit` and `grep` skip pipes, devices and files over
+10 MB. `bash` keeps at most 32 MB of a command's output in memory and drops
+the rest with a note; output over 40,000 bytes goes to a file in the spill
+folder. A model call gets 30 s to connect and 300 s to answer; an MCP call
+gets 600 s.
+
 Edit format: `--hashline` makes `read` and `grep` show each line as `N#tag|text` and
 replaces `edit` with `hashline_edit`, which changes lines by tag and writes
 nothing if a tagged line changed since. In one author's benchmark it
