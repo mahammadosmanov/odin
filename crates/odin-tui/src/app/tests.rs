@@ -886,3 +886,36 @@ fn random_keys_and_pastes_never_panic() {
         }
     }
 }
+
+/// Events arrive in any order and repeat (a lost or replayed stream): the
+/// UI must stay drawable. The events are the protocol's golden wire lines.
+#[test]
+fn random_event_order_with_keys_never_panics() {
+    let golden = include_str!("../../../odin-protocol/src/wire_format.jsonl");
+    let events: Vec<Event> = golden
+        .lines()
+        .filter(|line| line.contains("\"event\""))
+        .map(|line| serde_json::from_str(line).expect(line))
+        .collect();
+    assert!(events.len() >= 14);
+    let mut state = 0xe7e_u64;
+    let mut next = move |bound: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % bound as u64) as usize
+    };
+    for width in [1, 9, 60] {
+        let mut app = app();
+        app.width = width;
+        for _ in 0..3000 {
+            match next(5) {
+                0 => app.on_key(key(KeyCode::Enter)),
+                1 => app.on_key(key(KeyCode::Char('y'))),
+                2 => app.on_key(key(KeyCode::Esc)),
+                _ => app.on_event(events[next(events.len())].clone()),
+            }
+            let _ = app.frame();
+        }
+    }
+}
