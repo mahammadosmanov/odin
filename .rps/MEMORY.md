@@ -117,6 +117,14 @@
   grep, or bash with sed -n or tail)" when the saved file is over 10 MB.
   `read` itself does not page through big files (not built; grep and
   `sed -n` do the job).
+- 2026-11-27: Editing `havamal.md` (the system prompt) changes the `system`
+  field of every resumed session, not its first message: one prompt-cache
+  miss per resumed session. Inference, not tested: a session compacted with
+  `--server-compact` under an older prompt and resumed under a new one may
+  get `compaction_content_mismatch` (notes `anthropic_api_constraints.md`
+  say to send the same system and tools). `--server-compact` is still
+  unrun with a real key; check this on its first real run, and keep the
+  system prompt frozen once it is in use.
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child
