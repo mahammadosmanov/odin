@@ -931,6 +931,34 @@ fn renderers_never_panic_on_random_sessions_at_tiny_sizes() {
         .filter(|line| line.contains("\"event\""))
         .map(|line| serde_json::from_str(line).expect(line))
         .collect();
+    // Long, wide, escape-laden text stresses wrapping and cursor math.
+    let nasty = [
+        "x".repeat(500),
+        "日本語".repeat(120),
+        "😀 emoji \u{200d}\u{200b} zero width ".repeat(40),
+        "tab\there \x1b[31mred\x1b]0;t\x07 \r carriage".repeat(30),
+        "line one\n\n\n".repeat(60),
+    ];
+    let mut events = events;
+    for (index, text) in nasty.iter().enumerate() {
+        let item = |kind: &str| {
+            serde_json::json!({"event": "item_started", "item_id": format!("n{index}"),
+                "item": {"kind": kind, "text": text}})
+        };
+        for kind in ["agent_message", "user_message", "reasoning"] {
+            events.push(serde_json::from_value(item(kind)).unwrap());
+        }
+        events.push(
+            serde_json::from_value(
+                serde_json::json!({"event": "item_delta", "item_id": format!("n{index}"), "delta": text}),
+            )
+            .unwrap(),
+        );
+        events.push(
+            serde_json::from_value(serde_json::json!({"event": "notice", "message": text}))
+                .unwrap(),
+        );
+    }
     let mut state = 0x5c7ee_u64;
     let mut next = move |bound: usize| {
         state ^= state << 13;
