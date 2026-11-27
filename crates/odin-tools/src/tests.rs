@@ -212,6 +212,22 @@ async fn long_output_is_cut_and_saved() {
     assert_eq!(saved.len(), 110_000);
 }
 
+#[test]
+fn a_failed_save_says_why() {
+    let (_dir, mut ctx) = setup();
+    // A file where the spill folder should be: create_dir fails.
+    let blocker = ctx.cwd.join("blocker");
+    std::fs::write(&blocker, "").unwrap();
+    ctx.spill_dir = blocker.join("spill");
+    let out = cap(Output::ok("x".repeat(OUTPUT_LIMIT * 2)), "a", &ctx);
+    assert!(
+        out.content.contains("full output not saved: "),
+        "{}",
+        out.content
+    );
+    assert!(!out.content.contains("Full output:"));
+}
+
 #[cfg(unix)]
 #[test]
 fn spill_files_are_private_and_open_folders_are_refused() {
