@@ -336,6 +336,25 @@ fn expands_variable_references() {
     assert!(expand("${NO}", get).unwrap_err().contains("NO"));
 }
 
+#[test]
+fn expand_never_panics_on_random_text() {
+    const TOKENS: &[&str] = &["${", "}", ":-", "$", "{", "KEY", "NO", "é", "日", " ", "x"];
+    let get = |name: &str| (name == "KEY").then(|| "k${NO}".to_owned());
+    let mut state = 0xe4_u64;
+    let mut next = move |bound: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % bound as u64) as usize
+    };
+    for _ in 0..5000 {
+        let text: String = (0..next(10)).map(|_| TOKENS[next(TOKENS.len())]).collect();
+        let _ = expand(&text, get);
+    }
+    // A value is not expanded twice: `${NO}` inside a value stays text.
+    assert_eq!(expand("${KEY}", get).unwrap(), "k${NO}");
+}
+
 /// The variables a stdio server inherits; others (API keys) need its `env`.
 /// Hermes Agent's list (notes `general_agents_and_security.md`).
 fn inherited_env(
