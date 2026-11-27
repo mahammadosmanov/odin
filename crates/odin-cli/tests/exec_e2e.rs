@@ -2363,6 +2363,10 @@ fn file_tools_ask_for_credential_stores_in_every_mode() {
     for body in [
         format!("*** Delete File: {}\n", key.display()),
         format!(
+            "*** Add File: {}\n+new\n",
+            home.path().join(".ssh/id_new").display()
+        ),
+        format!(
             "*** Update File: {}\n*** Move to: {}\n@@\n-x\n+y\n",
             notes.display(),
             key.display()
