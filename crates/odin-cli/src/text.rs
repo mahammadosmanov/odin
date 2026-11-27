@@ -355,6 +355,12 @@ mod tests {
     use super::printable;
 
     #[test]
+    fn one_line_display_drops_control_characters() {
+        assert_eq!(crate::first_line("a\x1b[0m\rb\nsecond", 100), "a[0mb");
+        assert_eq!(crate::first_line("abcdef", 3), "abc…");
+    }
+
+    #[test]
     fn printable_drops_control_characters_only() {
         assert_eq!(
             printable("a\x1b[31mb\x1b]52;c;x\x07c\rd\u{9b}e"),

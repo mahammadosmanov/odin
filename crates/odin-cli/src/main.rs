@@ -861,11 +861,13 @@ fn session_path(target: &str) -> PathBuf {
     }
 }
 
+/// The first line of `text`, at most `max` characters, for one-line display
+/// (control characters dropped: see `text::printable`).
 fn first_line(text: &str, max: usize) -> String {
-    let line = text.lines().next().unwrap_or_default();
+    let line = text::printable(text.lines().next().unwrap_or_default());
     match line.char_indices().nth(max) {
         Some((index, _)) => format!("{}…", &line[..index]),
-        None => line.to_owned(),
+        None => line,
     }
 }
 
