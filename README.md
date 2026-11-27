@@ -204,6 +204,8 @@ A hook can answer the model's `question` tool by allowing it with
 `updatedInput` that adds `"answer": "..."`, so a deferred question can be
 answered from outside a headless run. A hook that runs longer than 30 s shows a notice every 30 s
 (Claude Code's hook progress heartbeat).
+A hook gets 600 s by default (its `timeout`, in seconds, covers its input, output,
+and exit); Odin reads at most 1 MB from each of its stdout and stderr.
 
 ## Terminal UI keys
 
@@ -300,7 +302,8 @@ stdin (a subset of Claude Code's fields: `session_id`, `transcript_path`,
 `odin.mode`) and `COLUMNS` set; up to 5 printed rows show above the footer.
 It runs at start, after each model call, on mode changes, and every
 `"refreshInterval"` seconds if set, 300 ms after the last change; a newer run
-stops an older one. Colors are removed.
+stops an older one. Colors are removed. The command gets 10 s, and Odin reads
+at most 64 KB of its output.
 
 Rule of Two: once a session holds content from outside (an MCP tool's result
 or a `--web` search or fetch result), any action that can send data out asks,
