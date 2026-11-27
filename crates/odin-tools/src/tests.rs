@@ -277,6 +277,27 @@ async fn pipes_devices_and_huge_files_are_not_read_whole() {
     assert_eq!(out.content, "a.txt:1:needle");
 }
 
+#[tokio::test]
+async fn endless_output_is_dropped_past_a_capture_limit() {
+    let (_dir, ctx) = setup();
+    // 40 MB, more than the 32 MB kept.
+    let out = run(
+        Tool::Bash,
+        json!({"command": "head -c 40000000 /dev/zero | tr '\\0' a"}),
+        &ctx,
+    )
+    .await;
+    assert!(
+        out.content.contains("bytes were dropped"),
+        "{}",
+        out.content.len()
+    );
+    let saved = std::fs::metadata(ctx.spill_dir.join("call_1.txt"))
+        .unwrap()
+        .len();
+    assert!(saved < 33 * 1024 * 1024, "{saved}");
+}
+
 #[test]
 fn a_failed_save_says_why() {
     let (_dir, mut ctx) = setup();

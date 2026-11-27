@@ -36,6 +36,10 @@
   before skipping them. Test `pipes_devices_and_huge_files_are_not_read_whole`
   hangs on the old code (negative check). `write` to an existing pipe is
   refused too (it needs a prior `read`, which fails); tested.
+- 2026-11-27: `bash` keeps at most 32 MB of output in memory (`CAPTURE_LIMIT`);
+  the rest is read and dropped, with a note. Before, a command such as `yes`
+  filled memory until its 120 s timeout. Test
+  `endless_output_is_dropped_past_a_capture_limit`.
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child

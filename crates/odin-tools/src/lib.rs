@@ -39,6 +39,9 @@ const OUTPUT_LIMIT: usize = 40_000;
 const READ_LINES: usize = 2_000;
 /// Largest file `read`, `edit` and `grep` load whole.
 pub(crate) const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
+/// Most output `bash` keeps in memory; the rest is read and dropped, so a
+/// command like `yes` cannot fill memory before its timeout.
+const CAPTURE_LIMIT: usize = 32 * 1024 * 1024;
 const LINE_CHARS: usize = 2_000;
 const BASH_TIMEOUT_MS: u64 = 120_000;
 const BASH_TIMEOUT_MAX_MS: u64 = 600_000;
@@ -862,6 +865,7 @@ async fn bash(
     let mut group = GroupKiller(child.id());
     let mut stdout = child.stdout.take().expect("piped stdout");
     let mut buffer = Vec::new();
+    let mut dropped = 0_usize;
     let finished = tokio::time::timeout(timeout, async {
         let mut chunk = [0u8; 8192];
         let mut sent = 0; // Bytes of `buffer` already sent as progress.
@@ -870,7 +874,9 @@ async fn bash(
             if read == 0 {
                 break;
             }
-            buffer.extend_from_slice(&chunk[..read]);
+            let keep = read.min(CAPTURE_LIMIT.saturating_sub(buffer.len()));
+            dropped += read - keep;
+            buffer.extend_from_slice(&chunk[..keep]);
             if let Some(progress) = progress {
                 // Send only whole UTF-8 characters; the rest waits.
                 let valid = match std::str::from_utf8(&buffer[sent..]) {
@@ -887,7 +893,12 @@ async fn bash(
         child.wait().await
     })
     .await;
-    let text = String::from_utf8_lossy(&buffer).into_owned();
+    let mut text = String::from_utf8_lossy(&buffer).into_owned();
+    if dropped > 0 {
+        text.push_str(&format!(
+            "\n[{dropped} more bytes were dropped: over the {CAPTURE_LIMIT}-byte capture limit]"
+        ));
+    }
     if matches!(finished, Ok(Ok(_))) {
         group.0 = None; // Exited normally; nothing to clean up.
     }
