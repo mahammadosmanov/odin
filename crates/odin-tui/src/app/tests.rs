@@ -863,10 +863,10 @@ fn random_keys_and_pastes_never_panic() {
         state ^= state << 17;
         (state % bound as u64) as usize
     };
-    for width in [1, 2, 7, 60] {
+    for width in [0, 1, 2, 7, 60] {
         let mut app = app();
         app.width = width;
-        app.height = 5;
+        app.height = [0, 1, 5][width % 3];
         for _ in 0..3000 {
             let mods = [
                 KeyModifiers::NONE,
@@ -905,7 +905,7 @@ fn random_event_order_with_keys_never_panics() {
         state ^= state << 17;
         (state % bound as u64) as usize
     };
-    for width in [1, 9, 60] {
+    for width in [0, 1, 9, 60] {
         let mut app = app();
         app.width = width;
         for _ in 0..3000 {
