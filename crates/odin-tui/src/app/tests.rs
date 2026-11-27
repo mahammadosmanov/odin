@@ -992,6 +992,7 @@ fn renderers_never_panic_on_random_sessions_at_tiny_sizes() {
             "question": "long question? ".repeat(60), "options": ["日本語".repeat(80), "b", ""]}))
         .unwrap(),
     );
+    let mut prompts_drawn = std::collections::BTreeSet::new();
     let mut state = 0x5c7ee_u64;
     let mut next = move |bound: usize| {
         state ^= state << 13;
@@ -1024,6 +1025,15 @@ fn renderers_never_panic_on_random_sessions_at_tiny_sizes() {
                 }
                 let history = app.take_history();
                 let frame = app.frame();
+                for tool in ["edit", "write", "bash", "apply_patch"] {
+                    if frame
+                        .lines
+                        .iter()
+                        .any(|l| l.contains(&format!("Allow {tool}?")))
+                    {
+                        prompts_drawn.insert(tool);
+                    }
+                }
                 let _ = if full {
                     fullscreen.draw(&history, &frame)
                 } else {
@@ -1032,4 +1042,6 @@ fn renderers_never_panic_on_random_sessions_at_tiny_sizes() {
             }
         }
     }
+    // The prompts were really drawn, not skipped.
+    assert_eq!(prompts_drawn.len(), 4, "{prompts_drawn:?}");
 }
