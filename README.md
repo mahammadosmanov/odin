@@ -179,7 +179,7 @@ reused. Supported events: `SessionStart` (source and matcher `startup`,
 `resume`, `fork`, or `compact`; it runs before the first turn of a new,
 resumed, forked, or compacted session), `SessionEnd`, `UserPromptSubmit`,
 `PreToolUse` (with `updatedInput`), `PostToolUse` (with `updatedToolOutput`,
-cut to 40,000 characters like tool output),
+cut to 40,000 bytes like tool output),
 `PostToolUseFailure`, `PermissionRequest` (answers a question for you with
 `decision.behavior` allow or deny and `message`; never for a Rule of Two
 question), `SubagentStart` (`additionalContext` goes to the raven) and
@@ -249,7 +249,7 @@ file's closest lines, numbered (as OpenCode does).
 
 Ravens (read-only helper agents) use `--effort` unless `--raven-effort
 LEVEL` sets their own (lower effort suits subagents, per Claude's effort
-docs). A report over 40,000 characters goes to a file, like other long tool
+docs). A report over 40,000 bytes goes to a file, like other long tool
 output.
 
 Tool limits: `read`, `edit` and `grep` skip pipes, devices and files over
