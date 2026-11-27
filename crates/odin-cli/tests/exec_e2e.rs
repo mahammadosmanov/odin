@@ -2358,6 +2358,28 @@ fn file_tools_ask_for_credential_stores_in_every_mode() {
         text.starts_with("ask: ") && text.contains("id_test") && text.contains("credential"),
         "{text}"
     );
+    // Deleting a credential file, or moving a normal file onto one, asks too.
+    let notes = home.path().join("notes.txt");
+    for body in [
+        format!("*** Delete File: {}\n", key.display()),
+        format!(
+            "*** Update File: {}\n*** Move to: {}\n@@\n-x\n+y\n",
+            notes.display(),
+            key.display()
+        ),
+    ] {
+        let output = odin()
+            .env("HOME", home.path())
+            .args(["check", "--mode", "full", "apply_patch"])
+            .arg(format!("*** Begin Patch\n{body}*** End Patch"))
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            text.starts_with("ask: ") && text.contains("credential"),
+            "{body}: {text}"
+        );
+    }
 }
 
 /// A repository (or the global folder) can make `AGENTS.md` a link to a
