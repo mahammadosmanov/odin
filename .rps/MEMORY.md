@@ -40,6 +40,10 @@
   the rest is read and dropped, with a note. Before, a command such as `yes`
   filled memory until its 120 s timeout. Test
   `endless_output_is_dropped_past_a_capture_limit`.
+- 2026-11-27: The SSE parser keeps at most 64 MB per line and per event's
+  data. Before, a server that never sent a newline could fill memory (the idle
+  timeout does not help while bytes arrive). Cut data fails to decode, which
+  ends the call with an error. Test `a_line_without_a_newline_stops_growing`.
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child

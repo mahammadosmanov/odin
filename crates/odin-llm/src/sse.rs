@@ -38,6 +38,11 @@ pub struct SseParser {
 
 const BOM: &[u8] = b"\xEF\xBB\xBF";
 
+/// Most bytes kept for one line or one event's data. A server that never
+/// sends a newline cannot fill memory; the cut text fails to decode, which
+/// ends the call with an error.
+const MAX_BYTES: usize = 64 * 1024 * 1024;
+
 impl SseParser {
     /// A parser with no buffered input.
     pub fn new() -> Self {
@@ -57,7 +62,8 @@ impl SseParser {
                     self.after_cr = true;
                 }
                 b'\n' => self.end_line(&mut events),
-                _ => self.line.push(byte),
+                _ if self.line.len() < MAX_BYTES => self.line.push(byte),
+                _ => {}
             }
         }
         events
@@ -90,7 +96,7 @@ impl SseParser {
         };
         match field {
             "event" => value.clone_into(&mut self.event_type),
-            "data" => {
+            "data" if self.data.len() < MAX_BYTES => {
                 self.data.push_str(value);
                 self.data.push('\n');
             }
@@ -361,6 +367,19 @@ mod tests {
                     .collect()
             })
             .collect()
+    }
+
+    #[test]
+    fn a_line_without_a_newline_stops_growing() {
+        let mut parser = SseParser::new();
+        let chunk = vec![b'x'; 1024 * 1024];
+        for _ in 0..70 {
+            parser.feed(&chunk);
+        }
+        assert_eq!(parser.line.len(), MAX_BYTES);
+        // The same parser still reads the next event.
+        let events = parser.feed(b"\ndata: ok\n\n");
+        assert_eq!(events.last().map(|e| e.data.as_str()), Some("ok"));
     }
 
     #[test]
