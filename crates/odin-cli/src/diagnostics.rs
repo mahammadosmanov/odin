@@ -25,10 +25,11 @@ pub(crate) fn check(args: CheckArgs) -> Result<ExitCode, String> {
     };
     let mut guard = Guard::new(cwd, mode, parse(&common.allow)?, parse(&common.deny)?);
     guard.sandbox = common.sandbox()?;
-    let field = if tool == odin_tools::Tool::Bash {
-        "command"
-    } else {
-        "path"
+    // `apply_patch` takes the patch text; the others a command or a path.
+    let field = match tool {
+        odin_tools::Tool::Bash => "command",
+        odin_tools::Tool::ApplyPatch => "input",
+        _ => "path",
     };
     let input = serde_json::json!({ field: args.argument }).to_string();
     let (word, code) = match guard.check(tool, &input) {

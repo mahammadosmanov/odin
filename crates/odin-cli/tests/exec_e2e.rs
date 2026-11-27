@@ -2319,6 +2319,28 @@ fn file_tools_ask_for_credential_stores_in_every_mode() {
         "ask: touches a credential store"
     );
     assert_eq!(check("read", &home.path().join("notes.txt")), "allow");
+    // `apply_patch` is judged file by file: a patch on a credential file asks.
+    let patch = |file: &std::path::Path| {
+        format!(
+            "*** Begin Patch\n*** Update File: {}\n@@\n-x\n+y\n*** End Patch",
+            file.display()
+        )
+    };
+    let patched = |file: &std::path::Path| {
+        let output = odin()
+            .env("HOME", home.path())
+            .args(["check", "--mode", "full", "apply_patch"])
+            .arg(patch(file))
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    let asked = patched(&key);
+    assert!(
+        asked.starts_with("ask: ") && asked.contains("touches a credential store"),
+        "{asked}"
+    );
+    assert_eq!(patched(&home.path().join("notes.txt")), "allow");
 }
 
 /// A repository (or the global folder) can make `AGENTS.md` a link to a
