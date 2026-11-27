@@ -432,6 +432,26 @@ fn the_built_in_tool_definitions_are_frozen() {
         "9312ecc1870e50b5d0260b968648a6f337fa1645205ce3bc6e2f8cd807b7551c",
         "tool definitions changed; see this test's comment before updating the hash"
     );
+    // OpenAI-family providers also get `apply_patch`.
+    let openai = Engine::new(
+        Provider::OpenAiChat(odin_llm::OpenAiChat::new("http://x/v1", None, "m")),
+        Guard::new(s.cwd.clone(), Mode::Ask, Vec::new(), Vec::new()),
+    );
+    assert!(
+        openai
+            .tool_specs
+            .iter()
+            .any(|spec| spec.name == "apply_patch")
+    );
+    assert_eq!(
+        session::sha256_hex(
+            serde_json::to_string(&openai.tool_specs)
+                .unwrap()
+                .as_bytes()
+        ),
+        "2e1ee7fa6871b5a19370db7ecbb1d04de74654bf20fc09815d10354b098ba0f5",
+        "OpenAI-family tool definitions changed; see this test's comment"
+    );
 }
 
 #[test]
