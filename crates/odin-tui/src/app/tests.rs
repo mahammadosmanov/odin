@@ -959,6 +959,39 @@ fn renderers_never_panic_on_random_sessions_at_tiny_sizes() {
                 .unwrap(),
         );
     }
+    // Approval prompts show the input (a diff for edits), so give them
+    // long, wide and multi-line input of every shape.
+    for (tool, input) in [
+        (
+            "edit",
+            serde_json::json!({"path": "日本語/ファイル.rs", "old_string": "a\n".repeat(80), "new_string": "x".repeat(400)}),
+        ),
+        (
+            "write",
+            serde_json::json!({"path": "p", "content": "😀 wide\n".repeat(80)}),
+        ),
+        (
+            "bash",
+            serde_json::json!({"command": "echo \u{1b}[2J \r hidden ".repeat(40)}),
+        ),
+        (
+            "apply_patch",
+            serde_json::json!({"input": "*** Begin Patch\n*** Update File: a\n@@\n-old\n+new\n*** End Patch"}),
+        ),
+        ("edit", serde_json::json!({"path": 5})),
+    ] {
+        events.push(
+            serde_json::from_value(serde_json::json!({"event": "approval_requested",
+                "request": {"call_id": "ap", "tool": tool, "subject": "日本語".repeat(80),
+                    "input": input.to_string(), "reason": "long reason ".repeat(40)}}))
+            .unwrap(),
+        );
+    }
+    events.push(
+        serde_json::from_value(serde_json::json!({"event": "question", "call_id": "q",
+            "question": "long question? ".repeat(60), "options": ["日本語".repeat(80), "b", ""]}))
+        .unwrap(),
+    );
     let mut state = 0x5c7ee_u64;
     let mut next = move |bound: usize| {
         state ^= state << 13;
@@ -976,7 +1009,9 @@ fn renderers_never_panic_on_random_sessions_at_tiny_sizes() {
             for step in 0..1500 {
                 match next(6) {
                     0 => app.on_key(key(KeyCode::Enter)),
-                    1 => app.on_key(key(KeyCode::Char('x'))),
+                    1 => app.on_key(key(KeyCode::Char(
+                        ['x', 'y', 'n', '1', '2', '3', 'a'][next(7)],
+                    ))),
                     2 => app.on_paste("wide 日本語 😀 text\nline two"),
                     _ => app.on_event(events[next(events.len())].clone()),
                 }
