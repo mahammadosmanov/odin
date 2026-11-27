@@ -297,6 +297,14 @@ fn child(server: &ServerConfig, program: &str, cwd: &Path) -> Result<TokioChildP
     TokioChildProcess::new(command).map_err(|error| error.to_string())
 }
 
+/// A call that gets no answer for this long fails, as `bash` does (its
+/// longest timeout is the same 10 minutes). Without it, a hung server holds
+/// the turn until the user interrupts.
+#[cfg(not(test))]
+const CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+#[cfg(test)]
+const CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
+
 fn var(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
@@ -436,7 +444,14 @@ impl Mcp {
             }
         };
         let params = CallToolRequestParams::new(tool.tool.clone()).with_arguments(arguments);
-        match self.servers[tool.server].1.call_tool(params).await {
+        let call = self.servers[tool.server].1.call_tool(params);
+        let Ok(reply) = tokio::time::timeout(CALL_TIMEOUT, call).await else {
+            return (
+                format!("MCP call timed out after {} s.", CALL_TIMEOUT.as_secs()),
+                true,
+            );
+        };
+        match reply {
             Ok(result) => {
                 let value = serde_json::to_value(&result).unwrap_or_default();
                 let mut text: Vec<String> = value["content"]
@@ -491,6 +506,30 @@ mod tests {
             "{:?}",
             started.problems
         );
+    }
+
+    #[tokio::test]
+    async fn a_call_the_server_never_answers_times_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/echo_server.py");
+        let config = dir.path().join("mcp.json");
+        std::fs::write(
+            &config,
+            serde_json::json!({"mcpServers": {
+                "echo": {"command": "python3", "args": [script], "env": {"ECHO_HANG": "1"}}
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let trust = dir.path().join("trust.json");
+        let started = start(&config, &Default::default(), dir.path(), &trust, false)
+            .await
+            .unwrap();
+        let (text, is_error) = started
+            .mcp
+            .call("mcp__echo__echo", r#"{"text":"hi"}"#)
+            .await;
+        assert!(is_error && text.contains("timed out"), "{text}");
     }
 
     #[tokio::test]

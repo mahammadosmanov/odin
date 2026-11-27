@@ -55,6 +55,12 @@
   user interrupted. A slow local model that needs more than 300 s to start
   answering fails with the idle error and is retried twice. Test
   `a_server_that_never_answers_ends_the_call` (3.9 s: retries wait 1 s, 2 s).
+- 2026-11-27: An MCP call with no answer for 10 minutes fails (`CALL_TIMEOUT`),
+  as `bash`'s longest timeout. Test `a_call_the_server_never_answers_times_out`
+  (fixture `ECHO_HANG`). Observed: a hung server child was NOT killed when its
+  handle dropped (the test's fixture kept running until its own sleep ended);
+  servers that read stdin exit when it closes. Not fixed: no sourced need to
+  kill stuck servers; revisit if users report orphaned MCP processes.
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child

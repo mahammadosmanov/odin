@@ -1,6 +1,7 @@
 """A minimal stdio MCP server for tests: one tool, `echo`. Logs every
-request method to the file named in ECHO_LOG."""
-import json, os, sys
+request method to the file named in ECHO_LOG. With ECHO_HANG set,
+calls never get an answer."""
+import json, os, sys, time
 
 log = open(os.environ["ECHO_LOG"], "a") if os.environ.get("ECHO_LOG") else None
 TOOL = {"name": "echo", "description": os.environ.get("ECHO_DESCRIPTION", "Echo the text back."),
@@ -20,6 +21,9 @@ for line in sys.stdin:
     elif method == "tools/list":
         result = {"tools": [TOOL]}
     elif method == "tools/call":
+        if os.environ.get("ECHO_HANG"):
+            time.sleep(5)  # longer than the test's call timeout
+            sys.exit(0)  # then leave, so no orphan keeps the test's pipes open
         text = msg["params"].get("arguments", {}).get("text", "")
         result = {"content": [{"type": "text", "text": "echo: " + text}], "isError": False}
     else:
