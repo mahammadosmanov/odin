@@ -386,6 +386,48 @@ fn resume_refuses_a_session_whose_folder_is_gone() {
     assert!(error.contains("no longer exists"), "{error}");
 }
 
+/// Ops in any order, from any UI: the server must answer or ignore each one,
+/// never panic, and end once the UI goes away. The ops are the protocol's
+/// golden wire lines.
+#[tokio::test]
+async fn random_op_order_never_panics_or_hangs_serve() {
+    let golden = include_str!("../../odin-protocol/src/wire_format.jsonl");
+    let ops: Vec<odin_protocol::Op> = golden
+        .lines()
+        .filter(|line| line.starts_with("{\"op\""))
+        .map(|line| serde_json::from_str(line).expect(line))
+        .collect();
+    assert!(ops.len() >= 15);
+    let mut state = 0x5e7_u64;
+    let mut next = move |bound: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % bound as u64) as usize
+    };
+    for round in 0..5 {
+        let s = setup();
+        let engine = engine(
+            (0..300).map(|_| Response::text("ok")).collect(),
+            &s.cwd,
+            Mode::Ask,
+            &[],
+        );
+        let thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+        let picks: Vec<usize> = (0..150).map(|_| next(ops.len())).collect();
+        let ops = &ops;
+        let run = serve_with(&engine, thread, |tx, _events| async move {
+            for pick in picks {
+                tx.send(ops[pick].clone()).unwrap();
+                tokio::task::yield_now().await;
+            }
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(30), run)
+            .await
+            .unwrap_or_else(|_| panic!("serve hung (round {round})"));
+    }
+}
+
 /// Drives `serve` like a UI: `script` gets the op sender and the event
 /// receiver; the server stops when `script` returns.
 async fn serve_with<F>(engine: &Engine, thread: Thread, script: impl FnOnce(Ops, Events) -> F)
