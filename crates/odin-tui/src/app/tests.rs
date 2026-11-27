@@ -1,26 +1,26 @@
 use super::*;
 
+fn config() -> Config {
+    Config {
+        model: "claude-opus-5-5".into(),
+        mode: "ask".into(),
+        cwd: "/work".into(),
+        context_window: Some(1_000_000),
+        root: std::path::PathBuf::from("/nonexistent"),
+        sandbox: Some(true),
+        price: Some([4.0, 20.0, 0.2]),
+        history_file: None,
+        fullscreen: false,
+        status_command: None,
+        status_padding: 1,
+        status_refresh: None,
+        sessions_dir: Some("/data/sessions".into()),
+        skills: vec!["review".into(), "release-notes".into()],
+    }
+}
+
 fn app() -> App {
-    let mut app = App::new(
-        Config {
-            model: "claude-opus-5-5".into(),
-            mode: "ask".into(),
-            cwd: "/work".into(),
-            context_window: Some(1_000_000),
-            root: std::path::PathBuf::from("/nonexistent"),
-            sandbox: Some(true),
-            price: Some([4.0, 20.0, 0.2]),
-            history_file: None,
-            fullscreen: false,
-            status_command: None,
-            status_padding: 1,
-            status_refresh: None,
-            sessions_dir: Some("/data/sessions".into()),
-            skills: vec!["review".into(), "release-notes".into()],
-        },
-        60,
-        24,
-    );
+    let mut app = App::new(config(), 60, 24);
     app.take_history();
     app
 }
@@ -1059,5 +1059,33 @@ fn a_huge_paste_is_handled_quickly() {
         started.elapsed() < std::time::Duration::from_secs(5),
         "{:?}",
         started.elapsed()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_prompt_history_file_is_private_and_skips_huge_prompts() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.jsonl");
+    let mut app = App::new(
+        Config {
+            history_file: Some(path.clone()),
+            ..config()
+        },
+        60,
+        24,
+    );
+    typed(&mut app, "short prompt");
+    app.on_key(key(KeyCode::Enter));
+    let huge = "x".repeat(HISTORY_MAX_PROMPT + 1);
+    app.on_paste(&huge);
+    app.on_key(key(KeyCode::Enter));
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(saved.lines().count(), 1, "{}", saved.len());
+    assert!(saved.contains("short prompt"));
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
     );
 }

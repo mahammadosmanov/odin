@@ -1612,6 +1612,12 @@ async fn export_writes_the_conversation_and_never_replaces_a_file() {
         text.contains("User: hello") && text.contains("Agent: Hello back."),
         "{text}"
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "an export can hold secrets");
+    }
 }
 
 #[tokio::test]

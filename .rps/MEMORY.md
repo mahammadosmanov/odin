@@ -136,6 +136,15 @@
   taller than the screen, as in a tiny terminal window. Found by the new
   `renderers_never_panic_on_random_sessions_at_tiny_sizes` (it failed before
   the fix). Now `saturating_sub`; the line is clipped by the terminal.
+- 2026-11-27: Three more files Odin creates are now mode 0600 on Unix (an
+  existing file keeps its mode): the prompt history (`history.jsonl`, which can
+  hold pasted secrets; prompts over 16 KB are no longer saved, since nothing
+  trims the file), `/export` transcripts, and the egress audit log. Before,
+  they got the umask default (usually 0644). Your own data folder is mode 755,
+  so the history file would have been readable by other users on this Mac.
+  Tests: `the_prompt_history_file_is_private_and_skips_huge_prompts`, mode
+  asserts in the export and proxy tests. Not changed: trust files (they hold
+  hashes only) and files the agent writes in your project (normal mode).
 - 2026-11-22: Rejected plain-HTTP forwarding in the egress proxy (no sourced
   need; unencrypted traffic). HTTPS (CONNECT) only.
 - 2026-11-22: Session logs hold an OS file lock while open. A forked child

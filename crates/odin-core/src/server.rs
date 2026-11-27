@@ -112,16 +112,17 @@ pub async fn serve(
                 }
                 Some(Op::Export { path }) => {
                     let path = thread.cwd.join(path);
-                    let written = std::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&path)
-                        .and_then(|mut file| {
-                            std::io::Write::write_all(
-                                &mut file,
-                                crate::mimir::transcript(&thread.messages).as_bytes(),
-                            )
-                        });
+                    // A transcript can hold tool output with secrets: private.
+                    let mut options = std::fs::OpenOptions::new();
+                    options.write(true).create_new(true);
+                    #[cfg(unix)]
+                    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+                    let written = options.open(&path).and_then(|mut file| {
+                        std::io::Write::write_all(
+                            &mut file,
+                            crate::mimir::transcript(&thread.messages).as_bytes(),
+                        )
+                    });
                     say(match written {
                         Ok(()) => Event::Notice {
                             message: format!("Wrote the conversation to {}.", path.display()),

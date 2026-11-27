@@ -156,9 +156,12 @@ fn audit(log: Option<&Path>, target: &str, verdict: &str) {
         .map_or(0, |since| since.as_secs());
     let line =
         serde_json::json!({"time": time, "target": target, "verdict": verdict}).to_string() + "\n";
-    let _ = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    // The hosts a session reached say what it worked on: private.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let _ = options
         .open(path)
         .and_then(|mut file| std::io::Write::write_all(&mut file, line.as_bytes()));
 }
@@ -363,6 +366,12 @@ mod tests {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
         assert_eq!(lines.len(), 2);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&log).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "the audit log is private");
+        }
         assert_eq!(lines[0]["target"], "example.com:443");
         assert!(
             lines[0]["verdict"]

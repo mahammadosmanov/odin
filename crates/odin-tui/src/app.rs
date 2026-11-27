@@ -48,6 +48,9 @@ pub struct Config {
 
 /// At most this many saved prompts are loaded.
 const HISTORY_LIMIT: usize = 1000;
+/// A longer prompt (a pasted log, say) is sent but not saved to the history
+/// file, which nothing trims.
+const HISTORY_MAX_PROMPT: usize = 16 * 1024;
 
 fn load_history(path: Option<&std::path::Path>) -> Vec<String> {
     let Some(text) = path.and_then(|path| std::fs::read_to_string(path).ok()) else {
@@ -731,13 +734,18 @@ impl App {
             return;
         }
         let text = self.skill_prompt(&text).unwrap_or(text);
-        if let Some(path) = &self.config.history_file {
+        if let Some(path) = &self.config.history_file
+            && text.len() <= HISTORY_MAX_PROMPT
+        {
             use std::io::Write;
             let line = serde_json::to_string(&text).expect("serializes");
             // History is a convenience: a write error is not worth a message.
-            let _ = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
+            let mut options = std::fs::OpenOptions::new();
+            options.create(true).append(true);
+            // Prompts can hold pasted secrets: only you may read the file.
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let _ = options
                 .open(path)
                 .and_then(|mut file| writeln!(file, "{line}"));
         }
