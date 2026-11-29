@@ -265,3 +265,6 @@ workflow in `.github/workflows/ci.yml` runs the Linux sandbox tests);
   the RustSec DB (1571 advisories), scanned 280 crate dependencies: exit 0, no
   vulnerabilities. One informational warning: `chrono` 0.4.45 unmaintained
   (RUSTSEC-2026-0543). Not fixed; no security finding.
+  chrono comes only through `rmcp` 3.11.0 (MCP SDK). `cargo update --dry-run`
+  for rmcp and chrono: 0 packages to update within semver. Fix needs an
+  upstream rmcp release; no change made.
