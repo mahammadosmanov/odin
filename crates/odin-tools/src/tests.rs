@@ -469,6 +469,8 @@ async fn sandbox_keeps_writes_in_the_workspace_and_blocks_network() {
     // Outside the temp dir, which the sandbox may write to.
     let home = std::env::var("HOME").unwrap();
     let dir = tempfile::tempdir_in(&home).unwrap();
+    // A real repo has .git. Bubblewrap only protects folders that exist.
+    std::fs::create_dir(dir.path().join(".git")).unwrap();
     let mut ctx = Context::new(dir.path().to_owned(), dir.path().join("spill"));
     ctx.sandbox = true;
     let outside = tempfile::tempdir_in(&home).unwrap();
