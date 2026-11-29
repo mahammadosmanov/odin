@@ -490,7 +490,10 @@ async fn sandbox_keeps_writes_in_the_workspace_and_blocks_network() {
     );
     assert!(!escape.exists());
     let git = run("mkdir .git".into()).await;
-    assert!(git.contains("Operation not permitted"), "{git}");
+    assert!(
+        git.contains("Operation not permitted") || git.contains("Read-only file system"),
+        "{git}"
+    );
     let net = run("curl -s -m 5 -o /dev/null http://1.1.1.1; echo status=$?".into()).await;
     assert!(net.starts_with("status=7"), "{net}");
     // Opting out runs plainly (the guard asks first).
