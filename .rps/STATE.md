@@ -257,3 +257,7 @@ workflow in `.github/workflows/ci.yml` runs the Linux sandbox tests);
   Q6 0.048 ms per tool call (all under budget). `scripts/tui-smoke.py` 27/27
   ok, exit 0 (debug build). Clippy, fmt, rustdoc clean. Not done: cargo-audit
   DB refresh (needs owner yes: network download).
+- 2026-11-29: scan of non-test `unwrap`/`expect`/`unreachable!` (odin-cli,
+  odin-core, odin-llm, odin-mcp, odin-tui). 15 sites: serde of plain types,
+  mutex locks, and invariants set just above (editor `rows`, `open`,
+  `Runner::Mcp` only when `mcp_tool` is Some). No change needed.
