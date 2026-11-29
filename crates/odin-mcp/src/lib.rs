@@ -321,8 +321,9 @@ fn child(server: &ServerConfig, program: &str, cwd: &Path) -> Result<TokioChildP
 /// that does not is reported and skipped, and Odin starts without it.
 #[cfg(not(test))]
 const STARTUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+// ponytail: CI runners are slow; 700 ms skipped healthy servers (run 46266927144).
 #[cfg(test)]
-const STARTUP_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(700);
+const STARTUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// A call that gets no answer for this long fails, as `bash` does (its
 /// longest timeout is the same 10 minutes). Without it, a hung server holds

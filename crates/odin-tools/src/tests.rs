@@ -483,7 +483,11 @@ async fn sandbox_keeps_writes_in_the_workspace_and_blocks_network() {
         "ok\n"
     );
     let blocked = run(format!("echo x > {}", escape.display())).await;
-    assert!(blocked.contains("Operation not permitted"), "{blocked}");
+    // Linux (bubblewrap) says "Read-only file system"; macOS says "Operation not permitted".
+    assert!(
+        blocked.contains("Operation not permitted") || blocked.contains("Read-only file system"),
+        "{blocked}"
+    );
     assert!(!escape.exists());
     let git = run("mkdir .git".into()).await;
     assert!(git.contains("Operation not permitted"), "{git}");
