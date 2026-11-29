@@ -251,3 +251,9 @@ workflow in `.github/workflows/ci.yml` runs the Linux sandbox tests);
 `cargo build --release`, `odin doctor`, a real run, `odin eval evals -k 3
 --max-cost 5` (costs money; the cap bounds it); then the same with
 `--hashline` (and with `--provider ollama` models) to choose edit formats.
+
+- 2026-11-29, commit a210e13 (local, no code change): `scripts/check-budgets.sh`
+  binary 12,755,904 bytes, `--version` 3.21 ms, peak memory 7,684,096 bytes,
+  Q6 0.048 ms per tool call (all under budget). `scripts/tui-smoke.py` 27/27
+  ok, exit 0 (debug build). Clippy, fmt, rustdoc clean. Not done: cargo-audit
+  DB refresh (needs owner yes: network download).
