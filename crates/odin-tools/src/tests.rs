@@ -491,7 +491,7 @@ async fn sandbox_keeps_writes_in_the_workspace_and_blocks_network() {
         "{blocked}"
     );
     assert!(!escape.exists());
-    let git = run("mkdir .git".into()).await;
+    let git = run("mkdir .git/hooks-test".into()).await;
     assert!(
         git.contains("Operation not permitted") || git.contains("Read-only file system"),
         "{git}"
@@ -500,7 +500,7 @@ async fn sandbox_keeps_writes_in_the_workspace_and_blocks_network() {
     assert!(net.starts_with("status=7"), "{net}");
     // Opting out runs plainly (the guard asks first).
     let input =
-        serde_json::json!({ "command": "mkdir .git && echo made", "outside_sandbox": true })
+        serde_json::json!({ "command": "mkdir .git/outside && echo made", "outside_sandbox": true })
             .to_string();
     assert_eq!(
         Tool::Bash.run(&input, "c", &ctx, None).await.content,
