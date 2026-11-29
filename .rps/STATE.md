@@ -173,6 +173,9 @@ engine, terminal UI). Objective now: finish M2 terminal UI (see `docs/PLAN.md` Â
   `cargo audit --no-fetch`: no findings in 280 crates against the local
   advisory database dated 2026-10-27 (not refreshed: a fetch needs network
   permission; CI fetches a fresh one).
+- 2026-11-29, commit c8e9615: `cargo test --workspace` 301 passed, 0 failed
+  (per-crate counts 8+1+48+1+90+38+10+5+41+59). Two more runs: 301 passed,
+  0 failed each (no flake seen in 3 runs).
 
 - 2026-11-24, commit b23dcc7: 244 tests (new: seeded random-input
   no-panic tests for patch, skills, rules, guard, SSE, hashline and patch
