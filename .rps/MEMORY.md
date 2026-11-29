@@ -132,7 +132,9 @@
   still has the 30 s limit. Test
   `servers_start_together_and_tools_stay_in_name_order` (timing margin:
   3 x 0.5 s start delay must take under 1.3 s; a loaded machine could flake
-  it: raise the margin first if so).
+  it: raise the margin first if so). Also: test `STARTUP_TIMEOUT` is 700 ms
+  and the fixture delay is 500 ms, so a loaded machine can skip a server
+  (flake). Checked 2026-11-29: 3 clean runs, fmt/clippy/rustdoc clean.
 - 2026-11-27: BUG FIXED. The full-screen renderer panicked ("attempt to
   subtract with overflow", `render.rs`, `height - live`) when one live line was
   taller than the screen, as in a tiny terminal window. Found by the new
