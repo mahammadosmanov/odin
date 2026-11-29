@@ -261,3 +261,7 @@ workflow in `.github/workflows/ci.yml` runs the Linux sandbox tests);
   odin-core, odin-llm, odin-mcp, odin-tui). 15 sites: serde of plain types,
   mutex locks, and invariants set just above (editor `rows`, `open`,
   `Runner::Mcp` only when `mcp_tool` is Some). No change needed.
+- 2026-11-29: owner approved the advisory DB download. `cargo audit` fetched
+  the RustSec DB (1571 advisories), scanned 280 crate dependencies: exit 0, no
+  vulnerabilities. One informational warning: `chrono` 0.4.45 unmaintained
+  (RUSTSEC-2026-0543). Not fixed; no security finding.
