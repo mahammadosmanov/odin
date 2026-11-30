@@ -16,7 +16,7 @@ workspace = true
 [dependencies]
 futures-util = { version = "0.3.34", default-features = false, features = ["alloc", "sink"] }
 schemars = "1.2.3"
-tokio-tungstenite = { version = "0.29.0", default-features = false, features = ["handshake"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 clap = { version = "4.6.9", features = ["derive", "env"] }
 odin-core = { version = "0.0.1", path = "../odin-core" }
 odin-llm = { version = "0.0.1", path = "../odin-llm" }
