@@ -375,6 +375,13 @@ mod tests {
             "one writer at a time"
         );
         drop(log);
+        // A forked child can hold the lock for a moment (see `lock`).
+        for _ in 0..40 {
+            if !SessionLog::in_use(&path) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         assert!(!SessionLog::in_use(&path));
         assert!(
             SessionLog::create(path.clone(), &header).is_err(),
