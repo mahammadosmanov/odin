@@ -35,7 +35,6 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo install cargo-audit --version 0.22.2 --locked && cargo audit
       - name: Budgets (docs/PLAN.md §7)
-        if: runner.os == 'macOS'
         # A shared runner is slower than the owner's Mac (10.07 ms against a
         # 10 ms limit, run 47126022344), so its start-time limit is 20 ms.
         env:
