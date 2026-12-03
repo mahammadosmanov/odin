@@ -382,7 +382,8 @@ struct Setup {
 impl Common {
     fn sandbox(&self) -> Result<bool, String> {
         match self.sandbox.as_str() {
-            // The Linux (bubblewrap) sandbox is not tested yet: opt-in only.
+            // Linux stays opt-in: bubblewrap cannot block the creation of a
+            // missing protected folder (docs/PLAN.md §11, question 5).
             "auto" => Ok(cfg!(target_os = "macos") && odin_tools::sandbox_available()),
             "off" => Ok(false),
             "on" if odin_tools::sandbox_available() => Ok(true),
