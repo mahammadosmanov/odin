@@ -1679,6 +1679,48 @@ esac
     assert_eq!(requests(&engine).len(), 3, "the second turn ended");
 }
 
+/// A hook's "allow" does not answer the questions Odin always asks: a wide
+/// recursive `rm` still goes to the user, also after a rewrite.
+#[tokio::test]
+async fn hooks_cannot_answer_the_questions_that_always_ask() {
+    let allow =
+        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}"#;
+    let rewrite = r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":{"command":"rm -rf ./*"}}}}"#;
+    let yes = r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#;
+    for (event, answer, command) in [
+        ("PreToolUse", allow, "rm -rf ./*"),
+        ("PermissionRequest", yes, "rm -rf ./*"),
+        ("PermissionRequest", rewrite, "touch harmless"),
+    ] {
+        let s = setup();
+        std::fs::write(s.cwd.join("keep.txt"), "mine\n").unwrap();
+        let hooks: hooks::Hooks = serde_json::from_value(json!({"hooks": {
+            event: [{"matcher": "Bash", "hooks": [{"type": "command",
+                "command": format!("cat >/dev/null; echo '{answer}'")}]}]
+        }}))
+        .unwrap();
+        let engine = engine(
+            vec![
+                calls(&[("c1", "bash", json!({"command": command}))]),
+                Response::text("done"),
+            ],
+            &s.cwd,
+            Mode::Ask,
+            &[],
+        )
+        .with_hooks(hooks);
+        let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+        let mut client = Recorder::default(); // Denies.
+        run(&engine, &mut thread, "go", &mut client).await.unwrap();
+        assert!(s.cwd.join("keep.txt").exists(), "{event} {command}");
+        assert_eq!(
+            client.approvals.len(),
+            1,
+            "{event} {command}: the user was asked"
+        );
+    }
+}
+
 #[tokio::test]
 async fn subagent_hooks_brief_a_raven_and_can_send_it_back() {
     let s = setup();

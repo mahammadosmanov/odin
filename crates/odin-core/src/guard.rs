@@ -221,6 +221,42 @@ impl Guard {
         });
     }
 
+    /// Why this call needs a person whatever the mode, the allow rules, or a
+    /// hook's "allow" say: a recursive `rm` aimed wide, or a file tool on a
+    /// credential store. `None` for other calls.
+    pub fn always_asks(&self, tool: Tool, input: &str) -> Option<String> {
+        if tool == Tool::ApplyPatch {
+            let paths = odin_tools::patch_paths(input).ok()?;
+            return paths.into_iter().find_map(|(path, _)| {
+                let input = serde_json::json!({ "path": path }).to_string();
+                let reason = self.always_asks(Tool::Edit, &input)?;
+                Some(format!("{path}: {reason}"))
+            });
+        }
+        match self.subject(tool, input) {
+            // Claude Code 2.1.330 makes `rm` aimed at the root, home, a
+            // top-level folder or the working folder ask, and refuses it
+            // where nobody can answer (notes `claude_code_and_codex.md`).
+            // The sandbox allows workspace writes, so it does not stop
+            // `rm -rf .`.
+            Subject::Command(command) if wide_rm(&command, &self.workspace) => {
+                Some("removes the root, home, a top-level folder, or the working folder".into())
+            }
+            // The sandbox hides credential stores from commands; file tools
+            // run outside it, so they ask for those paths (Odin's choice, as
+            // for wide `rm`). Search tools skip hidden folders, so a search
+            // of a parent folder does not enter them.
+            Subject::Path { absolute, .. }
+                if odin_tools::secret_paths()
+                    .iter()
+                    .any(|secret| absolute.starts_with(secret)) =>
+            {
+                Some("touches a credential store".into())
+            }
+            _ => None,
+        }
+    }
+
     /// The decision for one call of `tool` with its raw JSON input.
     pub fn check(&self, tool: Tool, input: &str) -> Decision {
         // A patch is judged file by file, as edit (or write for new files);
@@ -254,28 +290,9 @@ impl Guard {
         if self.mode == Mode::ReadOnly && !tool.read_only() {
             return Decision::Deny("read-only mode allows only read, grep, and glob".into());
         }
-        // Before allow rules and full mode: Claude Code 2.1.330 makes `rm`
-        // aimed at the root, home, a top-level folder or the working folder
-        // ask, and refuses it where nobody can answer (notes
-        // `claude_code_and_codex.md`). The sandbox allows workspace writes,
-        // so it does not stop `rm -rf .`.
-        if let Subject::Command(command) = &subject
-            && wide_rm(command, &self.workspace)
-        {
-            return Decision::Ask(
-                "removes the root, home, a top-level folder, or the working folder".into(),
-            );
-        }
-        // The sandbox hides credential stores from commands; file tools run
-        // outside it, so they ask for those paths in every mode (Odin's
-        // choice, as for wide `rm`). Search tools skip hidden folders, so a
-        // search of a parent folder does not enter them.
-        if let Subject::Path { absolute, .. } = &subject
-            && odin_tools::secret_paths()
-                .iter()
-                .any(|secret| absolute.starts_with(secret))
-        {
-            return Decision::Ask("touches a credential store".into());
+        // Before allow rules and full mode.
+        if let Some(reason) = self.always_asks(tool, input) {
+            return Decision::Ask(reason);
         }
         if self.allow.iter().any(|rule| rule.allows(tool, &subject)) {
             return Decision::Allow;

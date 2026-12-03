@@ -159,6 +159,13 @@ impl Engine {
                     (None, _, decision) => decision,
                 };
             }
+            // A hook's "allow" does not answer the questions that always ask.
+            if matches!(decision, Decision::Allow)
+                && let Runner::Tool(builtin) = tool
+                && let Some(reason) = self.guard().always_asks(builtin, &input)
+            {
+                decision = Decision::Ask(reason);
+            }
             // Rule of Two (Meta, notes `general_agents_and_security.md`):
             // private data (the workspace) is always present, so once
             // untrusted content is in the session, an action that can send
@@ -224,6 +231,14 @@ impl Engine {
                                         .into(),
                                 );
                             }
+                        }
+                        // Judged after any rewrite: a hook may deny such a
+                        // call, but not allow it for the user.
+                        if matches!(decision, Decision::Allow)
+                            && let Runner::Tool(builtin) = tool
+                            && let Some(reason) = self.guard().always_asks(builtin, &input)
+                        {
+                            decision = Decision::Ask(reason);
                         }
                     }
                     _ => {}
