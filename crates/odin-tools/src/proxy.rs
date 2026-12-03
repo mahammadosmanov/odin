@@ -5,15 +5,28 @@
 //! (`general_agents_and_security.md`), it refuses private, loopback, and
 //! link-local addresses and connects to the exact address it checked.
 //!
+//! On Linux the sandbox has its own network namespace, so the host's
+//! loopback is out of reach. [`bridge`] puts a Unix socket in front of the
+//! proxy, and [`relay`] runs inside the sandbox, listening on the same
+//! loopback port and forwarding to that socket. The TCP → Unix socket → TCP
+//! shape follows Codex (`codex-rs/linux-sandbox/README.md`, "managed proxy
+//! mode") and Anthropic's sandbox-runtime (`linux-sandbox-utils.ts`, which
+//! uses socat); bubblewrap brings up `lo` in a new network namespace
+//! (`bubblewrap.c`, `loopback_setup`). All fetched 2026-12-03.
+//!
 //! ponytail: CONNECT only (HTTPS and other TLS); plain-HTTP forwarding is
 //! not supported. It only constrains programs that honor `HTTPS_PROXY`;
 //! others simply get no network.
 
+use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
 
 /// Request heads larger than this are refused.
 const HEAD_LIMIT: usize = 16 * 1024;
@@ -24,6 +37,104 @@ const HEAD_LIMIT: usize = 16 * 1024;
 const HEAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 #[cfg(test)]
 const HEAD_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// How a Linux sandbox reaches one proxy: the Unix socket in front of it
+/// and the program (the `odin` binary) that relays to it from inside.
+#[derive(Clone, Debug)]
+pub struct Route {
+    /// The Unix socket in front of the proxy.
+    pub socket: PathBuf,
+    /// The relay program mounted into the sandbox.
+    pub relay: PathBuf,
+}
+
+/// Routes by proxy port. A process-wide table: the port is what every tool
+/// context already carries. The socket folders live as long as the process.
+/// ponytail: they stay in the temp folder after exit; the OS clears it.
+static ROUTES: Mutex<BTreeMap<u16, (Route, tempfile::TempDir)>> = Mutex::new(BTreeMap::new());
+
+/// The route [`bridge`] opened for this proxy port.
+pub fn route(port: u16) -> Option<Route> {
+    let routes = ROUTES.lock().unwrap_or_else(|error| error.into_inner());
+    routes.get(&port).map(|(route, _)| route.clone())
+}
+
+/// Opens a private Unix socket that forwards to the proxy on `port`.
+/// `relay` is a program that takes `__relay SOCKET PORT -- COMMAND...` and
+/// calls [`relay()`].
+pub fn bridge(port: u16, relay: PathBuf) -> std::io::Result<Route> {
+    let folder = tempfile::Builder::new()
+        .prefix("odin-proxy-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()?;
+    let socket = folder.path().join("proxy.sock");
+    let listener = UnixListener::bind(&socket)?;
+    tokio::spawn(async move {
+        while let Ok((mut inside, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut proxy = TcpStream::connect(("127.0.0.1", port)).await?;
+                tokio::io::copy_bidirectional(&mut inside, &mut proxy).await
+            });
+        }
+    });
+    let route = Route { socket, relay };
+    ROUTES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(port, (route.clone(), folder));
+    Ok(route)
+}
+
+/// The in-sandbox half: listens on 127.0.0.1:`port`, forwards each
+/// connection to `socket`, runs `command`, and returns its exit code. It
+/// listens before the command starts, and the command is its child, so
+/// nothing outlives it to hold the command's output open.
+pub async fn relay(socket: &Path, port: u16, command: &[String]) -> std::io::Result<u8> {
+    let Some((program, args)) = command.split_first() else {
+        return Err(std::io::Error::other("relay: no command"));
+    };
+    let listener = TcpListener::bind(("127.0.0.1", port)).await?;
+    let mut child = tokio::process::Command::new(program).args(args).spawn()?;
+    let socket = socket.to_owned();
+    let forward = async {
+        loop {
+            let (mut client, _) = listener.accept().await?;
+            let socket = socket.clone();
+            tokio::spawn(async move {
+                let mut proxy = UnixStream::connect(socket).await?;
+                tokio::io::copy_bidirectional(&mut client, &mut proxy).await
+            });
+        }
+        #[allow(unreachable_code)]
+        Ok::<(), std::io::Error>(())
+    };
+    let status = tokio::select! {
+        status = child.wait() => status?,
+        failed = forward => {
+            failed?;
+            child.wait().await?
+        }
+    };
+    // A command killed by a signal exits as shells report it: 128 + signal.
+    let code = status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
+    Ok(u8::try_from(code).unwrap_or(1))
+}
+
+/// The variables that send a command's HTTP and HTTPS traffic to the proxy.
+pub fn env(port: u16) -> impl Iterator<Item = (&'static str, String)> {
+    [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ]
+    .into_iter()
+    .map(move |name| (name, format!("http://127.0.0.1:{port}")))
+}
 
 /// Starts the proxy on 127.0.0.1 and returns its port. `allow` holds
 /// domains; each also allows its subdomains. With `log`, every request's

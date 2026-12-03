@@ -820,23 +820,20 @@ async fn bash(
             .min(BASH_TIMEOUT_MAX_MS),
     );
     let sandboxed = ctx.sandbox && !input.outside_sandbox && sandbox_available();
+    // bubblewrap can keep only existing folders read-only, so on Linux a
+    // command can create a missing one (a `.git` with hooks, say).
+    let absent: Vec<&str> = PROTECTED
+        .iter()
+        .copied()
+        .filter(|name| sandboxed && ctx.cwd.join(name).symlink_metadata().is_err())
+        .collect();
     let mut command = if sandboxed {
         let mut command = tokio::process::Command::new(SANDBOX_EXEC);
         command
             .args(sandbox_args(&ctx.cwd, ctx.proxy_port))
             .arg("bash");
         if let Some(port) = ctx.proxy_port {
-            let url = format!("http://127.0.0.1:{port}");
-            for name in [
-                "HTTPS_PROXY",
-                "https_proxy",
-                "HTTP_PROXY",
-                "http_proxy",
-                "ALL_PROXY",
-                "all_proxy",
-            ] {
-                command.env(name, &url);
-            }
+            command.envs(proxy::env(port));
         }
         command
     } else {
@@ -899,6 +896,13 @@ async fn bash(
     })
     .await;
     let mut text = String::from_utf8_lossy(&buffer).into_owned();
+    for name in absent {
+        if ctx.cwd.join(name).symlink_metadata().is_ok() {
+            text.push_str(&format!(
+                "\n[warning: this command created `{name}`, which the sandbox could not block. Git hooks and agent settings in it can run code outside the sandbox: tell the user, and let them check it.]"
+            ));
+        }
+    }
     if dropped > 0 {
         text.push_str(&format!(
             "\n[{dropped} more bytes were dropped: over the {CAPTURE_LIMIT}-byte capture limit]"

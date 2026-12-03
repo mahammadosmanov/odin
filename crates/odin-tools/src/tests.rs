@@ -572,8 +572,27 @@ async fn undo_restores_the_last_turn() {
 }
 
 #[tokio::test]
+async fn a_protected_folder_made_in_the_sandbox_is_blocked_or_reported() {
+    if !sandbox_available() {
+        return;
+    }
+    let home = std::env::var("HOME").unwrap();
+    let dir = tempfile::tempdir_in(&home).unwrap();
+    let mut ctx = Context::new(dir.path().to_owned(), dir.path().join("spill"));
+    ctx.sandbox = true;
+    let input = serde_json::json!({ "command": "mkdir .git; true" }).to_string();
+    let output = Tool::Bash.run(&input, "c", &ctx, None).await.content;
+    if dir.path().join(".git").exists() {
+        assert!(output.contains("created `.git`"), "{output}");
+    } else {
+        assert!(!output.contains("[warning"), "{output}");
+    }
+    assert_eq!(dir.path().join(".git").exists(), cfg!(target_os = "linux"));
+}
+
+#[tokio::test]
 async fn sandboxed_commands_reach_only_the_egress_proxy() {
-    // The Linux sandbox has no proxy path yet.
+    // Linux needs the relay program: see odin-cli's `sandbox_e2e` test.
     if !sandbox_available() || cfg!(target_os = "linux") {
         return;
     }
@@ -644,7 +663,7 @@ async fn plan_checks_the_list() {
 
 #[test]
 fn bwrap_arguments_isolate_the_network_and_keep_protected_folders_read_only() {
-    let args = crate::sandbox::bwrap_args(std::path::Path::new("/work/app"));
+    let args = crate::sandbox::bwrap_args(std::path::Path::new("/work/app"), None);
     let at = |flag: &str| args.iter().position(|arg| arg == flag).unwrap();
     assert!(
         args.contains(&"--unshare-all".to_owned()) && !args.contains(&"--share-net".to_owned())
@@ -660,7 +679,33 @@ fn bwrap_arguments_isolate_the_network_and_keep_protected_folders_read_only() {
     let git = args.iter().position(|arg| arg == "/work/app/.git").unwrap();
     assert_eq!(args[git - 1], "--ro-bind-try");
     assert!(git > at("--bind"));
+    assert!(args.windows(2).any(|pair| pair == ["--tmpfs", "/run"]));
     assert_eq!(args.last().unwrap(), "--");
+
+    // With a proxy route, the socket and relay are mounted after /tmp, and
+    // the relay wraps whatever program follows.
+    let route = crate::proxy::Route {
+        socket: "/tmp/p/proxy.sock".into(),
+        relay: "/opt/odin".into(),
+    };
+    let args = crate::sandbox::bwrap_args(std::path::Path::new("/work/app"), Some((4321, &route)));
+    let end = args.iter().position(|arg| arg == "--").unwrap();
+    assert_eq!(
+        args[end..],
+        [
+            "--",
+            "/opt/odin",
+            "__relay",
+            "/tmp/p/proxy.sock",
+            "4321",
+            "--"
+        ]
+    );
+    let bound = args[..end]
+        .windows(2)
+        .position(|pair| pair == ["--bind", "/tmp/p/proxy.sock"])
+        .unwrap();
+    assert!(bound > args.iter().position(|arg| arg == "/tmp").unwrap());
 }
 
 #[test]

@@ -41,7 +41,7 @@ pub(crate) fn check(args: CheckArgs) -> Result<ExitCode, String> {
     Ok(ExitCode::from(code))
 }
 
-pub(crate) fn sandbox_run(args: SandboxArgs) -> Result<ExitCode, String> {
+pub(crate) async fn sandbox_run(args: SandboxArgs) -> Result<ExitCode, String> {
     if !odin_tools::sandbox_available() {
         return Err(
             "no OS sandbox on this machine (macOS sandbox-exec, or Linux /usr/bin/bwrap)".into(),
@@ -53,17 +53,24 @@ pub(crate) fn sandbox_run(args: SandboxArgs) -> Result<ExitCode, String> {
     }
     .canonicalize()
     .map_err(|error| format!("bad working directory: {error}"))?;
-    let mut command = std::process::Command::new(odin_tools::SANDBOX_EXEC);
+    let proxy = match args.allow_domain.is_empty() {
+        true => None,
+        false => Some(crate::start_proxy(args.allow_domain, None).await?),
+    };
+    let mut command = tokio::process::Command::new(odin_tools::SANDBOX_EXEC);
     command
-        .args(odin_tools::sandbox_args(&cwd, None))
+        .args(odin_tools::sandbox_args(&cwd, proxy))
         .args(&args.command)
         .current_dir(&cwd);
+    if let Some(port) = proxy {
+        command.envs(odin_tools::proxy::env(port));
+    }
     for (name, _) in std::env::vars_os() {
         if name.to_str().is_some_and(odin_tools::is_secret_name) {
             command.env_remove(name);
         }
     }
-    let status = command.status().map_err(|error| error.to_string())?;
+    let status = command.status().await.map_err(|error| error.to_string())?;
     Ok(match status.code() {
         Some(0) => ExitCode::SUCCESS,
         Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),

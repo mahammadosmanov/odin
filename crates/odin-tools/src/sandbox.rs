@@ -1,6 +1,7 @@
 //! OS sandbox for `bash`: Seatbelt on macOS, bubblewrap on Linux.
 
 use super::*;
+use crate::proxy::Route;
 
 /// The Seatbelt profile for sandboxed commands. Reads are open; writes go
 /// only to the workspace (minus protected directories) and temp dirs;
@@ -106,7 +107,11 @@ pub const SANDBOX_EXEC: &str = if cfg!(target_os = "macos") {
 /// `SEATBELT_POLICY` with `workspace` as the writable directory.
 pub fn sandbox_args(workspace: &Path, proxy_port: Option<u16>) -> Vec<String> {
     if cfg!(target_os = "linux") {
-        return bwrap_args(workspace);
+        let route = proxy_port.and_then(|port| Some((port, crate::proxy::route(port)?)));
+        return bwrap_args(
+            workspace,
+            route.as_ref().map(|(port, route)| (*port, route)),
+        );
     }
     let workspace = workspace
         .canonicalize()
@@ -157,10 +162,13 @@ pub fn sandbox_args(workspace: &Path, proxy_port: Option<u16>) -> Vec<String> {
 /// private /dev, /proc, and /tmp; the workspace writable except the
 /// protected folders that exist. Mounts apply in argument order, so the
 /// later binds win over the read-only root. `--new-session` stops terminal
-/// input injection (TIOCSTI). ponytail: not run on Linux yet; no egress
-/// proxy (the network namespace cannot reach the host's loopback), and a
+/// input injection (TIOCSTI). `/run` is empty inside: it holds the sockets
+/// of host services (Docker, D-Bus), which a read-only bind does not close.
+/// With `route`, the program after these arguments runs under the proxy
+/// relay (see `proxy`). ponytail: no seccomp, so Unix sockets elsewhere in
+/// the file system stay reachable (Codex blocks them with seccomp), and a
 /// missing protected folder can still be created.
-pub(crate) fn bwrap_args(workspace: &Path) -> Vec<String> {
+pub(crate) fn bwrap_args(workspace: &Path, route: Option<(u16, &Route)>) -> Vec<String> {
     let workspace = workspace
         .canonicalize()
         .unwrap_or_else(|_| workspace.to_owned())
@@ -179,6 +187,8 @@ pub(crate) fn bwrap_args(workspace: &Path) -> Vec<String> {
         "/proc",
         "--tmpfs",
         "/tmp",
+        "--tmpfs",
+        "/run",
         "--bind",
         &workspace,
         &workspace,
@@ -198,7 +208,24 @@ pub(crate) fn bwrap_args(workspace: &Path) -> Vec<String> {
             args.extend(["--ro-bind".to_owned(), "/dev/null".to_owned(), shown]);
         }
     }
-    args.extend(["--chdir".to_owned(), workspace, "--".to_owned()]);
+    args.extend(["--chdir".to_owned(), workspace]);
+    let Some((port, route)) = route else {
+        args.push("--".to_owned());
+        return args;
+    };
+    // Bound last: either may live under /tmp or /run, which are empty now.
+    let socket = route.socket.display().to_string();
+    let relay = route.relay.display().to_string();
+    args.extend(["--ro-bind".to_owned(), relay.clone(), relay.clone()]);
+    args.extend(["--bind".to_owned(), socket.clone(), socket.clone()]);
+    args.extend([
+        "--".to_owned(),
+        relay,
+        "__relay".to_owned(),
+        socket,
+        port.to_string(),
+        "--".to_owned(),
+    ]);
     args
 }
 
