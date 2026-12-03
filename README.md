@@ -344,7 +344,8 @@ commands cannot read credential stores in your home folder (`~/.ssh`,
 `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`,
 Claude Code's and Codex's login files, Odin's own session logs, and similar);
 a command that needs them must run outside the sandbox, which asks.
-`--sandbox off` turns the sandbox off. `read`, `grep`, `glob`, `write`,
+`--sandbox off` turns the sandbox off. With `--sandbox on`, Odin first runs
+`true` in it and stops with the launcher's error if that fails. `read`, `grep`, `glob`, `write`,
 `edit`, `hashline_edit` and `apply_patch` run outside the sandbox, so they ask before touching those paths in
 every mode, even `full` (with the sandbox on or off). Linux: `--sandbox on` uses bubblewrap (`/usr/bin/bwrap`):
 no network, read-only root, private `/tmp` and an empty `/run`, writable

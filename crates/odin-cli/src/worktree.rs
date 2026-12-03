@@ -33,7 +33,18 @@ pub(crate) fn create(cwd: &std::path::Path) -> Result<PathBuf, String> {
     let path = data_dir().join("worktrees").join(format!("{name}-{id}"));
     let branch = format!("odin/{id}");
     let target = path.to_string_lossy().into_owned();
-    git(&["worktree", "add", "-b", &branch, &target, "HEAD"])?;
+    {
+        // Two `git worktree add`s at once can fail: one reads the other's
+        // half-written entry ("failed to read .git/worktrees/.../commondir",
+        // seen 2026-12-03). Odin runs take turns on a lock in the shared git
+        // folder; it is released when the file closes.
+        let common = cwd.join(git(&["rev-parse", "--git-common-dir"])?);
+        let lock = std::fs::File::create(common.join("odin-worktree.lock"))
+            .and_then(|file| file.lock().map(|()| file))
+            .map_err(|error| format!("worktree lock: {error}"))?;
+        git(&["worktree", "add", "-b", &branch, &target, "HEAD"])?;
+        drop(lock);
+    }
     eprintln!("odin: working in worktree {target} (branch {branch})");
     let inside = path.join(cwd.strip_prefix(&root).unwrap_or(std::path::Path::new("")));
     inside

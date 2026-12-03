@@ -590,6 +590,15 @@ async fn a_protected_folder_made_in_the_sandbox_is_blocked_or_reported() {
     assert_eq!(dir.path().join(".git").exists(), cfg!(target_os = "linux"));
 }
 
+#[test]
+fn the_sandbox_probe_passes_where_the_sandbox_works() {
+    if !sandbox_available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(crate::sandbox_probe(dir.path()), Ok(()));
+}
+
 #[tokio::test]
 async fn sandboxed_commands_reach_only_the_egress_proxy() {
     // Linux needs the relay program: see odin-cli's `sandbox_e2e` test.
