@@ -261,6 +261,30 @@ pub(crate) fn git_root(cwd: &Path) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    /// M5 exit criterion: ~500 skills load inside a fixed budget.
+    #[test]
+    fn many_skills_stay_inside_the_preamble_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        for number in 0..600 {
+            let skill = dir.path().join(format!(".odin/skills/skill-{number:04}"));
+            std::fs::create_dir_all(&skill).unwrap();
+            std::fs::write(
+                skill.join("SKILL.md"),
+                format!(
+                    "---\nname: a-rather-long-skill-name-{number:04}\ndescription: {}\n---\nbody\n",
+                    "words ".repeat(100)
+                ),
+            )
+            .unwrap();
+        }
+        let text = preamble(dir.path());
+        let skills = &text[text.find("<skills>").unwrap()..];
+        assert!(skills.starts_with("<skills>\n600 skills are installed."));
+        assert!(skills.contains("skill-name-0000") && skills.contains(", …"));
+        assert!(!skills.contains("words"), "descriptions stay out");
+        assert!(skills.len() < SKILL_NAMES_LIMIT + 1024, "{}", skills.len());
+    }
+
     #[test]
     fn strip_preamble_returns_the_user_text() {
         let dir = tempfile::tempdir().unwrap();

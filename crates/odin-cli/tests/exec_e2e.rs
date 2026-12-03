@@ -994,6 +994,73 @@ fn serve_survives_malformed_ops() {
     let _ = child.wait();
 }
 
+/// M7 exit criterion: parallel runs finish without conflicts.
+#[test]
+fn parallel_worktree_runs_do_not_conflict() {
+    let repo = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-C"])
+            .arg(repo.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    git(&["init", "-q"]);
+    std::fs::write(repo.path().join("shared.txt"), "start\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "start"]);
+    // Four runs at once, each rewriting the same file.
+    let runs: Vec<_> = (0..4)
+        .map(|run| {
+            let (url, _) = serve(vec![
+                message(
+                    &[(
+                        "tool",
+                        serde_json::json!({"id": "toolu_1", "name": "bash",
+                            "input": {"command": format!("sleep 0.2; echo run{run} > shared.txt")}}),
+                    )],
+                    "tool_use",
+                ),
+                message(&[("text", "Done.".into())], "end_turn"),
+            ]);
+            odin()
+                .args(["exec", "--provider", "anthropic", "--base-url", &url])
+                .args(["--no-log", "--mode", "full", "--sandbox", "off", "--worktree", "-C"])
+                .arg(repo.path())
+                .arg("rewrite the file")
+                .env("ANTHROPIC_API_KEY", "fake-key")
+                .env("XDG_DATA_HOME", data.path())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    for (run, child) in runs.into_iter().enumerate() {
+        let output = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "run {run}: {stderr}");
+        let worktree = stderr
+            .lines()
+            .find_map(|line| line.strip_prefix("odin: working in worktree "))
+            .and_then(|rest| rest.split(" (branch ").next())
+            .expect("names the worktree");
+        let text = std::fs::read_to_string(std::path::Path::new(worktree).join("shared.txt"));
+        assert_eq!(text.unwrap(), format!("run{run}\n"));
+        assert!(seen.insert(worktree.to_owned()), "a worktree was shared");
+    }
+    assert_eq!(
+        std::fs::read_to_string(repo.path().join("shared.txt")).unwrap(),
+        "start\n"
+    );
+    assert_eq!(git(&["branch", "--list", "odin/*"]).lines().count(), 4);
+}
+
 #[test]
 fn worktree_runs_keep_the_checkout_untouched() {
     let repo = tempfile::tempdir().unwrap();
