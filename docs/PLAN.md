@@ -555,7 +555,7 @@ Work continues with the default in brackets until the owner decides.
    key away]
 4. Should Odin read the owner's existing Claude/Codex hooks automatically, or
    only after an import command? [import command; hooks run code, so explicit
-   trust explicit trust is safer]
+   trust is safer]
 5. Turn the Linux sandbox on by default? Sandboxed commands then run without
    asking, but bubblewrap cannot stop a command from creating a missing
    `.git` or agent folder (Odin only warns), and there is no seccomp filter.
