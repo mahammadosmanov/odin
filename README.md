@@ -189,8 +189,9 @@ resumed, forked, or compacted session), `SessionEnd`, `UserPromptSubmit`,
 `PreToolUse` (with `updatedInput`), `PostToolUse` (with `updatedToolOutput`,
 cut to 40,000 bytes like tool output),
 `PostToolUseFailure`, `PermissionRequest` (answers a question for you with
-`decision.behavior` allow or deny and `message`; never for a Rule of Two
-question), `SubagentStart` (`additionalContext` goes to the raven) and
+`decision.behavior` allow or deny; allow may rewrite the call with
+`updatedInput`, which deny rules still judge; deny may give a `message` and
+`interrupt` the turn; never for a Rule of Two question), `SubagentStart` (`additionalContext` goes to the raven) and
 `SubagentStop` (block with a reason to send the raven back; agent type
 `raven`), `Notification`, `PreCompact`, `PostCompact`, `Stop`.
 Hooks see Claude-style tool names (`Bash`, `Edit`) and `file_path`. Odin
