@@ -1,8 +1,11 @@
 # Odin — build plan
 
-Status: M0 and M1 done (headless core, `odin exec`); M2 (terminal UI) in progress: the inline UI works end to end; footer cost and `@` mentions are done (2026-11-30). Updated 2026-11-30.
-RPS stage: planning → implementation. Profile: P1 (personal tool, one owner,
-no external users yet; provisional).
+Status (2026-12-03): M0 and M1 done. M2–M7 built and tested against the
+scripted provider and fake servers; CI passes on macOS and Ubuntu. Not done:
+anything that needs real model calls (M1 first run, M3 baseline, Q8; the owner
+is not spending on API keys for now), the owner's daily-use check (M2), Zed or
+Toad driving `odin acp` (M6, needs a download), a seccomp filter on Linux (M4),
+and the optional items (OTel, M8).
 
 This is the canonical plan. It says what Odin is, which ideas it takes from
 which harness, how it is built, and in which order. Agents read it before any
