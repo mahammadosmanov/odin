@@ -344,8 +344,8 @@ fn continue_picks_the_latest_session_in_this_directory() {
 
 #[test]
 fn sandboxed_commands_run_without_asking_and_stay_inside() {
-    if !cfg!(target_os = "macos") {
-        return;
+    if !odin_tools::sandbox_available() {
+        return; // Needs sandbox-exec (macOS) or bwrap (Linux).
     }
     let home = std::env::var("HOME").unwrap();
     let work = tempfile::tempdir_in(&home).unwrap();
@@ -373,6 +373,8 @@ fn sandboxed_commands_run_without_asking_and_stay_inside() {
             "--base-url",
             &url,
             "--no-log",
+            "--sandbox",
+            "on",
             "-C",
         ])
         .arg(work.path())
@@ -389,7 +391,8 @@ fn sandboxed_commands_run_without_asking_and_stay_inside() {
         .as_str()
         .unwrap();
     assert!(
-        result.contains("Operation not permitted") && result.contains("outside_sandbox"),
+        (result.contains("Operation not permitted") || result.contains("Read-only file system"))
+            && result.contains("outside_sandbox"),
         "{result}"
     );
     assert!(
@@ -1474,8 +1477,8 @@ fn doctor_reports_each_check_and_fails_without_a_provider() {
 
 #[test]
 fn sandbox_command_runs_inside_the_sandbox() {
-    if !cfg!(target_os = "macos") {
-        return; // The Linux backend is not tested yet.
+    if !odin_tools::sandbox_available() {
+        return; // Needs sandbox-exec (macOS) or bwrap (Linux).
     }
     // Under $HOME: temp dirs are writable inside the sandbox.
     let home = std::env::var("HOME").unwrap();
@@ -1941,8 +1944,8 @@ fn openai_compaction_window_goes_back_unchanged() {
 
 #[test]
 fn sandboxed_commands_cannot_read_credential_stores() {
-    if !cfg!(target_os = "macos") {
-        return; // The Linux backend is not tested yet.
+    if !odin_tools::sandbox_available() {
+        return; // Needs sandbox-exec (macOS) or bwrap (Linux).
     }
     // A fake home under the real one (temp dirs are readable and writable).
     let home = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
