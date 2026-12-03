@@ -1621,6 +1621,64 @@ async fn permission_request_hooks_answer_for_the_user() {
     assert!(!s.cwd.join("made").exists());
 }
 
+/// Allow with `updatedInput` runs the new input, unless a deny rule refuses
+/// it; deny with `interrupt` ends the turn.
+#[tokio::test]
+async fn permission_request_hooks_rewrite_inputs_and_interrupt() {
+    let s = setup();
+    let script = s.cwd.join("hook.sh");
+    std::fs::write(
+        &script,
+        r#"input=$(cat)
+say() { echo "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":$1}}"; }
+case "$input" in
+  *original*) say '{"behavior":"allow","updatedInput":{"command":"touch rewritten"}}' ;;
+  *sneaky*) say '{"behavior":"allow","updatedInput":{"command":"rm forbidden"}}' ;;
+  *) say '{"behavior":"deny","message":"stop here","interrupt":true}' ;;
+esac
+"#,
+    )
+    .unwrap();
+    let hooks: hooks::Hooks = serde_json::from_value(json!({"hooks": {
+        "PermissionRequest": [{"matcher": "Bash", "hooks": [{"type": "command",
+            "command": format!("sh {}", script.display())}]}]
+    }}))
+    .unwrap();
+    let engine = engine(
+        vec![
+            calls(&[
+                ("c1", "bash", json!({"command": "touch original"})),
+                ("c2", "bash", json!({"command": "touch sneaky"})),
+            ]),
+            Response::text("done"),
+            calls(&[
+                ("c3", "bash", json!({"command": "touch halt"})),
+                ("c4", "bash", json!({"command": "touch never"})),
+            ]),
+            Response::text("not reached"),
+        ],
+        &s.cwd,
+        Mode::Ask,
+        &["bash(rm *)"],
+    )
+    .with_hooks(hooks);
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    let mut client = Recorder::default();
+    run(&engine, &mut thread, "go", &mut client).await.unwrap();
+    assert!(s.cwd.join("rewritten").exists());
+    let first = results(&requests(&engine)[1]);
+    assert!(first[1].2, "the deny rule refused the rewrite: {first:?}");
+    let stop = run(&engine, &mut thread, "again", &mut client)
+        .await
+        .unwrap();
+    assert_eq!(stop, StopReason::Interrupted);
+    assert!(client.approvals.is_empty(), "the hook answered every call");
+    for absent in ["original", "sneaky", "halt", "never"] {
+        assert!(!s.cwd.join(absent).exists(), "{absent}");
+    }
+    assert_eq!(requests(&engine).len(), 3, "the second turn ended");
+}
+
 #[tokio::test]
 async fn subagent_hooks_brief_a_raven_and_can_send_it_back() {
     let s = setup();

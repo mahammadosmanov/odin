@@ -72,7 +72,10 @@ pub struct Outcome {
     /// Text for the model (plain stdout where the event allows it, or
     /// `additionalContext`).
     pub context: Vec<String>,
-    /// PreToolUse `updatedInput`: the new whole tool input.
+    /// PermissionRequest `decision.interrupt` on a deny: stop the turn.
+    pub interrupt: bool,
+    /// PreToolUse or PermissionRequest `updatedInput`: the new whole tool
+    /// input.
     pub updated_input: Option<Value>,
     /// PostToolUse `updatedToolOutput`: the new tool result.
     pub updated_output: Option<String>,
@@ -268,17 +271,28 @@ fn apply(event: &str, code: Option<i32>, stdout: &str, stderr: &str, outcome: &m
                     _ => {}
                 }
             }
-            // `decision.behavior` allow or deny (deny wins); `message` says
-            // why. ponytail: `updatedInput`, `updatedPermissions`, and
-            // `interrupt` are not supported.
+            // `decision.behavior` allow or deny (deny wins). Allow may carry
+            // `updatedInput` (the whole input, re-checked by the guard);
+            // deny may carry `message` and `interrupt` (reference,
+            // code.claude.com/docs/en/hooks.md, fetched 2026-12-03).
+            // ponytail: `updatedPermissions` is not supported: a hook cannot
+            // add rules or change the mode.
             if event == "PermissionRequest" {
                 let decision = &specific["decision"];
                 match decision["behavior"].as_str() {
                     Some("deny") => {
                         let message = decision["message"].as_str().unwrap_or("denied by a hook");
                         outcome.block.get_or_insert_with(|| cut(message));
+                        outcome.interrupt |= decision["interrupt"] == true;
                     }
-                    Some("allow") => outcome.permission = Some("allow".into()),
+                    Some("allow") => {
+                        outcome.permission = Some("allow".into());
+                        if decision["updatedInput"].is_object() {
+                            outcome
+                                .updated_input
+                                .get_or_insert_with(|| decision["updatedInput"].clone());
+                        }
+                    }
                     _ => {}
                 }
             }

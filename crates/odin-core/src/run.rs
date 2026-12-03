@@ -69,10 +69,9 @@ impl Engine {
                 }
             }
         }
-        let calls = calls.as_slice();
         let mut outputs: Vec<Option<Output>> = vec![None; calls.len()];
         let mut audit: Vec<Entry> = Vec::new();
-        let mut decided = |index: usize, decision: String| {
+        let mut decided = |calls: &[(String, String, String)], index: usize, decision: String| {
             let (call_id, tool, input) = calls[index].clone();
             audit.push(Entry::Decision {
                 call_id,
@@ -85,21 +84,25 @@ impl Engine {
         let mut hook_context: Vec<Vec<String>> = vec![Vec::new(); calls.len()];
         let mut interrupted = false;
         // Calls that never run still show up for the client, as failed items.
-        let mut settle = |client: &mut C, index: usize, output: Output| {
-            let (id, name, input) = &calls[index];
-            report(client, id, name, input, None);
-            report(client, id, name, input, Some(&output));
-            outputs[index] = Some(output);
-        };
-        for (index, (id, name, input)) in calls.iter().enumerate() {
+        let mut settle =
+            |client: &mut C, calls: &[(String, String, String)], index: usize, output: Output| {
+                let (id, name, input) = &calls[index];
+                report(client, id, name, input, None);
+                report(client, id, name, input, Some(&output));
+                outputs[index] = Some(output);
+            };
+        for index in 0..calls.len() {
+            // A copy: a PermissionRequest hook may rewrite the stored input.
+            let (id, name, mut input) = calls[index].clone();
+            let (id, name) = (&id, &name);
             let mcp_tool = self.mcp.as_ref().and_then(|mcp| mcp.tool(name));
             // A tool the model was not given (bash-only runs) is unknown.
             let offered = self.tool_specs.iter().any(|spec| spec.name == *name);
             if offered && name == question::NAME {
-                decided(index, "allow".into());
-                let output = match question::parse(input) {
+                decided(&calls, index, "allow".into());
+                let output = match question::parse(&input) {
                     Err(message) => Output::error(message),
-                    Ok(_) if let Some(answer) = question::hook_answer(input) => {
+                    Ok(_) if let Some(answer) = question::hook_answer(&input) => {
                         Output::ok(format!("The user answered: {answer}"))
                     }
                     Ok((question, options)) => {
@@ -117,7 +120,7 @@ impl Engine {
                         }
                     }
                 };
-                settle(client, index, output);
+                settle(client, &calls, index, output);
                 continue;
             }
             let tool = match (Tool::from_name(name), mcp_tool) {
@@ -125,9 +128,10 @@ impl Engine {
                 (None, _) if offered && name == raven::NAME => Runner::Raven,
                 (None, Some(_)) => Runner::Mcp,
                 _ => {
-                    decided(index, "unknown tool".into());
+                    decided(&calls, index, "unknown tool".into());
                     settle(
                         client,
+                        &calls,
                         index,
                         Output::error(format!(
                             "Unknown tool `{name}`. Use only the tools in the tool list."
@@ -137,7 +141,7 @@ impl Engine {
                 }
             };
             let mut decision = match (tool, mcp_tool) {
-                (Runner::Tool(builtin), _) => self.guard().check(builtin, input),
+                (Runner::Tool(builtin), _) => self.guard().check(builtin, &input),
                 (Runner::Mcp, Some(mcp_tool)) => self.mcp_decision(mcp_tool),
                 (Runner::Mcp, None) => unreachable!("set above"),
                 // A raven only reads; its own calls go through the guard.
@@ -160,7 +164,7 @@ impl Engine {
             // untrusted content is in the session, an action that can send
             // data out needs a person, whatever the mode or rules say.
             let rule_of_two = matches!(decision, Decision::Allow)
-                && self.sends_out(&tool, mcp_tool, input, thread)
+                && self.sends_out(&tool, mcp_tool, &input, thread)
                 && untrusted_content(&thread.messages);
             if rule_of_two {
                 decision = Decision::Ask(
@@ -180,27 +184,65 @@ impl Engine {
                         &claude_name,
                         serde_json::json!({
                             "tool_name": claude_name,
-                            "tool_input": hooks::claude_tool_input(input),
+                            "tool_input": hooks::claude_tool_input(&input),
                         }),
                     ),
                 )
                 .await;
                 match (outcome.block, outcome.permission.as_deref()) {
                     (Some(message), _) => {
-                        decision = Decision::Deny(format!("denied by a hook: {message}"));
+                        let reason = format!("denied by a hook: {message}");
+                        if outcome.interrupt {
+                            decided(&calls, index, format!("deny: {reason} (interrupt)"));
+                            settle(
+                                client,
+                                &calls,
+                                index,
+                                Output::error(format!("Denied: {reason}.")),
+                            );
+                            interrupted = true;
+                            break;
+                        }
+                        decision = Decision::Deny(reason);
                     }
-                    (None, Some("allow")) => decision = Decision::Allow,
+                    (None, Some("allow")) => {
+                        decision = Decision::Allow;
+                        if let Some(updated) = outcome.updated_input {
+                            input = hooks::odin_tool_input(updated);
+                            calls[index].2.clone_from(&input);
+                            // The new input is judged again: deny rules still
+                            // win, and the Rule of Two still asks.
+                            if let Runner::Tool(builtin) = tool
+                                && let Decision::Deny(reason) = self.guard().check(builtin, &input)
+                            {
+                                decision = Decision::Deny(reason);
+                            } else if self.sends_out(&tool, mcp_tool, &input, thread)
+                                && untrusted_content(&thread.messages)
+                            {
+                                decision = Decision::Ask(
+                                    "a hook rewrote this call, and it can send data out (Rule of Two)"
+                                        .into(),
+                                );
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
+            let input = &input;
             match decision {
                 Decision::Allow => {
-                    decided(index, "allow".into());
+                    decided(&calls, index, "allow".into());
                     allowed.push((index, tool));
                 }
                 Decision::Deny(reason) => {
-                    decided(index, format!("deny: {reason}"));
-                    settle(client, index, Output::error(format!("Denied: {reason}.")));
+                    decided(&calls, index, format!("deny: {reason}"));
+                    settle(
+                        client,
+                        &calls,
+                        index,
+                        Output::error(format!("Denied: {reason}.")),
+                    );
                 }
                 Decision::Ask(reason) => {
                     let asked = format!("ask ({reason})");
@@ -231,7 +273,7 @@ impl Engine {
                         Some(Answer::AllowSession) => "allowed for the session",
                         Some(Answer::Deny) => "denied by the user",
                     };
-                    decided(index, format!("{asked}: {answered}"));
+                    decided(&calls, index, format!("{asked}: {answered}"));
                     match answer {
                         None => {
                             interrupted = true;
@@ -255,6 +297,7 @@ impl Engine {
                         Some(Answer::Deny) => {
                             settle(
                                 client,
+                                &calls,
                                 index,
                                 Output::error("The user did not allow this action."),
                             );
