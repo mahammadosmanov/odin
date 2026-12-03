@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::proxy::Route;
+use std::sync::OnceLock;
 
 /// The Seatbelt profile for sandboxed commands. Reads are open; writes go
 /// only to the workspace (minus protected directories) and temp dirs;
@@ -108,10 +109,8 @@ pub const SANDBOX_EXEC: &str = if cfg!(target_os = "macos") {
 pub fn sandbox_args(workspace: &Path, proxy_port: Option<u16>) -> Vec<String> {
     if cfg!(target_os = "linux") {
         let route = proxy_port.and_then(|port| Some((port, crate::proxy::route(port)?)));
-        return bwrap_args(
-            workspace,
-            route.as_ref().map(|(port, route)| (*port, route)),
-        );
+        let route = route.as_ref().map(|(port, route)| (*port, route));
+        return bwrap_args(workspace, route, HELPER.get().map(PathBuf::as_path));
     }
     let workspace = workspace
         .canonicalize()
@@ -157,6 +156,83 @@ pub fn sandbox_args(workspace: &Path, proxy_port: Option<u16>) -> Vec<String> {
     args
 }
 
+/// The program that filters sandboxed commands on Linux.
+static HELPER: OnceLock<PathBuf> = OnceLock::new();
+
+/// Names a program that takes `__seccomp -- COMMAND...`, calls
+/// [`confine_unix_sockets`], and replaces itself with the command (the
+/// `odin` binary). Linux sandboxes built afterwards run commands through
+/// it.
+pub fn set_sandbox_helper(program: PathBuf) {
+    let _ = HELPER.set(program);
+}
+
+/// Stops this thread, and what it executes, from reaching host services
+/// through Unix sockets: a read-only bind does not close a socket file
+/// (seen on Ubuntu CI 2026-12-03). `socket(AF_UNIX)` fails with `EPERM`.
+/// `socketpair` stays for process plumbing, except datagram and raw pairs,
+/// which could still send to a named socket (`net/unix/af_unix.c` treats
+/// raw as datagram). io_uring is refused, because it can open sockets
+/// without the `socket` call, and so is the x32 form of each call, since
+/// x32 shares x86_64's architecture tag (Codex
+/// `linux-sandbox/src/seccomp.rs`; sources fetched 2026-12-03). A foreign
+/// architecture is killed (seccompiler's architecture check).
+#[cfg(target_os = "linux")]
+pub fn confine_unix_sockets() -> Result<(), String> {
+    use seccompiler::{
+        BackendError, BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition,
+        SeccompFilter, SeccompRule,
+    };
+    let failed = |error: BackendError| format!("seccomp filter: {error}");
+    let arg = |index, op, value: i32| {
+        SeccompCondition::new(index, SeccompCmpArgLen::Dword, op, value as u64)
+    };
+    let unix = || arg(0, SeccompCmpOp::Eq, libc::AF_UNIX);
+    // The low four bits of the second argument are the socket type.
+    let pair = |kind| SeccompRule::new(vec![unix()?, arg(1, SeccompCmpOp::MaskedEq(0xf), kind)?]);
+    let mut rules = std::collections::BTreeMap::new();
+    let mut deny = |number: i64, matching: Vec<SeccompRule>| {
+        // x32 calls carry this bit and, for these calls, the same numbers
+        // (`syscall_64.tbl`: "common").
+        #[cfg(target_arch = "x86_64")]
+        rules.insert(number | 0x4000_0000, matching.clone());
+        rules.insert(number, matching);
+    };
+    let sockets = unix().and_then(|condition| SeccompRule::new(vec![condition]));
+    deny(libc::SYS_socket, vec![sockets.map_err(failed)?]);
+    deny(
+        libc::SYS_socketpair,
+        vec![
+            pair(libc::SOCK_DGRAM).map_err(failed)?,
+            pair(libc::SOCK_RAW).map_err(failed)?,
+        ],
+    );
+    for number in [
+        libc::SYS_io_uring_setup,
+        libc::SYS_io_uring_enter,
+        libc::SYS_io_uring_register,
+    ] {
+        deny(number, Vec::new()); // Every call.
+    }
+    let arch = std::env::consts::ARCH.try_into().map_err(failed)?;
+    let filter = SeccompFilter::new(
+        rules,
+        SeccompAction::Allow,
+        SeccompAction::Errno(libc::EPERM as u32),
+        arch,
+    )
+    .map_err(failed)?;
+    let program: BpfProgram = filter.try_into().map_err(failed)?;
+    // Sets no_new_privs first.
+    seccompiler::apply_filter(&program).map_err(|error| format!("seccomp filter: {error}"))
+}
+
+/// Only Linux uses this filter; macOS has Seatbelt.
+#[cfg(not(target_os = "linux"))]
+pub fn confine_unix_sockets() -> Result<(), String> {
+    Err("the seccomp filter is for Linux only".into())
+}
+
 /// bubblewrap arguments (flags from the bwrap manual, `bwrap.xml`, fetched
 /// 2026-11-22): every namespace unshared, so no network; the root read-only;
 /// private /dev, /proc, and /tmp; the workspace writable except the
@@ -165,10 +241,14 @@ pub fn sandbox_args(workspace: &Path, proxy_port: Option<u16>) -> Vec<String> {
 /// input injection (TIOCSTI). `/run` is empty inside: it holds the sockets
 /// of host services (Docker, D-Bus), which a read-only bind does not close.
 /// With `route`, the program after these arguments runs under the proxy
-/// relay (see `proxy`). ponytail: no seccomp, so Unix sockets elsewhere in
-/// the file system stay reachable (Codex blocks them with seccomp), and a
-/// missing protected folder can still be created.
-pub(crate) fn bwrap_args(workspace: &Path, route: Option<(u16, &Route)>) -> Vec<String> {
+/// relay (see `proxy`); with `helper`, under the seccomp filter (inside the
+/// relay, which itself needs a Unix socket). ponytail: a missing protected
+/// folder can still be created.
+pub(crate) fn bwrap_args(
+    workspace: &Path,
+    route: Option<(u16, &Route)>,
+    helper: Option<&Path>,
+) -> Vec<String> {
     let workspace = workspace
         .canonicalize()
         .unwrap_or_else(|_| workspace.to_owned())
@@ -209,23 +289,25 @@ pub(crate) fn bwrap_args(workspace: &Path, route: Option<(u16, &Route)>) -> Vec<
         }
     }
     args.extend(["--chdir".to_owned(), workspace]);
-    let Some((port, route)) = route else {
-        args.push("--".to_owned());
-        return args;
-    };
-    // Bound last: either may live under /tmp or /run, which are empty now.
-    let socket = route.socket.display().to_string();
-    let relay = route.relay.display().to_string();
-    args.extend(["--ro-bind".to_owned(), relay.clone(), relay.clone()]);
-    args.extend(["--bind".to_owned(), socket.clone(), socket.clone()]);
-    args.extend([
-        "--".to_owned(),
-        relay,
-        "__relay".to_owned(),
-        socket,
-        port.to_string(),
-        "--".to_owned(),
-    ]);
+    // Bound last: any of these may live under /tmp or /run, empty now.
+    let helper = helper.map(|path| path.display().to_string());
+    if let Some(helper) = &helper {
+        args.extend(["--ro-bind".to_owned(), helper.clone(), helper.clone()]);
+    }
+    let mut wrappers = Vec::new();
+    if let Some((port, route)) = route {
+        let socket = route.socket.display().to_string();
+        let relay = route.relay.display().to_string();
+        args.extend(["--ro-bind".to_owned(), relay.clone(), relay.clone()]);
+        args.extend(["--bind".to_owned(), socket.clone(), socket.clone()]);
+        wrappers.extend([relay, "__relay".to_owned(), socket, port.to_string()]);
+        wrappers.push("--".to_owned());
+    }
+    if let Some(helper) = helper {
+        wrappers.extend([helper, "__seccomp".to_owned(), "--".to_owned()]);
+    }
+    args.push("--".to_owned());
+    args.extend(wrappers);
     args
 }
 

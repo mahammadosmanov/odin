@@ -72,6 +72,13 @@ enum Command {
     /// writes only in the directory), to see what it allows. Secret-named
     /// variables are removed, as for the agent.
     Sandbox(SandboxArgs),
+    /// Used inside the Linux sandbox: filter this process (no Unix sockets),
+    /// then become the command.
+    #[command(name = "__seccomp", hide = true)]
+    Seccomp {
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
     /// Used inside the Linux sandbox to reach the egress proxy.
     #[command(name = "__relay", hide = true)]
     Relay {
@@ -356,6 +363,15 @@ struct Common {
     cd: Option<PathBuf>,
 }
 
+/// `odin __seccomp`: never runs the command unfiltered.
+fn seccomp(command: &[String]) -> Result<ExitCode, String> {
+    use std::os::unix::process::CommandExt;
+    odin_tools::confine_unix_sockets()?;
+    let (program, args) = command.split_first().ok_or("no command")?;
+    let error = std::process::Command::new(program).args(args).exec();
+    Err(format!("{program}: {error}"))
+}
+
 /// Starts the egress proxy and, on Linux, the Unix socket that lets the
 /// sandbox reach it through this binary (`__relay`).
 pub(crate) async fn start_proxy(allow: Vec<String>, log: Option<PathBuf>) -> Result<u16, String> {
@@ -589,6 +605,16 @@ impl Settings {
 }
 
 fn main() -> ExitCode {
+    // The Linux sandbox runs commands through this binary's filter.
+    if cfg!(target_os = "linux") {
+        match std::env::current_exe() {
+            Ok(program) => odin_tools::set_sandbox_helper(program),
+            Err(error) => {
+                eprintln!("odin: cannot find its own program for the sandbox: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     let mut cli = Cli::parse();
     let settings = match Settings::load() {
         Ok(settings) => settings,
@@ -638,6 +664,7 @@ fn main() -> ExitCode {
         Some(Command::Doctor(common)) => runtime.block_on(diagnostics::doctor(*common)),
         Some(Command::Attach(args)) => runtime.block_on(ui::attach(args, status)),
         Some(Command::Sandbox(args)) => runtime.block_on(diagnostics::sandbox_run(args)),
+        Some(Command::Seccomp { command }) => seccomp(&command),
         Some(Command::Relay {
             socket,
             port,

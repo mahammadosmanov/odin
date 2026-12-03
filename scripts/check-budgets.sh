@@ -25,7 +25,9 @@ for _ in range(20):
 print(f"{min(times):.2f}")
 ' "$bin")
 echo "Q1 --version: ${best} ms, best of 20 (budget 10 ms)"
-python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) < 10 else 1)" "$best" || { echo "  over budget"; fail=1; }
+# ODIN_Q1_MS loosens the limit on a slow machine (a CI runner read 10.07).
+python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) < float(sys.argv[2]) else 1)" \
+  "$best" "${ODIN_Q1_MS:-10}" || { echo "  over budget"; fail=1; }
 
 if [ "$(uname)" = Darwin ]; then
   rss=$(/usr/bin/time -l "$bin" --version 2>&1 >/dev/null | awk '/maximum resident set size/ {print $1}')

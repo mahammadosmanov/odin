@@ -672,7 +672,7 @@ async fn plan_checks_the_list() {
 
 #[test]
 fn bwrap_arguments_isolate_the_network_and_keep_protected_folders_read_only() {
-    let args = crate::sandbox::bwrap_args(std::path::Path::new("/work/app"), None);
+    let args = crate::sandbox::bwrap_args(std::path::Path::new("/work/app"), None, None);
     let at = |flag: &str| args.iter().position(|arg| arg == flag).unwrap();
     assert!(
         args.contains(&"--unshare-all".to_owned()) && !args.contains(&"--share-net".to_owned())
@@ -697,7 +697,8 @@ fn bwrap_arguments_isolate_the_network_and_keep_protected_folders_read_only() {
         socket: "/tmp/p/proxy.sock".into(),
         relay: "/opt/odin".into(),
     };
-    let args = crate::sandbox::bwrap_args(std::path::Path::new("/work/app"), Some((4321, &route)));
+    let work = std::path::Path::new("/work/app");
+    let args = crate::sandbox::bwrap_args(work, Some((4321, &route)), None);
     let end = args.iter().position(|arg| arg == "--").unwrap();
     assert_eq!(
         args[end..],
@@ -715,6 +716,15 @@ fn bwrap_arguments_isolate_the_network_and_keep_protected_folders_read_only() {
         .position(|pair| pair == ["--bind", "/tmp/p/proxy.sock"])
         .unwrap();
     assert!(bound > args.iter().position(|arg| arg == "/tmp").unwrap());
+
+    // The seccomp helper wraps the program, inside the relay when there is
+    // one (the relay opens a Unix socket itself).
+    let helper = std::path::Path::new("/opt/odin");
+    let args = crate::sandbox::bwrap_args(work, Some((4321, &route)), Some(helper));
+    let tail = ["4321", "--", "/opt/odin", "__seccomp", "--"].map(str::to_owned);
+    assert!(args.ends_with(&tail), "{args:?}");
+    let args = crate::sandbox::bwrap_args(work, None, Some(helper));
+    assert!(args.ends_with(&tail[1..]), "{args:?}");
 }
 
 #[test]

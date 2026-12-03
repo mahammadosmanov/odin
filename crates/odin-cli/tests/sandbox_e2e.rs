@@ -67,3 +67,74 @@ fn the_relay_forwards_and_returns_the_exit_code() {
         "a signal, as a shell reports it"
     );
 }
+
+/// A host service's Unix socket outside `/tmp` and `/run` (both empty in the
+/// Linux sandbox) must not be reachable from a sandboxed command.
+#[test]
+fn a_sandboxed_command_cannot_reach_a_host_unix_socket() {
+    if !odin_tools::sandbox_available() {
+        return;
+    }
+    let home = std::env::var("HOME").unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix("o")
+        .tempdir_in(&home)
+        .unwrap();
+    let work = tempfile::tempdir_in(&home).unwrap();
+    let socket = dir.path().join("s");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let script = format!(
+        "import socket; s = socket.socket(socket.AF_UNIX); s.connect({:?}); print('REACHED')",
+        socket.display().to_string()
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_odin"))
+        .args(["sandbox", "-C"])
+        .arg(work.path())
+        .args(["python3", "-c", &script])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !text.contains("REACHED") && listener.accept().is_err(),
+        "the host socket was reached: {text} {errors}"
+    );
+    assert!(
+        errors.contains("Error"),
+        "python ran and reported why it could not connect: {errors}"
+    );
+}
+
+/// Linux: the filter still allows the stream pairs processes use among
+/// themselves, and refuses datagram pairs, which could send to a named
+/// socket.
+#[test]
+fn the_linux_filter_keeps_stream_pairs_and_refuses_datagram_pairs() {
+    if !cfg!(target_os = "linux") || !odin_tools::sandbox_available() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let script = "import socket
+a, b = socket.socketpair(); a.send(b'x'); print(b.recv(1).decode())
+try:
+    socket.socketpair(type=socket.SOCK_DGRAM); print('DGRAM')
+except PermissionError:
+    print('refused')
+try:
+    socket.socket(socket.AF_UNIX); print('SOCKET')
+except PermissionError:
+    print('refused')";
+    let output = Command::new(env!("CARGO_BIN_EXE_odin"))
+        .args(["sandbox", "-C"])
+        .arg(work.path())
+        .args(["python3", "-c", script])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "x\nrefused\nrefused\n",
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
