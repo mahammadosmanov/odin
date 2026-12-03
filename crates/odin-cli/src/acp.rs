@@ -6,6 +6,10 @@
 //! `session/request_permission` (`/protocol/initialization`,
 //! `/session-setup`, `/prompt-turn`, `/tool-calls`).
 //!
+//! `session/load` (offered unless `--no-log`) reopens an Odin session log,
+//! replays its conversation as `session/update` notifications, and then
+//! answers (`/session-setup`, "Loading a session", fetched 2026-12-03).
+//!
 //! This bridges ACP to Odin's own protocol: each ACP session is one
 //! `odin_core::serve` with its own engine, all on this task.
 //! Output of a running tool is streamed as `tool_call_update` content. That
@@ -154,7 +158,7 @@ async fn bridge(common: Common, out: Out) {
                         let asked = params["protocolVersion"].as_u64();
                         reply(&out, id, json!({
                             "protocolVersion": asked.filter(|v| *v == PROTOCOL_VERSION).unwrap_or(PROTOCOL_VERSION),
-                            "agentCapabilities": {"loadSession": false, "promptCapabilities": {}},
+                            "agentCapabilities": {"loadSession": !common.no_log, "promptCapabilities": {}},
                             "agentInfo": {"name": "odin", "title": "Odin", "version": env!("CARGO_PKG_VERSION")},
                             "authMethods": []
                         }));
@@ -173,6 +177,40 @@ async fn bridge(common: Common, out: Out) {
                                 reply(&out, id, json!({"sessionId": session_id}));
                             }
                             Err(error) => fail(&out, id, -32603, &error),
+                        }
+                    }
+                    Some("session/load") => {
+                        if common.no_log || !plain_id(&session_id) {
+                            fail(&out, id, -32602, "no such session log");
+                        } else if sessions.contains_key(&session_id) {
+                            fail(&out, id, -32600, "the session is already open");
+                        } else if !crate::session_path(&session_id).is_file() {
+                            fail(&out, id, -32002, "unknown session");
+                        } else {
+                            let mut common = common.clone();
+                            common.cd = Some(PathBuf::from(params["cwd"].as_str().unwrap_or_default()));
+                            common.extra_mcp = mcp_servers(&params["mcpServers"]);
+                            common.resume = Some(session_id.clone());
+                            (common.continue_last, common.fork) = (false, false);
+                            let wanted = common.cd.as_deref().and_then(|dir| dir.canonicalize().ok());
+                            match common.setup().await {
+                                // The log's folder is what the tools use.
+                                Ok(setup) if wanted.as_deref() != Some(setup.cwd.as_path()) => {
+                                    let message = format!("the session belongs to {}", setup.cwd.display());
+                                    fail(&out, id, -32602, &message);
+                                }
+                                Ok(setup) => {
+                                    for (index, item) in setup.thread.items().into_iter().enumerate() {
+                                        let _ = out.send(session_update(&session_id, replayed(index, &item)));
+                                    }
+                                    let (ops, ops_rx) = mpsc::unbounded_channel();
+                                    let events_tx = events_tx.clone();
+                                    servers.push(run_session(setup, ops_rx, session_id.clone(), events_tx));
+                                    sessions.insert(session_id.clone(), Session { ops: Some(ops), ..Session::default() });
+                                    reply(&out, id, json!({}));
+                                }
+                                Err(error) => fail(&out, id, -32603, &error),
+                            }
                         }
                     }
                     Some("session/prompt") => match sessions.get_mut(&session_id) {
@@ -345,6 +383,41 @@ fn reply(out: &Out, id: Value, result: Value) {
 fn fail(out: &Out, id: Value, code: i64, message: &str) {
     let _ =
         out.send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}));
+}
+
+/// An Odin session id: no path characters, so it names a log in the data
+/// folder and nothing else.
+fn plain_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// A logged item as the `session/update` that replays it.
+fn replayed(index: usize, item: &Item) -> Value {
+    let chunk = |kind: &str, text: &str| json!({"sessionUpdate": kind, "content": {"type": "text", "text": text}});
+    match item {
+        Item::UserMessage { text } => chunk("user_message_chunk", text),
+        Item::AgentMessage { text } => chunk("agent_message_chunk", text),
+        Item::Reasoning { text } => chunk("agent_thought_chunk", text),
+        Item::ToolCall {
+            name,
+            subject,
+            input,
+            output,
+            is_error,
+        } => {
+            let status = if *is_error || output.is_none() {
+                "failed"
+            } else {
+                "completed"
+            };
+            let mut call = tool_call(&format!("loaded-{index}"), name, subject, input, status);
+            if let Some(output) = output {
+                call["content"] =
+                    json!([{"type": "content", "content": {"type": "text", "text": output}}]);
+            }
+            call
+        }
+    }
 }
 
 /// A `tool_call` session update.

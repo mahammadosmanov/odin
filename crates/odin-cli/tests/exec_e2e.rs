@@ -810,6 +810,139 @@ fn acp_streams_the_output_of_a_running_command() {
     assert!(child.wait().unwrap().success());
 }
 
+/// `session/load` replays a logged session, then continues it.
+#[test]
+fn acp_loads_a_logged_session() {
+    let (url, bodies) = serve(vec![
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_1", "name": "bash", "input": {"command": "echo from-tool"}}),
+            )],
+            "tool_use",
+        ),
+        message(&[("text", "First answer.".into())], "end_turn"),
+        message(&[("text", "Second answer.".into())], "end_turn"),
+    ]);
+    let work = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let cwd = work.path().canonicalize().unwrap();
+    let start = || {
+        let mut child = odin()
+            .args(["acp", "--provider", "anthropic", "--base-url", &url])
+            .args(["--mode", "full", "--sandbox", "off"])
+            .env("ANTHROPIC_API_KEY", "fake-key")
+            .env("XDG_DATA_HOME", data.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        (child, stdin, lines)
+    };
+    // Sends one request; returns the updates before its answer, and the answer.
+    let ask = |stdin: &mut std::process::ChildStdin,
+               lines: &mut std::io::Lines<BufReader<std::process::ChildStdout>>,
+               id: u64,
+               method: &str,
+               params: serde_json::Value| {
+        writeln!(
+            stdin,
+            "{}",
+            serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+        )
+        .unwrap();
+        let mut updates = Vec::new();
+        loop {
+            let message: serde_json::Value =
+                serde_json::from_str(&lines.next().expect("a message").unwrap()).unwrap();
+            if message["id"] == id {
+                return (updates, message);
+            }
+            updates.push(message["params"]["update"].clone());
+        }
+    };
+    let prompt = |session: &serde_json::Value, text: &str| serde_json::json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]});
+    let (mut child, mut stdin, mut lines) = start();
+    let (_, new) = ask(
+        &mut stdin,
+        &mut lines,
+        1,
+        "session/new",
+        serde_json::json!({"cwd": cwd, "mcpServers": []}),
+    );
+    let session = new["result"]["sessionId"].clone();
+    ask(
+        &mut stdin,
+        &mut lines,
+        2,
+        "session/prompt",
+        prompt(&session, "first question"),
+    );
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+
+    let (mut child, mut stdin, mut lines) = start();
+    let (_, init) = ask(
+        &mut stdin,
+        &mut lines,
+        1,
+        "initialize",
+        serde_json::json!({"protocolVersion": 1}),
+    );
+    assert_eq!(init["result"]["agentCapabilities"]["loadSession"], true);
+    let load = |id: &serde_json::Value, dir: &std::path::Path| serde_json::json!({"sessionId": id, "cwd": dir, "mcpServers": []});
+    let (_, escape) = ask(
+        &mut stdin,
+        &mut lines,
+        2,
+        "session/load",
+        load(&serde_json::json!("../x.jsonl"), &cwd),
+    );
+    assert_eq!(escape["error"]["code"], -32602, "{escape}");
+    let (_, elsewhere) = ask(
+        &mut stdin,
+        &mut lines,
+        3,
+        "session/load",
+        load(&session, data.path()),
+    );
+    assert_eq!(elsewhere["error"]["code"], -32602, "{elsewhere}");
+    let (replay, loaded) = ask(
+        &mut stdin,
+        &mut lines,
+        4,
+        "session/load",
+        load(&session, &cwd),
+    );
+    assert_eq!(loaded["result"], serde_json::json!({}), "{loaded}");
+    let kinds: Vec<&str> = replay
+        .iter()
+        .map(|u| u["sessionUpdate"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        ["user_message_chunk", "tool_call", "agent_message_chunk"],
+        "{replay:?}"
+    );
+    assert_eq!(replay[0]["content"]["text"], "first question");
+    assert_eq!(replay[1]["status"], "completed");
+    assert_eq!(replay[1]["content"][0]["content"]["text"], "from-tool\n");
+    let (_, done) = ask(
+        &mut stdin,
+        &mut lines,
+        5,
+        "session/prompt",
+        prompt(&session, "second question"),
+    );
+    assert_eq!(done["result"]["stopReason"], "end_turn");
+    let bodies = bodies.lock().unwrap();
+    assert!(bodies[2].contains("First answer.") && bodies[2].contains("second question"));
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}
+
 #[test]
 fn schema_describes_ops_and_events() {
     let output = odin().arg("schema").output().unwrap();
