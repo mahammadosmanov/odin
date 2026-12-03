@@ -826,17 +826,7 @@ async fn bash(
             .args(sandbox_args(&ctx.cwd, ctx.proxy_port))
             .arg("bash");
         if let Some(port) = ctx.proxy_port {
-            let url = format!("http://127.0.0.1:{port}");
-            for name in [
-                "HTTPS_PROXY",
-                "https_proxy",
-                "HTTP_PROXY",
-                "http_proxy",
-                "ALL_PROXY",
-                "all_proxy",
-            ] {
-                command.env(name, &url);
-            }
+            command.envs(proxy::env(port));
         }
         command
     } else {

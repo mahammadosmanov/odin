@@ -72,6 +72,14 @@ enum Command {
     /// writes only in the directory), to see what it allows. Secret-named
     /// variables are removed, as for the agent.
     Sandbox(SandboxArgs),
+    /// Used inside the Linux sandbox to reach the egress proxy.
+    #[command(name = "__relay", hide = true)]
+    Relay {
+        socket: PathBuf,
+        port: u16,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
     /// Open the terminal UI on a session served with `odin serve --socket
     /// PATH`. Several UIs and clients can share it; quitting detaches.
     Attach(AttachArgs),
@@ -164,6 +172,10 @@ struct SandboxArgs {
     /// Working directory (default: the current directory).
     #[arg(long, short = 'C')]
     cd: Option<PathBuf>,
+    /// Allow HTTPS to this domain (and its subdomains) through the egress
+    /// proxy. Repeatable.
+    #[arg(long, value_name = "DOMAIN")]
+    allow_domain: Vec<String>,
     /// The program and its arguments.
     #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
     command: Vec<String>,
@@ -344,6 +356,18 @@ struct Common {
     cd: Option<PathBuf>,
 }
 
+/// Starts the egress proxy and, on Linux, the Unix socket that lets the
+/// sandbox reach it through this binary (`__relay`).
+pub(crate) async fn start_proxy(allow: Vec<String>, log: Option<PathBuf>) -> Result<u16, String> {
+    let failed = |error: std::io::Error| format!("egress proxy: {error}");
+    let port = odin_tools::proxy::start(allow, log).await.map_err(failed)?;
+    if cfg!(target_os = "linux") {
+        let relay = std::env::current_exe().map_err(failed)?;
+        odin_tools::proxy::bridge(port, relay).map_err(failed)?;
+    }
+    Ok(port)
+}
+
 /// Everything a surface needs to run turns.
 struct Setup {
     sandbox: bool,
@@ -385,16 +409,8 @@ impl Common {
             );
             return Ok(None);
         }
-        if cfg!(target_os = "linux") {
-            return Err("--allow-domain is not supported with the Linux sandbox yet".into());
-        }
-        let port = odin_tools::proxy::start(
-            self.allow_domain.clone(),
-            (!self.no_log).then(|| data_dir().join("egress.jsonl")),
-        )
-        .await
-        .map_err(|error| format!("egress proxy: {error}"))?;
-        Ok(Some(port))
+        let log = (!self.no_log).then(|| data_dir().join("egress.jsonl"));
+        Ok(Some(start_proxy(self.allow_domain.clone(), log).await?))
     }
 
     async fn setup(&self) -> Result<Setup, String> {
@@ -615,7 +631,15 @@ fn main() -> ExitCode {
         Some(Command::Acp(common)) => runtime.block_on(acp::run(*common)),
         Some(Command::Doctor(common)) => runtime.block_on(diagnostics::doctor(*common)),
         Some(Command::Attach(args)) => runtime.block_on(ui::attach(args, status)),
-        Some(Command::Sandbox(args)) => diagnostics::sandbox_run(args),
+        Some(Command::Sandbox(args)) => runtime.block_on(diagnostics::sandbox_run(args)),
+        Some(Command::Relay {
+            socket,
+            port,
+            command,
+        }) => runtime
+            .block_on(odin_tools::proxy::relay(&socket, port, &command))
+            .map(ExitCode::from)
+            .map_err(|error| format!("relay: {error}")),
         Some(Command::Check(args)) => diagnostics::check(*args),
         Some(Command::Sessions {
             limit,

@@ -335,7 +335,8 @@ On macOS, shell commands run in the OS sandbox (Seatbelt) by default: no
 network, and writes only inside the working directory (not `.git`) and temp
 directories. Sandboxed commands run without asking. A command the sandbox
 blocks can be retried outside it, which always asks. `odin sandbox -- CMD`
-runs a command in that same sandbox, to see what it allows. Sandboxed
+runs a command in that same sandbox, to see what it allows
+(`--allow-domain D` adds the proxy). Sandboxed
 commands cannot read credential stores in your home folder (`~/.ssh`,
 `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`,
 Claude Code's and Codex's login files, Odin's own session logs, and similar);
@@ -343,9 +344,11 @@ a command that needs them must run outside the sandbox, which asks.
 `--sandbox off` turns the sandbox off. `read`, `grep`, `glob`, `write`,
 `edit`, `hashline_edit` and `apply_patch` run outside the sandbox, so they ask before touching those paths in
 every mode, even `full` (with the sandbox on or off). Linux: `--sandbox on` uses bubblewrap (`/usr/bin/bwrap`):
-no network, read-only root, private `/tmp`, writable working directory
-except `.git` and the agent folders. It has not been tested on Linux yet, so
-it is never on by default there, and `--allow-domain` does not work with it.
+no network, read-only root, private `/tmp` and an empty `/run`, writable
+working directory except `.git` and the agent folders. It is not on by default
+there. `--allow-domain` works through a Unix socket and a relay (`odin`
+itself) inside the sandbox. There is no seccomp filter, so Unix sockets in
+other folders stay reachable.
 
 ## Docs
 
