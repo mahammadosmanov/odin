@@ -86,6 +86,8 @@ target/release/odin --provider ollama --model <model>
 - `odin acp` runs Odin as an Agent Client Protocol agent on stdio, for
   editors such as Zed (several sessions per process). The editor's MCP servers
   (stdio and HTTP) join Odin's own; Odin's config wins on a name clash.
+  The editor can reopen a logged session (`session/load`, not with
+  `--no-log`): Odin replays the conversation, then continues it.
 - `odin --continue` resumes the newest session in this directory;
   `odin --resume <id>` resumes a given one; `odin --resume` alone shows a
   numbered list to pick from; `odin sessions` lists them
