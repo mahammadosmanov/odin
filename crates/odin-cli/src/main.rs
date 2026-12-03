@@ -386,7 +386,12 @@ impl Common {
             // missing protected folder (docs/PLAN.md §11, question 5).
             "auto" => Ok(cfg!(target_os = "macos") && odin_tools::sandbox_available()),
             "off" => Ok(false),
-            "on" if odin_tools::sandbox_available() => Ok(true),
+            "on" if odin_tools::sandbox_available() => {
+                let dir = self.cd.clone().unwrap_or_else(|| PathBuf::from("."));
+                odin_tools::sandbox_probe(&dir)
+                    .map_err(|error| format!("the sandbox does not work here: {error}"))?;
+                Ok(true)
+            }
             "on" => Err(
                 "no OS sandbox on this machine (macOS sandbox-exec, or Linux /usr/bin/bwrap)"
                     .into(),

@@ -229,6 +229,25 @@ pub(crate) fn bwrap_args(workspace: &Path, route: Option<(u16, &Route)>) -> Vec<
     args
 }
 
+/// Runs `true` in the sandbox for `workspace`. A bubblewrap binary on disk
+/// does not show that it works (it needs namespaces the system may refuse),
+/// so a failure is reported once, with what the launcher said.
+pub fn sandbox_probe(workspace: &Path) -> Result<(), String> {
+    let output = std::process::Command::new(SANDBOX_EXEC)
+        .args(sandbox_args(workspace, None))
+        .arg("true")
+        .output()
+        .map_err(|error| format!("{SANDBOX_EXEC}: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "{SANDBOX_EXEC} failed ({}): {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    ))
+}
+
 /// Whether this machine has the OS sandbox Odin uses.
 pub fn sandbox_available() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux")) && Path::new(SANDBOX_EXEC).exists()
