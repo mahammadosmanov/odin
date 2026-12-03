@@ -729,7 +729,9 @@ fn acp_streams_the_output_of_a_running_command() {
             &[(
                 "tool",
                 serde_json::json!({"id": "toolu_1", "name": "bash",
-                    "input": {"command": "echo first; sleep 0.5; echo second"}}),
+                    "input": {"command": "echo first; sleep 0.5; \
+                        for i in $(seq 1 200); do echo $i; sleep 0.005; done; \
+                        echo last; sleep 0.5"}}),
             )],
             "tool_use",
         ),
@@ -784,11 +786,16 @@ fn acp_streams_the_output_of_a_running_command() {
         ("in_progress".into(), "first\n".into()),
         "{outputs:?}"
     );
-    assert_eq!(
-        outputs.last().unwrap(),
-        &("completed".into(), "first\nsecond\n".into()),
-        "{outputs:?}"
+    let (status, text) = outputs.last().unwrap();
+    assert!(
+        status == "completed" && text.ends_with("200\nlast\n"),
+        "{status}: {text}"
     );
+    // 200 quick lines become a few updates (one per 100 ms at most), and the
+    // last text before the silence still arrives while the command runs.
+    let live = &outputs[..outputs.len() - 1];
+    assert!(live.len() < 50, "{} live updates", live.len());
+    assert!(live.last().unwrap().1.ends_with("200\nlast\n"), "{live:?}");
     drop(stdin);
     assert!(child.wait().unwrap().success());
 }
