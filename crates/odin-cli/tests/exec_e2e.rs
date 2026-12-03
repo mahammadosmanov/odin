@@ -767,6 +767,7 @@ fn acp_streams_the_output_of_a_running_command() {
         "params": {"sessionId": session, "prompt": [{"type": "text", "text": "run it"}]}})
     )
     .unwrap();
+    let started = std::time::Instant::now();
     let mut outputs = Vec::new();
     loop {
         let message = next();
@@ -791,10 +792,16 @@ fn acp_streams_the_output_of_a_running_command() {
         status == "completed" && text.ends_with("200\nlast\n"),
         "{status}: {text}"
     );
-    // 200 quick lines become a few updates (one per 100 ms at most), and the
-    // last text before the silence still arrives while the command runs.
+    // 200 quick lines become at most one update per 100 ms (a slow machine
+    // takes longer, so the bound follows the time), and the last text before
+    // the silence still arrives while the command runs.
     let live = &outputs[..outputs.len() - 1];
-    assert!(live.len() < 50, "{} live updates", live.len());
+    let most = started.elapsed().as_millis() / 100 + 3;
+    assert!(
+        (live.len() as u128) <= most,
+        "{} live updates, at most {most}",
+        live.len()
+    );
     assert!(live.last().unwrap().1.ends_with("200\nlast\n"), "{live:?}");
     drop(stdin);
     assert!(child.wait().unwrap().success());
