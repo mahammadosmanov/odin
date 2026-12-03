@@ -32,7 +32,8 @@ use edit::edit;
 #[cfg(test)]
 use edit::{closest_lines, loose_replace};
 pub use sandbox::{
-    SANDBOX_EXEC, is_secret_name, sandbox_args, sandbox_available, sandbox_probe, secret_paths,
+    SANDBOX_EXEC, confine_unix_sockets, is_secret_name, sandbox_args, sandbox_available,
+    sandbox_probe, secret_paths, set_sandbox_helper,
 };
 pub use skills::{Skill, list_skills, metadata as skill_metadata, skill_roots};
 

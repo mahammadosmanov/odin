@@ -105,3 +105,36 @@ fn a_sandboxed_command_cannot_reach_a_host_unix_socket() {
         "python ran and reported why it could not connect: {errors}"
     );
 }
+
+/// Linux: the filter still allows the stream pairs processes use among
+/// themselves, and refuses datagram pairs, which could send to a named
+/// socket.
+#[test]
+fn the_linux_filter_keeps_stream_pairs_and_refuses_datagram_pairs() {
+    if !cfg!(target_os = "linux") || !odin_tools::sandbox_available() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let script = "import socket
+a, b = socket.socketpair(); a.send(b'x'); print(b.recv(1).decode())
+try:
+    socket.socketpair(type=socket.SOCK_DGRAM); print('DGRAM')
+except PermissionError:
+    print('refused')
+try:
+    socket.socket(socket.AF_UNIX); print('SOCKET')
+except PermissionError:
+    print('refused')";
+    let output = Command::new(env!("CARGO_BIN_EXE_odin"))
+        .args(["sandbox", "-C"])
+        .arg(work.path())
+        .args(["python3", "-c", script])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "x\nrefused\nrefused\n",
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

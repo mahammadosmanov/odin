@@ -351,8 +351,9 @@ every mode, even `full` (with the sandbox on or off). Linux: `--sandbox on` uses
 no network, read-only root, private `/tmp` and an empty `/run`, writable
 working directory except `.git` and the agent folders. It is not on by default
 there. `--allow-domain` works through a Unix socket and a relay (`odin`
-itself) inside the sandbox. There is no seccomp filter, so Unix sockets in
-other folders stay reachable. A command can create a protected folder that
+itself) inside the sandbox. A seccomp filter refuses Unix sockets (a host
+service's socket file would otherwise be reachable); `socketpair` stays,
+except datagram pairs, and io_uring is refused. Tested on x86_64 only. A command can create a protected folder that
 did not exist; Odin warns when it does.
 
 ## Docs

@@ -21,3 +21,7 @@ tokio = { version = "1.54.1", features = ["process", "time", "rt", "macros", "io
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+seccompiler = "0.5.0"
