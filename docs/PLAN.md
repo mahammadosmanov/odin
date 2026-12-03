@@ -472,7 +472,7 @@ markers while streaming 200 lines (233 frames, 625 bytes per frame), and a
 test keeps a frame under 4 ms after 10,000 transcript lines; Q9 round-trip
 test passes; Q2 re-measured 2026-11-23: p95 4.0 ms with an empty HOME, 21.4 ms with the owner's HOME (~600 skill files read in full at start), 11.3 ms after the skill index read only frontmatter (same 299 skills found); Q6 0.047 ms per tool call (2026-11-23, release, 200 rounds of the plan tool through the scripted provider, so provider JSON encoding is not counted; test `q6_harness_overhead_per_tool_call` enforces < 2 ms in release builds). `scripts/check-budgets.sh` checks Q1 and Q4 (2026-11-22: 3.9 ms,
 7.0 MB peak; binary 7.7 MB). Not measured: real terminals other than the app's terminal
-panel (iTerm2, Ghostty, tmux, Zellij), Linux.
+panel (iTerm2, Ghostty, tmux, Zellij); on Linux Q2, Q3 and Q5. Linux x86_64 on a GitHub runner (2026-12-03, run 47179928322, `scripts/check-budgets.sh`, now run on both systems in CI): Q1 1.5 ms and 6.0 MB peak, Q4 15.9 MB, Q6 0.060 ms per tool call.
 
 ---
 
