@@ -572,6 +572,25 @@ async fn undo_restores_the_last_turn() {
 }
 
 #[tokio::test]
+async fn a_protected_folder_made_in_the_sandbox_is_blocked_or_reported() {
+    if !sandbox_available() {
+        return;
+    }
+    let home = std::env::var("HOME").unwrap();
+    let dir = tempfile::tempdir_in(&home).unwrap();
+    let mut ctx = Context::new(dir.path().to_owned(), dir.path().join("spill"));
+    ctx.sandbox = true;
+    let input = serde_json::json!({ "command": "mkdir .git; true" }).to_string();
+    let output = Tool::Bash.run(&input, "c", &ctx, None).await.content;
+    if dir.path().join(".git").exists() {
+        assert!(output.contains("created `.git`"), "{output}");
+    } else {
+        assert!(!output.contains("[warning"), "{output}");
+    }
+    assert_eq!(dir.path().join(".git").exists(), cfg!(target_os = "linux"));
+}
+
+#[tokio::test]
 async fn sandboxed_commands_reach_only_the_egress_proxy() {
     // Linux needs the relay program: see odin-cli's `sandbox_e2e` test.
     if !sandbox_available() || cfg!(target_os = "linux") {

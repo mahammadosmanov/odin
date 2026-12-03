@@ -348,7 +348,8 @@ no network, read-only root, private `/tmp` and an empty `/run`, writable
 working directory except `.git` and the agent folders. It is not on by default
 there. `--allow-domain` works through a Unix socket and a relay (`odin`
 itself) inside the sandbox. There is no seccomp filter, so Unix sockets in
-other folders stay reachable.
+other folders stay reachable. A command can create a protected folder that
+did not exist; Odin warns when it does.
 
 ## Docs
 
