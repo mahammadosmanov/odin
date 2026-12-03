@@ -8,11 +8,16 @@
 //!
 //! This bridges ACP to Odin's own protocol: each ACP session is one
 //! `odin_core::serve` with its own engine, all on this task.
-//! ponytail: tool output arrives when the tool finishes, not streamed.
+//! Output of a running tool is streamed as `tool_call_update` content. That
+//! content replaces the whole array (`docs/protocol/v1/tool-calls.mdx`,
+//! fetched 2026-12-03), so each update carries the output so far, cut to its
+//! last [`LIVE_OUTPUT`] bytes; the final update carries the tool's result.
+//! A call sends at most one live update per [`LIVE_EVERY`].
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use odin_protocol::{Answer, Event, Item, Op, StopReason};
@@ -27,6 +32,64 @@ const PROTOCOL_VERSION: u64 = 1;
 type Lines = tokio::io::Split<tokio::io::BufReader<tokio::io::Stdin>>;
 type Out = mpsc::UnboundedSender<Value>;
 
+/// The most live tool output one update carries.
+const LIVE_OUTPUT: usize = 4 * 1024;
+
+/// The shortest time between two live updates of one call, so a command
+/// that prints many lines does not flood the editor.
+const LIVE_EVERY: Duration = Duration::from_millis(100);
+
+/// The output of a running tool call, as sent so far.
+#[derive(Default)]
+struct Live {
+    tail: String,
+    sent: Option<Instant>,
+    /// The tail holds text the client has not seen.
+    unsent: bool,
+}
+
+impl Live {
+    /// The update to send now, if there is news and the last one is old
+    /// enough.
+    fn due(&mut self, id: &str, now: Instant) -> Option<Value> {
+        let early = self.sent.is_some_and(|sent| now - sent < LIVE_EVERY);
+        if !self.unsent || early {
+            return None;
+        }
+        (self.sent, self.unsent) = (Some(now), false);
+        Some(tool_output(id, "in_progress", &self.tail))
+    }
+}
+
+/// A `session/update` notification.
+fn session_update(session_id: &str, update: Value) -> Value {
+    json!({"jsonrpc": "2.0", "method": "session/update",
+        "params": {"sessionId": session_id, "update": update}})
+}
+
+/// Appends `delta` and keeps the last [`LIVE_OUTPUT`] bytes, on a character
+/// boundary.
+fn keep_tail(output: &mut String, delta: &str) {
+    output.push_str(delta);
+    if output.len() > LIVE_OUTPUT {
+        let mut start = output.len() - LIVE_OUTPUT;
+        while !output.is_char_boundary(start) {
+            start += 1;
+        }
+        output.drain(..start);
+    }
+}
+
+/// A `tool_call_update` that sets a call's content to `text`.
+fn tool_output(id: &str, status: &str, text: &str) -> Value {
+    json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": id,
+        "status": status,
+        "content": [{"type": "content", "content": {"type": "text", "text": text}}],
+    })
+}
+
 /// The bridge's view of one session.
 #[derive(Default)]
 struct Session {
@@ -38,6 +101,8 @@ struct Session {
     kinds: HashMap<String, &'static str>,
     /// Tool calls the client already knows (announced when asked about).
     announced: HashSet<String>,
+    /// Output so far of running tool calls.
+    running: HashMap<String, Live>,
 }
 
 impl Session {
@@ -75,6 +140,8 @@ async fn bridge(common: Common, out: Out) {
     // Our permission requests: JSON-RPC id → (session id, Odin call id).
     let mut asking: HashMap<u64, (String, String)> = HashMap::new();
     let mut next_id = 0u64;
+    let mut flush = tokio::time::interval(LIVE_EVERY);
+    flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             message = next(&mut lines) => {
@@ -146,33 +213,38 @@ async fn bridge(common: Common, out: Out) {
             Some((session_id, event)) = events.recv() => {
                 let Some(session) = sessions.get_mut(&session_id) else { continue };
                 let update = |update: Value| {
-                    let _ = out.send(json!({"jsonrpc": "2.0", "method": "session/update",
-                        "params": {"sessionId": session_id, "update": update}}));
+                    let _ = out.send(session_update(&session_id, update));
                 };
                 match event {
                     Event::ItemStarted { item_id, item } => match item {
+                        Item::ToolCall { name, subject, input, .. } => {
+                            update(if session.announced.contains(&item_id) {
+                                json!({"sessionUpdate": "tool_call_update",
+                                    "toolCallId": item_id, "status": "in_progress"})
+                            } else {
+                                tool_call(&item_id, &name, &subject, &input, "in_progress")
+                            });
+                            session.running.insert(item_id, Live::default());
+                        }
                         Item::AgentMessage { .. } => { session.kinds.insert(item_id, "agent_message_chunk"); }
                         Item::Reasoning { .. } => { session.kinds.insert(item_id, "agent_thought_chunk"); }
-                        Item::ToolCall { .. } if session.announced.contains(&item_id) => update(json!({
-                            "sessionUpdate": "tool_call_update", "toolCallId": item_id, "status": "in_progress",
-                        })),
-                        Item::ToolCall { name, subject, input, .. } => {
-                            update(tool_call(&item_id, &name, &subject, &input, "in_progress"));
-                        }
                         Item::UserMessage { .. } => {}
                     },
                     Event::ItemDelta { item_id, delta } => {
                         if let Some(kind) = session.kinds.get(&item_id) {
                             update(json!({"sessionUpdate": kind, "content": {"type": "text", "text": delta}}));
+                        } else if let Some(live) = session.running.get_mut(&item_id) {
+                            keep_tail(&mut live.tail, &delta);
+                            live.unsent = true;
+                            if let Some(news) = live.due(&item_id, Instant::now()) {
+                                update(news);
+                            }
                         }
                     }
                     Event::ItemCompleted { item_id, item: Item::ToolCall { output: Some(output), is_error, .. } } => {
-                        update(json!({
-                            "sessionUpdate": "tool_call_update",
-                            "toolCallId": item_id,
-                            "status": if is_error { "failed" } else { "completed" },
-                            "content": [{"type": "content", "content": {"type": "text", "text": output}}],
-                        }));
+                        session.running.remove(&item_id);
+                        let status = if is_error { "failed" } else { "completed" };
+                        update(tool_output(&item_id, status, &output));
                     }
                     Event::ApprovalRequested { request } => {
                         update(tool_call(&request.call_id, &request.tool, &request.subject, &request.input, "pending"));
@@ -199,6 +271,18 @@ async fn bridge(common: Common, out: Out) {
                 }
             }
             Some(()) = servers.next() => {}
+            // Output held back by the rate limit goes out even when the
+            // command then falls silent.
+            _ = flush.tick(), if sessions.values().any(|s| s.running.values().any(|l| l.unsent)) => {
+                let now = Instant::now();
+                for (session_id, session) in &mut sessions {
+                    for (item_id, live) in &mut session.running {
+                        if let Some(news) = live.due(item_id, now) {
+                            let _ = out.send(session_update(session_id, news));
+                        }
+                    }
+                }
+            }
         }
     }
     // Stdin closed: stop every turn, end every session (SessionEnd hooks).
@@ -356,5 +440,20 @@ fn stop_reason(stop: &StopReason, cancelled: bool) -> &'static str {
         StopReason::RoundLimit => "max_turn_requests",
         StopReason::Refusal => "refusal",
         _ => "end_turn",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_output_keeps_its_tail_on_a_character_boundary() {
+        let mut output = String::new();
+        keep_tail(&mut output, "é");
+        keep_tail(&mut output, &"x".repeat(LIVE_OUTPUT - 1));
+        assert_eq!(output, "x".repeat(LIVE_OUTPUT - 1));
+        keep_tail(&mut output, "end");
+        assert!(output.len() <= LIVE_OUTPUT && output.ends_with("xend"));
     }
 }

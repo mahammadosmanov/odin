@@ -723,6 +723,91 @@ fn acp_agent_runs_a_prompt_turn_with_a_permission_request() {
 }
 
 #[test]
+fn acp_streams_the_output_of_a_running_command() {
+    let (url, _) = serve(vec![
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_1", "name": "bash",
+                    "input": {"command": "echo first; sleep 0.5; \
+                        for i in $(seq 1 200); do echo $i; sleep 0.005; done; \
+                        echo last; sleep 0.5"}}),
+            )],
+            "tool_use",
+        ),
+        message(&[("text", "Ran it.".into())], "end_turn"),
+    ]);
+    let work = tempfile::tempdir().unwrap();
+    let cwd = work.path().canonicalize().unwrap();
+    let mut child = odin()
+        .args(["acp", "--provider", "anthropic", "--base-url", &url])
+        .args(["--no-log", "--mode", "full", "--sandbox", "off"])
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .env("XDG_DATA_HOME", work.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut next = || -> serde_json::Value {
+        serde_json::from_str(&lines.next().expect("a message").unwrap()).unwrap()
+    };
+    writeln!(stdin, "{}", serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": cwd, "mcpServers": []}})).unwrap();
+    let session = loop {
+        let message = next();
+        if message["id"] == 1 {
+            break message["result"]["sessionId"].clone();
+        }
+    };
+    writeln!(
+        stdin,
+        "{}",
+        serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "session/prompt",
+        "params": {"sessionId": session, "prompt": [{"type": "text", "text": "run it"}]}})
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    let mut outputs = Vec::new();
+    loop {
+        let message = next();
+        if message["id"] == 2 {
+            break;
+        }
+        let update = &message["params"]["update"];
+        if let Some(text) = update["content"][0]["content"]["text"].as_str() {
+            outputs.push((
+                update["status"].as_str().unwrap().to_owned(),
+                text.to_owned(),
+            ));
+        }
+    }
+    assert_eq!(
+        outputs[0],
+        ("in_progress".into(), "first\n".into()),
+        "{outputs:?}"
+    );
+    let (status, text) = outputs.last().unwrap();
+    assert!(
+        status == "completed" && text.ends_with("200\nlast\n"),
+        "{status}: {text}"
+    );
+    // 200 quick lines become at most one update per 100 ms (a slow machine
+    // takes longer, so the bound follows the time), and the last text before
+    // the silence still arrives while the command runs.
+    let live = &outputs[..outputs.len() - 1];
+    let most = started.elapsed().as_millis() / 100 + 3;
+    assert!(
+        (live.len() as u128) <= most,
+        "{} live updates, at most {most}",
+        live.len()
+    );
+    assert!(live.last().unwrap().1.ends_with("200\nlast\n"), "{live:?}");
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
 fn schema_describes_ops_and_events() {
     let output = odin().arg("schema").output().unwrap();
     assert!(output.status.success());
