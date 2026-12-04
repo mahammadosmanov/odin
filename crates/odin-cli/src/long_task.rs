@@ -7,7 +7,9 @@
 //!
 //! The harness, not the model, enforces two rules: a session that edits a
 //! feature's other fields has those edits undone, and the harness commits
-//! after each session (the sandbox blocks `.git` writes by the agent).
+//! after each session (the sandbox blocks `.git` writes by the agent). That
+//! commit takes everything, so a run does not start while the checkout holds
+//! other uncommitted work.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -90,6 +92,13 @@ pub async fn run(
                 .map_err(|e| e.to_string())?,
         )?);
         common.worktree = false;
+    }
+    let others = uncommitted(&common_dir(&common)?);
+    if !others.is_empty() {
+        return Err(format!(
+            "uncommitted changes would go into the commits long-task makes: {}. Commit or stash them, or use --worktree.",
+            others.join(", ")
+        ));
     }
     let routine_path = ROUTINE;
     for session in 1..=sessions {
@@ -193,6 +202,33 @@ fn enforce(dir: &Path, before: &[Value]) -> Result<(), String> {
         std::fs::write(dir.join(FEATURES), text).map_err(|error| format!("{FEATURES}: {error}"))?;
     }
     Ok(())
+}
+
+/// Changed and untracked files of the repository holding `dir`, other than
+/// the template files `init` writes there. Empty outside a repository.
+fn uncommitted(dir: &Path) -> Vec<String> {
+    let git = |args: &[&str]| -> String {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+            .unwrap_or_default()
+    };
+    let prefix = git(&["rev-parse", "--show-prefix"]);
+    let template: Vec<String> = [FEATURES, PROGRESS, INIT, ROUTINE]
+        .iter()
+        .map(|name| format!("{}{name}", prefix.trim_end_matches('\n')))
+        .collect();
+    git(&["status", "--porcelain", "--untracked-files=all"])
+        .lines()
+        .filter_map(|line| line.get(3..))
+        .filter(|path| !template.iter().any(|name| name == path))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Commits everything after a session, when `dir` is in a git repository.

@@ -2292,6 +2292,54 @@ fn max_cost_stops_the_run() {
     assert!(!run("-1").status.success());
 }
 
+/// The harness commits everything after a session, so it does not start over
+/// a person's uncommitted work.
+#[test]
+fn long_task_does_not_commit_the_users_own_changes() {
+    let repo = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-C"])
+            .arg(repo.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "start"]);
+    let run = |args: &[&str]| {
+        odin()
+            .args(args)
+            .current_dir(repo.path())
+            .env("ANTHROPIC_API_KEY", "fake-key")
+            .env("XDG_DATA_HOME", data.path())
+            .output()
+            .unwrap()
+    };
+    assert!(run(&["long-task", "init"]).status.success());
+    std::fs::write(repo.path().join("private.env"), "SECRET\n").unwrap();
+    // The URL is never reached: the run stops before any model call.
+    let output = run(&[
+        "long-task",
+        "run",
+        "--provider",
+        "anthropic",
+        "--base-url",
+        "http://127.0.0.1:9",
+        "--no-log",
+    ]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("private.env") && !stderr.contains("features.json,"),
+        "{stderr}"
+    );
+    assert_eq!(git(&["log", "--oneline"]).lines().count(), 1);
+}
+
 #[test]
 fn long_task_max_cost_stops_the_loop() {
     let repo = tempfile::tempdir().unwrap();
