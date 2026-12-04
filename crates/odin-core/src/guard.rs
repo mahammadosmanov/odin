@@ -364,7 +364,13 @@ fn is_protected(relative: &Path) -> bool {
         .components()
         .next()
         .and_then(|first| first.as_os_str().to_str())
-        .is_some_and(|first| PROTECTED.contains(&first))
+        // Any letter case: on macOS's usual file system `.CLAUDE` is
+        // `.claude`, also when neither exists yet.
+        .is_some_and(|first| {
+            PROTECTED
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(first))
+        })
 }
 
 /// Hook `if` (Claude Code hooks reference): whether one permission rule
@@ -676,6 +682,29 @@ mod tests {
             let decision = g.check(Tool::Write, &input);
             assert!(
                 matches!(&decision, Decision::Ask(reason) if reason.contains("outside the workspace")),
+                "{path}: {decision:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn protected_folders_are_recognized_in_any_letter_case() {
+        let work = tempfile::tempdir().unwrap();
+        let g = Guard::new(
+            work.path().canonicalize().unwrap(),
+            Mode::AcceptEdits,
+            Vec::new(),
+            Vec::new(),
+        );
+        for path in [
+            ".CLAUDE/settings.json",
+            ".Codex/config.toml",
+            ".Git/hooks/x",
+        ] {
+            let input = serde_json::json!({"path": path, "content": "x"}).to_string();
+            let decision = g.check(Tool::Write, &input);
+            assert!(
+                matches!(&decision, Decision::Ask(reason) if reason.contains("protected")),
                 "{path}: {decision:?}"
             );
         }
