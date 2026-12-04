@@ -313,7 +313,10 @@ is a bare name (`.env`, `*.pem`) or one folder with `/**` (`secrets/**`)
 matches at any depth; write `./.env` for the top-level file only. `~/path`
 is under your home folder and `//path` (or `/path`) is a filesystem path; a
 deny `/path` also matches under the working directory. Shell commands are
-matched only by `bash` rules. `odin check bash
+matched only by `bash` rules. A `bash` deny rule also looks past leading
+assignments, shell keywords, and wrappers such as `timeout`, but it matches
+command text and is not a security boundary: `/bin/rm`, `bash -c`, or a
+quoted `"rm"` get past `bash(rm *)`; the sandbox is the boundary. `odin check bash
 "cargo test"` (or `edit PATH`, `read PATH`, ...) prints what the guard
 decides with your mode and rules. API key variables are
 removed from tool processes. Session logs are created mode 0600 in folders

@@ -107,9 +107,19 @@ impl Rule {
                 let pattern = rest
                     .strip_suffix(')')
                     .ok_or_else(|| format!("rule `{text}`: missing `)`"))?;
-                let pattern = pattern
-                    .strip_suffix(":*")
-                    .map_or_else(|| pattern.to_owned(), |prefix| format!("{prefix}*"));
+                // `ls:*` is `ls *` for commands (Claude Code permission docs).
+                let space = if name.eq_ignore_ascii_case("bash") {
+                    " "
+                } else {
+                    ""
+                };
+                let pattern = pattern.strip_suffix(":*").map_or_else(
+                    || pattern.to_owned(),
+                    |prefix| match prefix {
+                        "" => "*".to_owned(),
+                        _ => format!("{prefix}{space}*"),
+                    },
+                );
                 (name, Some(pattern))
             }
             None => (text, None),
@@ -179,7 +189,16 @@ impl Rule {
             (Pattern::Any, _) => true,
             (Pattern::Exact(exact), Subject::Command(command)) => command.trim() == exact,
             (Pattern::Exact(exact), Subject::Path { absolute, .. }) => absolute == Path::new(exact),
-            (Pattern::Glob(glob), Subject::Command(command)) => glob.is_match(command.trim()),
+            // A lone trailing ` *` also matches the bare command (same docs).
+            (Pattern::Glob(glob), Subject::Command(command)) => {
+                let command = command.trim();
+                glob.is_match(command)
+                    || glob
+                        .glob()
+                        .glob()
+                        .strip_suffix(" *")
+                        .is_some_and(|bare| !bare.contains('*') && command == bare)
+            }
             (Pattern::Glob(glob), Subject::Path { relative, absolute }) => {
                 relative.as_deref().is_some_and(|path| glob.is_match(path))
                     || (!self.anchored && glob.is_match(absolute))
@@ -196,12 +215,17 @@ impl Rule {
             && (!compound || matches!(self.pattern, Pattern::Any | Pattern::Exact(_)))
     }
 
-    /// Deny rules also check each part of a compound command.
+    /// Deny rules also check each part of a compound command, with and
+    /// without what stands in front of the program.
     fn denies(&self, tool: Tool, subject: &Subject) -> bool {
         match subject {
+            // Two splits: whole segments keep their arguments (`rm $x`),
+            // and the finer one reaches into `$(…)` and `(…)`.
             Subject::Command(command) => command
-                .split(SHELL_OPERATORS)
+                .split([';', '&', '|', '\n', '\r'])
+                .chain(command.split(SHELL_OPERATORS))
                 .chain([command.as_str()])
+                .flat_map(|part| [part, bare_command(part)])
                 .any(|part| self.matches(tool, &Subject::Command(part.to_owned()))),
             Subject::Path {
                 relative: Some(relative),
@@ -485,6 +509,87 @@ impl Guard {
     }
 }
 
+/// A command without leading assignments, control-flow words, and the
+/// wrappers Claude Code strips before matching (permission docs, "Wrappers").
+/// ponytail: works on words, is not a shell parser; the sandbox is the
+/// boundary.
+fn bare_command(mut text: &str) -> &str {
+    loop {
+        let (word, rest) = first_word(text);
+        if rest.is_empty() {
+            return text.trim();
+        }
+        let assignment = word.split_once('=').is_some_and(|(name, _)| {
+            let name = name.strip_suffix('+').unwrap_or(name);
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        });
+        let keyword = [
+            "!", "{", "if", "then", "elif", "else", "while", "until", "do",
+        ]
+        .contains(&word);
+        text = if assignment || keyword {
+            rest
+        } else {
+            match word {
+                "command" if rest.starts_with("-v") || rest.starts_with("-V") => {
+                    return text.trim();
+                }
+                "xargs" if rest.starts_with('-') => return text.trim(),
+                "xargs" | "nohup" | "noglob" => rest,
+                "command" | "builtin" | "time" | "nice" | "stdbuf" => skip_flags(rest),
+                // Then the duration.
+                "timeout" => first_word(skip_flags(rest)).1,
+                _ => return text.trim(),
+            }
+        };
+    }
+}
+
+fn skip_flags(mut text: &str) -> &str {
+    loop {
+        let (word, rest) = first_word(text);
+        if !word.starts_with('-') {
+            return text;
+        }
+        let takes_value = [
+            "-s",
+            "-k",
+            "-n",
+            "-i",
+            "-o",
+            "-e",
+            "--signal",
+            "--kill-after",
+            "--adjustment",
+        ];
+        text = if takes_value.contains(&word) {
+            first_word(rest).1
+        } else {
+            rest
+        };
+    }
+}
+
+/// The first shell word (quotes keep spaces in it) and what follows.
+fn first_word(text: &str) -> (&str, &str) {
+    let text = text.trim();
+    let mut quote = None;
+    let mut escaped = false;
+    for (at, c) in text.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quote != Some('\'') => escaped = true,
+            '"' | '\'' if quote.is_none() => quote = Some(c),
+            _ if quote == Some(c) => quote = None,
+            _ if quote.is_none() && c.is_whitespace() => {
+                return (&text[..at], text[at..].trim_start());
+            }
+            _ => {}
+        }
+    }
+    (text, "")
+}
+
 pub(crate) fn outside_sandbox(input: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(input)
         .is_ok_and(|value| value["outside_sandbox"] == true)
@@ -671,6 +776,63 @@ mod tests {
             assert!(matches!(check(path), Decision::Ask(_)), "{path}");
         }
         assert!(Rule::parse("edit(./)").is_err());
+    }
+
+    #[test]
+    fn bash_deny_rules_see_past_prefixes() {
+        let g = guard(Mode::Full, &[], &["bash(rm *)", "bash(curl *)"]);
+        let denied = |command| {
+            let decision = g.check(Tool::Bash, &input("command", command));
+            matches!(decision, Decision::Deny(_))
+        };
+        for command in [
+            "true; rm $x",
+            "cd x && curl $U",
+            "FOO=1 rm x",
+            "FOO='a b' BAR+=2 rm x",
+            "timeout 5 rm x",
+            "timeout -s KILL 5 rm x",
+            "nice -n 5 rm x",
+            "nohup rm x",
+            "stdbuf -oL curl x",
+            "command rm x",
+            "command -p rm x",
+            "xargs rm x",
+            "echo a | xargs rm -f",
+            "{ rm x; }",
+            "! rm x",
+            "if true; then rm x; fi",
+            "for f in a; do rm $f; done",
+            "echo $(timeout 1 curl x)",
+            "rm",
+            "echo x | xargs rm",
+        ] {
+            assert!(denied(command), "{command}");
+        }
+        for command in ["echo rm x", "command -v rm", "xargs -n1 rm x", "FOO=1 ls"] {
+            assert!(!denied(command), "{command}");
+        }
+        // Allow rules do not look past anything.
+        let g = guard(Mode::Ask, &["bash(npm test*)"], &[]);
+        for command in ["FOO=1 npm test", "timeout 5 npm test"] {
+            let decision = g.check(Tool::Bash, &input("command", command));
+            assert!(matches!(decision, Decision::Ask(_)), "{command}");
+        }
+    }
+
+    #[test]
+    fn trailing_wildcards_follow_the_documented_forms() {
+        let allowed = |rule: &str, command| {
+            let g = guard(Mode::Ask, &[rule], &[]);
+            g.check(Tool::Bash, &input("command", command)) == Decision::Allow
+        };
+        for rule in ["bash(ls *)", "Bash(ls:*)"] {
+            assert!(allowed(rule, "ls"), "{rule}");
+            assert!(allowed(rule, "ls -la"), "{rule}");
+            assert!(!allowed(rule, "lsof"), "{rule}");
+        }
+        assert!(allowed("bash(ls*)", "lsof"));
+        assert!(!allowed("bash(* --help *)", "npm --help"));
     }
 
     #[test]
