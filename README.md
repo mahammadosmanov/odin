@@ -308,8 +308,10 @@ the model sees the reason); deny wins,
 and allow patterns never cover chained shell commands. A deny rule for
 `edit` also covers `write`, `hashline_edit`, and `apply_patch`. A deny rule
 for `read` covers all of these too, and `grep` and `glob`, which leave
-matching files out of their results. Shell commands are matched only by
-`bash` rules. `odin check bash
+matching files out of their results. As in Claude Code, a deny pattern that
+is a bare name (`.env`, `*.pem`) or one folder with `/**` (`secrets/**`)
+matches at any depth; write `./.env` for the top-level file only. Shell
+commands are matched only by `bash` rules. `odin check bash
 "cargo test"` (or `edit PATH`, `read PATH`, ...) prints what the guard
 decides with your mode and rules. API key variables are
 removed from tool processes. Session logs are created mode 0600 in folders
