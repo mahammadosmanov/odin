@@ -657,6 +657,30 @@ mod tests {
         }
     }
 
+    /// A link whose target does not exist yet still decides where a write
+    /// goes.
+    #[test]
+    fn a_dangling_symlink_out_of_the_workspace_is_judged_by_its_target() {
+        let work = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let work_path = work.path().canonicalize().unwrap();
+        let target = outside.path().join("not-yet.txt");
+        std::os::unix::fs::symlink(&target, work_path.join("link.txt")).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("gone"), work_path.join("dir")).unwrap();
+        // A relative chain: a -> b -> outside.
+        std::os::unix::fs::symlink("b.txt", work_path.join("a.txt")).unwrap();
+        std::os::unix::fs::symlink(&target, work_path.join("b.txt")).unwrap();
+        let g = Guard::new(work_path, Mode::AcceptEdits, Vec::new(), Vec::new());
+        for path in ["link.txt", "dir/new.txt", "a.txt"] {
+            let input = serde_json::json!({"path": path, "content": "x"}).to_string();
+            let decision = g.check(Tool::Write, &input);
+            assert!(
+                matches!(&decision, Decision::Ask(reason) if reason.contains("outside the workspace")),
+                "{path}: {decision:?}"
+            );
+        }
+    }
+
     #[test]
     fn deny_rules_can_say_what_to_use_instead() {
         let rule = Rule::parse("bash(npm *): use pnpm instead").unwrap();

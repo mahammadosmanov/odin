@@ -711,6 +711,17 @@ pub fn resolve_path(cwd: &Path, raw: &str) -> PathBuf {
     } else {
         cwd.join(raw)
     };
+    resolve_links(joined, 0)
+}
+
+/// Most links followed in one path (Linux's own limit); a longer chain or a
+/// loop fails when the file is opened.
+const LINK_HOPS: u32 = 40;
+
+/// `joined` without `.` and `..`, with every symbolic link replaced by what
+/// it names, also a link whose target does not exist yet: a write through
+/// it creates the target, wherever that is.
+fn resolve_links(joined: PathBuf, hops: u32) -> PathBuf {
     let mut clean = PathBuf::new();
     for component in joined.components() {
         match component {
@@ -724,6 +735,16 @@ pub fn resolve_path(cwd: &Path, raw: &str) -> PathBuf {
     let mut existing = clean.as_path();
     let mut rest = Vec::new();
     while !existing.exists() {
+        // `read_link` succeeds only on a link, here one that leads nowhere.
+        if hops < LINK_HOPS
+            && let Ok(target) = existing.read_link()
+            && let Some(parent) = existing.parent()
+        {
+            let parent = parent.canonicalize().unwrap_or_else(|_| parent.to_owned());
+            let mut next = parent.join(target);
+            next.extend(rest.iter().rev());
+            return resolve_links(next, hops + 1);
+        }
         match (existing.parent(), existing.file_name()) {
             (Some(parent), Some(name)) => {
                 rest.push(name.to_owned());
