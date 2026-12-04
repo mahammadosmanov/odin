@@ -285,9 +285,10 @@ fn parse(path: &Path, text: &str) -> std::io::Result<(Vec<Entry>, usize)> {
                 entries.push(entry);
                 valid_len += segment.len();
             }
-            // A torn last line (crash while writing) is cut off below;
-            // damage anywhere else is an error, never silently skipped.
-            None if number + 1 == segments.len() => break,
+            // A torn last line (a crash while writing: no newline yet) is
+            // cut off below. Anything else that cannot be read is an error,
+            // never silently skipped or removed.
+            None if number + 1 == segments.len() && !segment.ends_with('\n') => break,
             None => {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
@@ -409,6 +410,32 @@ mod tests {
         )
         .unwrap();
         assert!(SessionLog::open(path).is_err());
+    }
+
+    /// A whole line this version cannot read (a newer Odin's entry kind, or
+    /// damage) is never cut off: only a line without its newline is torn.
+    #[test]
+    fn a_complete_unknown_last_line_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.jsonl");
+        let header = Entry::Header {
+            version: FORMAT_VERSION,
+            thread: "t".into(),
+            cwd: "/w".into(),
+            model: "m".into(),
+            created: 1,
+            parent: None,
+        };
+        drop(SessionLog::create(path.clone(), &header).unwrap());
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"{\"type\":\"from_the_future\"}\n")
+            .unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        assert!(SessionLog::open(path.clone()).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
     }
 
     #[test]
