@@ -321,6 +321,7 @@ pub(crate) async fn run(input: &str, ctx: &Context) -> Output {
                 display(&ctx.cwd, path)
             ));
         }
+        ctx.wrote(path);
         if content.is_some() {
             ctx.remember(path);
         }

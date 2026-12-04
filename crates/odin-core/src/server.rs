@@ -182,20 +182,14 @@ pub async fn serve(
                 Some(Op::Rewind) => {
                     let message = match thread.rewind() {
                         Ok(None) => "Nothing to rewind.".to_owned(),
-                        Ok(Some(paths)) if paths.is_empty() => {
-                            "Rewound the last turn; the model no longer sees it.".to_owned()
-                        }
+                        Ok(Some(paths)) if paths.is_empty() => format!(
+                            "Rewound the last turn; the model no longer sees it.{}",
+                            kept_note(&thread)
+                        ),
                         Ok(Some(paths)) => format!(
-                            "Rewound the last turn; restored {}.",
-                            paths
-                                .iter()
-                                .map(|path| path
-                                    .strip_prefix(&thread.cwd)
-                                    .unwrap_or(path)
-                                    .display()
-                                    .to_string())
-                                .collect::<Vec<_>>()
-                                .join(", ")
+                            "Rewound the last turn; restored {}.{}",
+                            names(&thread.cwd, &paths),
+                            kept_note(&thread)
                         ),
                         Err(error) => {
                             say(Event::Error {
@@ -210,24 +204,18 @@ pub async fn serve(
                 Some(Op::Undo) => {
                     match thread.undo() {
                         Ok(paths) if paths.is_empty() => say(Event::Notice {
-                            message: "Nothing to undo.".into(),
+                            message: match kept_note(&thread) {
+                                note if note.is_empty() => "Nothing to undo.".into(),
+                                note => format!("Nothing restored.{note}"),
+                            },
                         }),
                         Ok(paths) => {
-                            let list: Vec<String> = paths
-                                .iter()
-                                .map(|path| {
-                                    path.strip_prefix(&thread.cwd)
-                                        .unwrap_or(path)
-                                        .display()
-                                        .to_string()
-                                })
-                                .collect();
+                            let list = names(&thread.cwd, &paths);
                             say(Event::Notice {
-                                message: format!("Restored {}.", list.join(", ")),
+                                message: format!("Restored {list}.{}", kept_note(&thread)),
                             });
                             let line = format!(
-                                "[The user undid your last file changes; these files are back to their earlier content: {}.]",
-                                list.join(", ")
+                                "[The user undid your last file changes; these files are back to their earlier content: {list}.]"
                             );
                             note = Some(match note.take() {
                                 Some(earlier) => format!("{earlier}\n{line}"),
@@ -510,4 +498,25 @@ impl Client for Channel {
         });
         async move { answer.await.ok().flatten() }
     }
+}
+
+/// Paths as the user knows them, comma-separated.
+fn names(cwd: &std::path::Path, paths: &[std::path::PathBuf]) -> String {
+    let shown: Vec<String> = paths
+        .iter()
+        .map(|path| path.strip_prefix(cwd).unwrap_or(path).display().to_string())
+        .collect();
+    shown.join(", ")
+}
+
+/// What the last undo left alone, as a sentence (empty when nothing).
+fn kept_note(thread: &Thread) -> String {
+    let kept = thread.kept_by_last_undo();
+    if kept.is_empty() {
+        return String::new();
+    }
+    format!(
+        " Kept {} (changed since Odin wrote it).",
+        names(&thread.cwd, &kept)
+    )
 }

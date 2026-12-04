@@ -571,6 +571,55 @@ async fn undo_restores_the_last_turn() {
     assert!(ctx.undo().unwrap().is_empty());
 }
 
+/// Undo never overwrites (or deletes) what someone wrote after the tool.
+#[tokio::test]
+async fn undo_keeps_files_that_changed_since_the_tool_wrote_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::new(dir.path().to_owned(), dir.path().join("spill"));
+    let run = |tool: Tool, input: serde_json::Value| {
+        let ctx = &ctx;
+        async move { tool.run(&input.to_string(), "c", ctx, None).await }
+    };
+    let file = |name: &str| dir.path().join(name);
+    std::fs::write(file("a.txt"), "one\n").unwrap();
+    std::fs::write(file("b.txt"), "one\n").unwrap();
+    ctx.begin_turn(1);
+    for name in ["a.txt", "b.txt"] {
+        run(Tool::Read, serde_json::json!({"path": name})).await;
+        run(
+            Tool::Edit,
+            serde_json::json!({"path": name, "old_string": "one", "new_string": "two"}),
+        )
+        .await;
+    }
+    run(
+        Tool::Write,
+        serde_json::json!({"path": "new.txt", "content": "x"}),
+    )
+    .await;
+    // The user edits one edited file and the new file.
+    std::fs::write(file("a.txt"), "mine\n").unwrap();
+    std::fs::write(file("new.txt"), "mine too\n").unwrap();
+    let restored = ctx.undo().unwrap();
+    // Paths come back resolved (macOS: /var is /private/var).
+    let names = |paths: &[std::path::PathBuf]| {
+        let mut names: Vec<String> = paths
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&restored), ["b.txt"]);
+    assert_eq!(std::fs::read_to_string(file("a.txt")).unwrap(), "mine\n");
+    assert_eq!(
+        std::fs::read_to_string(file("new.txt")).unwrap(),
+        "mine too\n"
+    );
+    assert_eq!(std::fs::read_to_string(file("b.txt")).unwrap(), "one\n");
+    assert_eq!(names(&ctx.kept_by_last_undo()), ["a.txt", "new.txt"]);
+}
+
 #[tokio::test]
 async fn a_protected_folder_made_in_the_sandbox_is_blocked_or_reported() {
     if !sandbox_available() {

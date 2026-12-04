@@ -58,6 +58,7 @@ pub(crate) async fn edit(input: EditInput, ctx: &Context) -> Output {
     if let Err(error) = tokio::fs::write(&path, &updated).await {
         return Output::error(format!("Cannot write {}: {error}", input.path));
     }
+    ctx.wrote(&path);
     ctx.remember(&path);
     if loose {
         return Output::ok(format!(
