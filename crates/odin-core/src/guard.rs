@@ -122,6 +122,11 @@ impl Rule {
         if tool != Tool::Bash
             && let Some(written) = pattern.as_deref()
         {
+            if written.starts_with('!') {
+                return Err(format!(
+                    "rule `{text}`: `!` carve-outs are not supported; narrow the deny rule"
+                ));
+            }
             if let Some(rest) = written.strip_prefix("./") {
                 if rest.is_empty() {
                     return Err(format!("rule `{text}`: nothing after `./`"));
@@ -666,6 +671,12 @@ mod tests {
             assert!(matches!(check(path), Decision::Ask(_)), "{path}");
         }
         assert!(Rule::parse("edit(./)").is_err());
+    }
+
+    #[test]
+    fn negated_path_patterns_are_refused() {
+        assert!(Rule::parse("read(!sample.env)").is_err());
+        assert!(Rule::parse("bash(! grep -q x f)").is_ok());
     }
 
     #[cfg(unix)]
