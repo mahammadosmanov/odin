@@ -104,7 +104,8 @@ impl Hooks {
     ///
     /// With `trust_new` false (a project's hooks, which come from the
     /// repository), a file never seen before is not trusted on first use
-    /// either: it stays off until `retrust`.
+    /// either: it stays off until `retrust`. The warnings name the flag that
+    /// passes `retrust` for that kind of file.
     pub fn load_trusted(
         path: &Path,
         trust: &Path,
@@ -130,13 +131,18 @@ impl Hooks {
             None if !trust_new && !retrust => Ok((
                 Self::default(),
                 Some(format!(
-                    "{key} has hooks from this repository; they are off. Check them, then run with --hooks-retrust."
+                    "{key} has hooks from this repository; they are off. Check them, then run with --project-hooks-retrust."
                 )),
             )),
             Some(_) if !retrust => Ok((
                 Self::default(),
                 Some(format!(
-                    "{key} changed since you trusted it; its hooks are off. Check it, then run with --hooks-retrust."
+                    "{key} changed since you trusted it; its hooks are off. Check it, then run with {}.",
+                    if trust_new {
+                        "--hooks-retrust"
+                    } else {
+                        "--project-hooks-retrust"
+                    }
                 )),
             )),
             _ => {
@@ -699,7 +705,9 @@ mod trust_tests {
         let one = r#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "true"}]}]}}"#;
         std::fs::write(&file, one).unwrap();
         let (hooks, warning) = Hooks::load_trusted(&file, &trust, false, false).unwrap();
-        assert!(hooks.is_empty() && warning.unwrap().contains("from this repository"));
+        let warning = warning.unwrap();
+        assert!(hooks.is_empty() && warning.contains("from this repository"));
+        assert!(warning.contains("--project-hooks-retrust"), "{warning}");
         assert!(!trust.exists(), "nothing recorded without the user");
         let (hooks, _) = Hooks::load_trusted(&file, &trust, true, false).unwrap();
         assert!(!hooks.is_empty());

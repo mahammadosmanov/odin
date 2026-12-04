@@ -265,9 +265,12 @@ struct Common {
     /// ~/.config/odin/mcp.json when it exists.
     #[arg(long, value_name = "FILE")]
     mcp: Option<PathBuf>,
-    /// Trust the current hooks.json again (after it changed and you checked it).
+    /// Trust your own hooks.json again (after it changed and you checked it).
     #[arg(long)]
     hooks_retrust: bool,
+    /// Trust this repository's .odin/hooks.json (after you checked it).
+    #[arg(long)]
+    project_hooks_retrust: bool,
     /// Trust the current tool lists of all MCP servers again (after a
     /// server changed its tools and you checked them).
     #[arg(long)]
@@ -500,7 +503,8 @@ impl Common {
             parse(&self.deny)?,
         );
         guard.sandbox = sandbox;
-        let (hooks, warnings) = load_hooks(&thread.cwd, self.hooks_retrust)?;
+        let (hooks, warnings) =
+            load_hooks(&thread.cwd, self.hooks_retrust, self.project_hooks_retrust)?;
         for warning in warnings {
             eprintln!("odin: {warning}");
         }
@@ -890,18 +894,24 @@ async fn exec(args: ExecArgs) -> Result<ExitCode, String> {
 
 /// The user's hooks (`~/.config/odin/hooks.json`, trusted on first use)
 /// and the project's (`.odin/hooks.json` in `cwd`, which comes from the
-/// repository: never trusted until `--hooks-retrust`). Both are pinned by
+/// repository: never trusted until `--project-hooks-retrust`, so re-trusting
+/// your own file does not also trust a repository's). Both are pinned by
 /// SHA-256 in `hook-trust.json`; the agent cannot write `.odin` (protected).
 fn load_hooks(
     cwd: &std::path::Path,
     retrust: bool,
+    retrust_project: bool,
 ) -> Result<(odin_core::hooks::Hooks, Vec<String>), String> {
     use odin_core::hooks::Hooks;
     let trust = data_dir().join("hook-trust.json");
     let user = odin_core::session::config_dir().join("hooks.json");
     let (hooks, user_warning) = Hooks::load_trusted(&user, &trust, retrust, true)?;
-    let (project, project_warning) =
-        Hooks::load_trusted(&cwd.join(".odin/hooks.json"), &trust, retrust, false)?;
+    let (project, project_warning) = Hooks::load_trusted(
+        &cwd.join(".odin/hooks.json"),
+        &trust,
+        retrust_project,
+        false,
+    )?;
     let warnings = [user_warning, project_warning]
         .into_iter()
         .flatten()

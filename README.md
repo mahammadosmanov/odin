@@ -206,7 +206,8 @@ runs it only when the tool call fits, checking each part of a compound
 command; on non-tool events a handler with `if` never runs. A project's
 `.odin/hooks.json` runs after your own hooks, but only once you trust it:
 it comes from the repository, so it is off (with a warning) until you
-check it and run with `--hooks-retrust`, and off again after any change.
+check it and run with `--project-hooks-retrust`, and off again after any
+change. (`--hooks-retrust` covers only your own file.)
 The agent cannot write `.odin`. A PreToolUse hook may answer
 `"permissionDecision": "defer"` in headless runs (`odin exec`) when the turn
 has one tool call: the run ends with stop `tool_deferred` and a notice naming

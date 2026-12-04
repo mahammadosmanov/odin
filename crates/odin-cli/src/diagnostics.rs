@@ -192,7 +192,7 @@ pub(crate) async fn doctor(common: Common) -> Result<ExitCode, String> {
     };
     check(
         "hooks",
-        crate::load_hooks(&cwd, false).and_then(|(_, warnings)| match warnings.is_empty() {
+        crate::load_hooks(&cwd, false, false).and_then(|(_, warnings)| match warnings.is_empty() {
             true => Ok("loaded".to_owned()),
             false => Err(warnings.join("; ")),
         }),
