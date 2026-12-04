@@ -827,10 +827,23 @@ fn acp_loads_a_logged_session() {
     let work = tempfile::tempdir().unwrap();
     let data = tempfile::tempdir().unwrap();
     let cwd = work.path().canonicalize().unwrap();
-    let start = || {
+    for args in [
+        &["init", "-q"][..],
+        &["commit", "-q", "--allow-empty", "-m", "start"][..],
+    ] {
+        let done = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-C"])
+            .arg(&cwd)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(done.success(), "git {args:?}");
+    }
+    let start = |extra: &[&str]| {
         let mut child = odin()
             .args(["acp", "--provider", "anthropic", "--base-url", &url])
             .args(["--mode", "full", "--sandbox", "off"])
+            .args(extra)
             .env("ANTHROPIC_API_KEY", "fake-key")
             .env("XDG_DATA_HOME", data.path())
             .stdin(std::process::Stdio::piped())
@@ -864,7 +877,7 @@ fn acp_loads_a_logged_session() {
         }
     };
     let prompt = |session: &serde_json::Value, text: &str| serde_json::json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]});
-    let (mut child, mut stdin, mut lines) = start();
+    let (mut child, mut stdin, mut lines) = start(&[]);
     let (_, new) = ask(
         &mut stdin,
         &mut lines,
@@ -883,7 +896,8 @@ fn acp_loads_a_logged_session() {
     drop(stdin);
     assert!(child.wait().unwrap().success());
 
-    let (mut child, mut stdin, mut lines) = start();
+    // Loading reopens the logged folder, also under `--worktree`.
+    let (mut child, mut stdin, mut lines) = start(&["--worktree"]);
     let (_, init) = ask(
         &mut stdin,
         &mut lines,
@@ -917,6 +931,10 @@ fn acp_loads_a_logged_session() {
         load(&session, &cwd),
     );
     assert_eq!(loaded["result"], serde_json::json!({}), "{loaded}");
+    assert!(
+        !data.path().join("odin/worktrees").exists(),
+        "no unused worktree"
+    );
     let kinds: Vec<&str> = replay
         .iter()
         .map(|u| u["sessionUpdate"].as_str().unwrap())

@@ -191,7 +191,9 @@ async fn bridge(common: Common, out: Out) {
                             common.cd = Some(PathBuf::from(params["cwd"].as_str().unwrap_or_default()));
                             common.extra_mcp = mcp_servers(&params["mcpServers"]);
                             common.resume = Some(session_id.clone());
-                            (common.continue_last, common.fork) = (false, false);
+                            // The log has its own folder: no new worktree for it.
+                            (common.continue_last, common.fork, common.worktree) =
+                                (false, false, false);
                             let wanted = common.cd.as_deref().and_then(|dir| dir.canonicalize().ok());
                             match common.setup().await {
                                 // The log's folder is what the tools use.
