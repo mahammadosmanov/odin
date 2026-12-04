@@ -73,6 +73,8 @@ pub struct Rule {
     reason: Option<String>,
     /// Written as `./path`: matches only there, never deeper.
     anchored: bool,
+    /// Written as `/path`: Claude Code reads it from the project folder.
+    rooted: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -116,15 +118,31 @@ impl Rule {
             .ok_or_else(|| format!("rule `{text}`: unknown tool `{name}`"))?;
         // Decided on the pattern as written: `./*` is not "any path".
         let mut pattern = pattern.filter(|pattern| !pattern.is_empty() && pattern != "*");
-        let mut anchored = false;
+        let (mut anchored, mut rooted) = (false, false);
         if tool != Tool::Bash
-            && let Some(rest) = pattern.as_deref().and_then(|p| p.strip_prefix("./"))
+            && let Some(written) = pattern.as_deref()
         {
-            if rest.is_empty() {
-                return Err(format!("rule `{text}`: nothing after `./`"));
+            if let Some(rest) = written.strip_prefix("./") {
+                if rest.is_empty() {
+                    return Err(format!("rule `{text}`: nothing after `./`"));
+                }
+                anchored = true;
+                pattern = Some(rest.to_owned());
+            } else if let Some(rest) = written.strip_prefix("~/") {
+                if rest.is_empty() {
+                    return Err(format!("rule `{text}`: nothing after `~/`"));
+                }
+                let home = std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .ok_or_else(|| format!("rule `{text}`: `~/` needs HOME"))?;
+                let home = globset::escape(home.to_string_lossy().trim_end_matches('/'));
+                pattern = Some(format!("{home}/{rest}"));
+            } else if written.starts_with("//") {
+                // Claude Code's form for a filesystem path.
+                pattern = Some(written[1..].to_owned());
+            } else {
+                rooted = written.starts_with('/');
             }
-            anchored = true;
-            pattern = Some(rest.to_owned());
         }
         let pattern = match pattern {
             None => Pattern::Any,
@@ -143,6 +161,7 @@ impl Rule {
             pattern,
             reason,
             anchored,
+            rooted,
         })
     }
 
@@ -198,6 +217,11 @@ impl Rule {
         };
         if self.anchored {
             return false;
+        }
+        // Odin reads `/path` from the filesystem root; a deny rule also
+        // takes Claude Code's reading, so a copied rule is not silent.
+        if self.rooted && glob.is_match(Path::new("/").join(relative)) {
+            return true;
         }
         let pattern = glob.glob().glob();
         let mut parts = relative.components();
@@ -268,6 +292,7 @@ impl Guard {
             pattern: Pattern::Exact(exact),
             reason: None,
             anchored: false,
+            rooted: false,
         });
     }
 
@@ -641,6 +666,29 @@ mod tests {
             assert!(matches!(check(path), Decision::Ask(_)), "{path}");
         }
         assert!(Rule::parse("edit(./)").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn claude_code_path_anchors() {
+        let denied = |rule: &str, path: &str| {
+            let g = guard(Mode::Full, &[], &[rule]);
+            matches!(g.check(Tool::Read, &input("path", path)), Decision::Deny(_))
+        };
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let rc = home.join(".odin-test-rc");
+        assert!(denied("read(~/.odin-test-rc)", rc.to_str().unwrap()));
+        assert!(!denied("read(~/.odin-test-rc)", ".odin-test-rc"));
+        assert!(Rule::parse("read(~/)").is_err());
+        assert!(denied("read(//nowhere/**)", "/nowhere/x"));
+        assert!(!denied("read(//nowhere/**)", "nowhere/x"));
+        assert!(denied("read(/secrets/**)", "secrets/x"));
+        assert!(denied("read(/secrets/**)", "/secrets/x"));
+        assert!(!denied("read(/secrets/**)", "a/secrets/x"));
+        // An allow rule keeps one reading.
+        let g = guard(Mode::Ask, &["edit(/secrets/**)"], &[]);
+        let edit = g.check(Tool::Edit, &input("path", "secrets/x"));
+        assert!(matches!(edit, Decision::Ask(_)));
     }
 
     #[cfg(unix)]
