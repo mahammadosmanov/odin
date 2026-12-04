@@ -313,7 +313,9 @@ is a bare name (`.env`, `*.pem`) or one folder with `/**` (`secrets/**`)
 matches at any depth; write `./.env` for the top-level file only. `~/path`
 is under your home folder and `//path` (or `/path`) is a filesystem path; a
 deny `/path` also matches under the working directory. Shell commands are
-matched only by `bash` rules. A `bash` deny rule also looks past leading
+matched only by `bash` rules. MCP tools take name rules without `(...)`:
+`mcp__server`, `mcp__server__tool`, or `mcp__server__get_*`; a deny rule may
+also use `*` for the server. A `bash` deny rule also looks past leading
 assignments, shell keywords, and wrappers such as `timeout`, but it matches
 command text and is not a security boundary: `/bin/rm`, `bash -c`, or a
 quoted `"rm"` get past `bash(rm *)`; the sandbox is the boundary. `odin check bash

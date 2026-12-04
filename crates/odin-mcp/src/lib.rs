@@ -61,6 +61,8 @@ pub struct McpTool {
     pub read_only: bool,
     /// The server's tool list changed since it was trusted: always ask.
     pub changed: bool,
+    /// The configured name of its server.
+    pub server_name: String,
     server: usize,
     tool: String,
 }
@@ -202,6 +204,7 @@ pub async fn start(
                                 .unwrap_or(false),
                         changed,
                         name: full,
+                        server_name: name.clone(),
                         server: index,
                         tool: tool.name.into_owned(),
                     });

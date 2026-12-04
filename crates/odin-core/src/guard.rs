@@ -62,11 +62,12 @@ pub enum Decision {
     Deny(String),
 }
 
-/// One `tool(pattern)` rule.
+/// One `tool(pattern)` rule, or an MCP tool name rule (`mcp__server__*`).
 #[derive(Debug, Clone)]
 pub struct Rule {
     text: String,
-    tool: Tool,
+    /// `None`: the pattern is over MCP tool names.
+    tool: Option<Tool>,
     pattern: Pattern,
     /// Text after the rule (`bash(npm *): use pnpm instead`), shown to the
     /// model when a deny rule blocks it (Codex rule justifications).
@@ -102,6 +103,9 @@ impl Rule {
             ),
             None => (text, None),
         };
+        if text.starts_with("mcp__") {
+            return Self::mcp(text, reason);
+        }
         let (name, pattern) = match text.split_once('(') {
             Some((name, rest)) => {
                 let pattern = rest
@@ -172,7 +176,7 @@ impl Rule {
         };
         Ok(Self {
             text: text.to_owned(),
-            tool,
+            tool: Some(tool),
             pattern,
             reason,
             anchored,
@@ -180,8 +184,60 @@ impl Rule {
         })
     }
 
+    /// `mcp__server`, `mcp__server__tool`, or a name with `*` (Claude Code
+    /// permission docs, "MCP" and "Tool name wildcards").
+    fn mcp(text: &str, reason: Option<String>) -> Result<Self, String> {
+        if text.contains(['(', ')']) {
+            return Err(format!("rule `{text}`: MCP rules take no `(...)`"));
+        }
+        let pattern = if text.contains('*') {
+            Pattern::Glob(
+                globset::Glob::new(text)
+                    .map_err(|error| format!("rule `{text}`: {error}"))?
+                    .compile_matcher(),
+            )
+        } else {
+            Pattern::Exact(text.to_owned())
+        };
+        Ok(Self {
+            text: text.to_owned(),
+            tool: None,
+            pattern,
+            reason,
+            anchored: false,
+            rooted: false,
+        })
+    }
+
+    /// As a deny rule: a name without `*` also covers everything under it.
+    fn denies_mcp(&self, name: &str) -> bool {
+        match (&self.tool, &self.pattern) {
+            (None, Pattern::Glob(glob)) => glob.is_match(name),
+            (None, Pattern::Exact(rule)) => name
+                .strip_prefix(rule.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with("__")),
+            _ => false,
+        }
+    }
+
+    /// As an allow rule it must name the server literally: `mcp__*` and the
+    /// like approve nothing.
+    fn allows_mcp(&self, name: &str, server: &str) -> bool {
+        let server = format!("mcp__{server}");
+        match (&self.tool, &self.pattern) {
+            (None, Pattern::Glob(glob)) => {
+                self.text.starts_with(&format!("{server}__")) && glob.is_match(name)
+            }
+            (None, Pattern::Exact(rule)) => {
+                // `mcp__a__b` is tool `b` of `a`, never all of a server `a__b`.
+                rule == name || (*rule == server && !server[5..].contains("__"))
+            }
+            _ => false,
+        }
+    }
+
     fn matches(&self, tool: Tool, subject: &Subject) -> bool {
-        if tool != self.tool {
+        if self.tool != Some(tool) {
             return false;
         }
         match (&self.pattern, subject) {
@@ -231,7 +287,8 @@ impl Rule {
                 relative: Some(relative),
                 ..
             } => {
-                self.matches(tool, subject) || (tool == self.tool && self.matches_deeper(relative))
+                self.matches(tool, subject)
+                    || (self.tool == Some(tool) && self.matches_deeper(relative))
             }
             _ => self.matches(tool, subject),
         }
@@ -268,6 +325,13 @@ impl Rule {
         } else {
             false
         }
+    }
+}
+
+fn blocked_by(rule: &Rule) -> String {
+    match &rule.reason {
+        Some(reason) => format!("blocked by deny rule `{}`: {reason}", rule.text),
+        None => format!("blocked by deny rule `{}`", rule.text),
     }
 }
 
@@ -317,7 +381,7 @@ impl Guard {
         };
         self.allow.push(Rule {
             text: format!("{}({exact})", tool.name()),
-            tool,
+            tool: Some(tool),
             pattern: Pattern::Exact(exact),
             reason: None,
             anchored: false,
@@ -361,6 +425,39 @@ impl Guard {
         }
     }
 
+    /// The decision for one call of an MCP tool. `approved`: the user
+    /// allowed it for this session. `changed`: its definition is not the
+    /// trusted one, so no allow rule covers it.
+    pub fn check_mcp(
+        &self,
+        name: &str,
+        server: &str,
+        read_only: bool,
+        changed: bool,
+        approved: bool,
+    ) -> Decision {
+        if let Some(rule) = self.deny.iter().find(|rule| rule.denies_mcp(name)) {
+            return Decision::Deny(blocked_by(rule));
+        }
+        match self.mode {
+            Mode::ReadOnly if read_only => Decision::Allow,
+            Mode::ReadOnly => {
+                Decision::Deny("read-only mode allows only tools that only read".into())
+            }
+            _ if changed => {
+                Decision::Ask("its MCP server changed its tools since you trusted it".into())
+            }
+            Mode::Full => Decision::Allow,
+            _ if read_only
+                || approved
+                || self.allow.iter().any(|rule| rule.allows_mcp(name, server)) =>
+            {
+                Decision::Allow
+            }
+            _ => Decision::Ask("calls a tool of an MCP server".into()),
+        }
+    }
+
     /// The decision for one call of `tool` with its raw JSON input.
     pub fn check(&self, tool: Tool, input: &str) -> Decision {
         // A patch is judged file by file, as edit (or write for new files);
@@ -386,10 +483,7 @@ impl Guard {
         }
         let subject = self.subject(tool, input);
         if let Some(rule) = self.denying(tool, input, &subject) {
-            return Decision::Deny(match &rule.reason {
-                Some(reason) => format!("blocked by deny rule `{}`: {reason}", rule.text),
-                None => format!("blocked by deny rule `{}`", rule.text),
-            });
+            return Decision::Deny(blocked_by(rule));
         }
         if self.mode == Mode::ReadOnly && !tool.read_only() {
             return Decision::Deny("read-only mode allows only read, grep, and glob".into());
@@ -617,6 +711,9 @@ pub(crate) fn rule_fits(rule: &str, tool_name: &str, input: &str, workspace: &Pa
     let Ok(rule) = Rule::parse(rule) else {
         return true;
     };
+    if tool_name.starts_with("mcp__") {
+        return rule.denies_mcp(tool_name);
+    }
     let Some(tool) = Tool::from_name(&tool_name.to_lowercase()) else {
         return false;
     };
@@ -833,6 +930,55 @@ mod tests {
         }
         assert!(allowed("bash(ls*)", "lsof"));
         assert!(!allowed("bash(* --help *)", "npm --help"));
+    }
+
+    #[test]
+    fn mcp_rules_match_tool_names() {
+        let decide = |mode, allow: &[&str], deny: &[&str], name: &str, server: &str| {
+            guard(mode, allow, deny).check_mcp(name, server, false, false, false)
+        };
+        for rule in [
+            "mcp__gh",
+            "mcp__gh__*",
+            "mcp__gh__delete",
+            "mcp__*",
+            "mcp__*__delete",
+        ] {
+            let d = decide(Mode::Full, &[], &[rule], "mcp__gh__delete", "gh");
+            assert!(matches!(d, Decision::Deny(_)), "deny {rule}");
+        }
+        for rule in ["mcp__g", "mcp__gh__del", "mcp__other__*", "bash"] {
+            let d = decide(Mode::Full, &[], &[rule], "mcp__gh__delete", "gh");
+            assert_eq!(d, Decision::Allow, "deny {rule}");
+        }
+        let d = decide(Mode::Full, &[], &["mcp__a"], "mcp__a__b__t", "a__b");
+        assert!(matches!(d, Decision::Deny(_)));
+        for rule in ["mcp__gh", "mcp__gh__*", "mcp__gh__delete", "mcp__gh__del*"] {
+            let d = decide(Mode::Ask, &[rule], &[], "mcp__gh__delete", "gh");
+            assert_eq!(d, Decision::Allow, "allow {rule}");
+        }
+        for rule in ["mcp__*", "mcp__g*__delete", "mcp__gh*", "mcp__other"] {
+            let d = decide(Mode::Ask, &[rule], &[], "mcp__gh__delete", "gh");
+            assert!(matches!(d, Decision::Ask(_)), "allow {rule}");
+        }
+        for rule in ["mcp__a", "mcp__a__b", "mcp__a__*"] {
+            let d = decide(Mode::Ask, &[rule], &[], "mcp__a__b__t", "a__b");
+            assert!(matches!(d, Decision::Ask(_)), "allow {rule}");
+        }
+        // No allow rule covers a changed tool; read-only mode stays.
+        let g = guard(Mode::Ask, &["mcp__gh"], &[]);
+        let changed = g.check_mcp("mcp__gh__x", "gh", false, true, true);
+        assert!(matches!(changed, Decision::Ask(_)));
+        let g = guard(Mode::ReadOnly, &["mcp__gh"], &[]);
+        let write = g.check_mcp("mcp__gh__x", "gh", false, false, false);
+        assert!(matches!(write, Decision::Deny(_)));
+        assert!(Rule::parse("mcp__gh__x(a)").is_err());
+        let reasoned = Rule::parse("mcp__gh: use the CLI").unwrap();
+        assert!(reasoned.denies_mcp("mcp__gh__x"));
+        let work = Path::new("/work");
+        assert!(rule_fits("mcp__echo__*", "mcp__echo__echo", "{}", work));
+        assert!(!rule_fits("mcp__other__*", "mcp__echo__echo", "{}", work));
+        assert!(!rule_fits("Bash", "mcp__echo__echo", "{}", work));
     }
 
     #[test]
