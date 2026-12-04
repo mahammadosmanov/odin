@@ -95,7 +95,7 @@ impl Rule {
     pub fn parse(text: &str) -> Result<Self, String> {
         let text = text.trim();
         // A reason follows the rule after `:` (after the closing `)`, if any).
-        let end = text.rfind(')').map_or(0, |at| at + 1);
+        let end = rule_end(text);
         let (text, reason) = match text[end..].split_once(':') {
             Some((_, reason)) => (
                 text[..end + text[end..].find(':').unwrap_or(0)].trim(),
@@ -603,6 +603,36 @@ impl Guard {
     }
 }
 
+/// Where the `(pattern)` of a rule ends, 0 when it has none: at the `)` that
+/// matches the first `(`, so a reason may hold parentheses; at the last `)`
+/// when a quoted parenthesis upsets the count.
+fn rule_end(text: &str) -> usize {
+    let last = || text.rfind(')').map_or(0, |at| at + 1);
+    let Some(open) = text.find('(') else {
+        return last();
+    };
+    if text[..open].contains(':') {
+        return 0;
+    }
+    let mut depth = 0usize;
+    for (at, c) in text.char_indices().skip_while(|(at, _)| *at < open) {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => continue,
+        }
+        if depth == 0 {
+            let rest = text[at + 1..].trim_start();
+            return if rest.is_empty() || rest.starts_with(':') {
+                at + 1
+            } else {
+                last()
+            };
+        }
+    }
+    last()
+}
+
 /// A command without leading assignments, control-flow words, and the
 /// wrappers Claude Code strips before matching (permission docs, "Wrappers").
 /// ponytail: works on words, is not a shell parser; the sandbox is the
@@ -979,6 +1009,29 @@ mod tests {
         assert!(rule_fits("mcp__echo__*", "mcp__echo__echo", "{}", work));
         assert!(!rule_fits("mcp__other__*", "mcp__echo__echo", "{}", work));
         assert!(!rule_fits("Bash", "mcp__echo__echo", "{}", work));
+    }
+
+    #[test]
+    fn a_reason_may_hold_parentheses() {
+        for (rule, command, reason) in [
+            (
+                "bash(npm *): use pnpm (faster)",
+                "npm i",
+                "use pnpm (faster)",
+            ),
+            ("bash(echo (a) *): no", "echo (a) b", "no"),
+            ("bash(echo ) *) : why", "echo ) b", "why"),
+            ("bash: not here (see docs)", "ls", "not here (see docs)"),
+        ] {
+            let g = guard(Mode::Full, &[], &[rule]);
+            let Decision::Deny(why) = g.check(Tool::Bash, &input("command", command)) else {
+                panic!("{rule}");
+            };
+            assert!(why.ends_with(reason), "{rule}: {why}");
+        }
+        let g = guard(Mode::Full, &[], &["edit(Finance (2024)/**)"]);
+        let edit = g.check(Tool::Edit, &input("path", "Finance (2024)/a"));
+        assert!(matches!(edit, Decision::Deny(_)));
     }
 
     #[test]
