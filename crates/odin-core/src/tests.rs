@@ -2508,3 +2508,26 @@ async fn lifecycle_hook_events_get_the_documented_input_fields() {
         assert_eq!(keys, want, "{event}");
     }
 }
+
+#[tokio::test]
+async fn read_deny_rules_keep_files_out_of_search_results() {
+    let s = setup();
+    std::fs::write(s.cwd.join("secret.txt"), "needle-private").unwrap();
+    std::fs::write(s.cwd.join("open.txt"), "needle-public").unwrap();
+    let engine = engine(
+        vec![
+            calls(&[("c1", "grep", json!({"pattern": "needle"}))]),
+            Response::text("ok"),
+        ],
+        &s.cwd,
+        Mode::Ask,
+        &["read(secret.txt)"],
+    );
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    run(&engine, &mut thread, "go", &mut Recorder::default())
+        .await
+        .unwrap();
+    let results = results(&requests(&engine)[1]);
+    assert!(results[0].1.contains("needle-public"), "{results:?}");
+    assert!(!results[0].1.contains("needle-private"), "{results:?}");
+}

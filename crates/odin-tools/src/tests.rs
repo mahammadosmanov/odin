@@ -1166,3 +1166,26 @@ async fn a_command_with_a_nul_byte_is_an_error_not_a_panic() {
     let out = run(Tool::Bash, json!({"command": "echo a\u{0}b"}), &ctx).await;
     assert!(out.is_error, "{}", out.content);
 }
+
+#[tokio::test]
+async fn search_leaves_out_hidden_files() {
+    let (_dir, ctx) = setup();
+    std::fs::write(ctx.cwd.join("secret.txt"), "needle").unwrap();
+    std::fs::write(ctx.cwd.join("open.txt"), "needle").unwrap();
+    let secret = ctx.cwd.join("secret.txt");
+    let hidden = Hidden(std::sync::Arc::new(move |path: &std::path::Path| {
+        path == secret
+    }));
+    assert!(ctx.hidden.set(hidden).is_ok());
+    for (tool, input) in [
+        (Tool::Grep, serde_json::json!({"pattern": "needle"})),
+        (
+            Tool::Grep,
+            serde_json::json!({"pattern": "needle", "path": "secret.txt"}),
+        ),
+        (Tool::Glob, serde_json::json!({"pattern": "*.txt"})),
+    ] {
+        let output = run(tool, input, &ctx).await;
+        assert!(!output.content.contains("secret"), "{}", output.content);
+    }
+}

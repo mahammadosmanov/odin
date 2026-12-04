@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use serde::Deserialize;
 
-use crate::{Context, Output, display, is_binary, resolve_path, truncate_chars};
+use crate::{Context, Hidden, Output, display, is_binary, resolve_path, truncate_chars};
 
 const GREP_DEFAULT_RESULTS: usize = 200;
 const GLOB_RESULTS: usize = 200;
@@ -38,10 +38,11 @@ pub(crate) async fn grep(input: GrepInput, ctx: &Context) -> Output {
     let cwd = ctx.cwd.clone();
     let max = input.max_results.unwrap_or(GREP_DEFAULT_RESULTS).max(1);
     let hashline = ctx.hashline;
+    let hidden = ctx.hidden.get().cloned();
     let task = tokio::task::spawn_blocking(move || {
         let mut lines = Vec::new();
         let mut truncated = false;
-        'files: for path in walk(&root) {
+        'files: for path in walk(&root, hidden) {
             if let Some(filter) = &filter
                 && !filter.is_match(relative(&root, &path))
             {
@@ -107,8 +108,9 @@ pub(crate) async fn glob(input: GlobInput, ctx: &Context) -> Output {
     };
     let root = resolve_path(&ctx.cwd, input.path.as_deref().unwrap_or("."));
     let cwd = ctx.cwd.clone();
+    let hidden = ctx.hidden.get().cloned();
     let task = tokio::task::spawn_blocking(move || {
-        let mut found: Vec<(SystemTime, PathBuf)> = walk(&root)
+        let mut found: Vec<(SystemTime, PathBuf)> = walk(&root, hidden)
             .filter(|path| matcher.is_match(relative(&root, path)))
             .map(|path| {
                 let modified = std::fs::metadata(&path)
@@ -145,13 +147,14 @@ pub(crate) async fn glob(input: GlobInput, ctx: &Context) -> Output {
 }
 
 /// Files under `root` (or `root` itself if it is a file), sorted by name.
-fn walk(root: &Path) -> impl Iterator<Item = PathBuf> {
+fn walk(root: &Path, hidden: Option<Hidden>) -> impl Iterator<Item = PathBuf> {
     ignore::WalkBuilder::new(root)
         .sort_by_file_name(|a, b| a.cmp(b))
         .build()
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
         .map(ignore::DirEntry::into_path)
+        .filter(move |path| !hidden.as_ref().is_some_and(|hidden| (hidden.0)(path)))
 }
 
 fn relative<'a>(root: &Path, path: &'a Path) -> &'a Path {

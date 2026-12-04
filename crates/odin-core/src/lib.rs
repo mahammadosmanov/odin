@@ -438,6 +438,15 @@ impl Engine {
         format!("\n<mode>\nThe user set the approval mode to {text}\n</mode>")
     }
 
+    /// Keeps files that deny rules cover out of `grep` and `glob` results.
+    fn hide_denied(&self, tools: &odin_tools::Context) {
+        if tools.hidden.get().is_none()
+            && let Some(filter) = self.guard().search_filter()
+        {
+            let _ = tools.hidden.set(filter); // Deny rules never change.
+        }
+    }
+
     fn guard(&self) -> std::sync::MutexGuard<'_, Guard> {
         // The guard holds no invariant a panic could break.
         self.guard
@@ -556,6 +565,7 @@ impl Engine {
         let mut interrupt = std::pin::pin!(interrupt);
         thread.turns += 1;
         thread.tools.begin_turn(thread.turns);
+        self.hide_denied(&thread.tools);
         thread.turn_numbers.push(thread.turns);
         let turn_id = thread.turns.to_string();
         client.event(Event::TurnStarted {

@@ -69,12 +69,24 @@ pub struct Context {
     pub proxy_port: Option<u16>,
     /// `read` tags lines for `hashline_edit` (opt-in edit format).
     pub hashline: bool,
+    /// Files `grep` and `glob` leave out (the user's deny rules).
+    pub hidden: std::sync::OnceLock<Hidden>,
     seen: Mutex<HashMap<PathBuf, Stamp>>,
     /// File contents before write/edit changed them, per turn, for undo.
     journal: Mutex<Vec<Change>>,
     /// Files the last undo left alone because someone else changed them.
     kept: Mutex<Vec<PathBuf>>,
     turn: std::sync::atomic::AtomicU64,
+}
+
+/// Tells search which files not to show (by absolute path).
+#[derive(Clone)]
+pub struct Hidden(pub std::sync::Arc<dyn Fn(&Path) -> bool + Send + Sync>);
+
+impl std::fmt::Debug for Hidden {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("Hidden")
+    }
 }
 
 /// A file as it was before the first change in a turn (`None`: it did not
@@ -154,6 +166,7 @@ impl Context {
             skill_roots: Vec::new(),
             proxy_port: None,
             hashline: false,
+            hidden: Default::default(),
             seen: Mutex::default(),
             journal: Mutex::default(),
             kept: Mutex::default(),

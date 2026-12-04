@@ -281,7 +281,7 @@ impl Guard {
             };
         }
         let subject = self.subject(tool, input);
-        if let Some(rule) = self.deny.iter().find(|rule| rule.denies(tool, &subject)) {
+        if let Some(rule) = self.denying(tool, input, &subject) {
             return Decision::Deny(match &rule.reason {
                 Some(reason) => format!("blocked by deny rule `{}`: {reason}", rule.text),
                 None => format!("blocked by deny rule `{}`", rule.text),
@@ -325,6 +325,57 @@ impl Guard {
             _ if self.mode == Mode::AcceptEdits => Decision::Allow,
             _ => Decision::Ask("changes a file".into()),
         }
+    }
+
+    /// The deny rule that blocks this call. As in Claude Code's permission
+    /// docs, an `edit` rule covers every tool that changes files and a
+    /// `read` rule also covers searching and changing them; a path rule
+    /// applies to the path as asked for and as resolved.
+    fn denying(&self, tool: Tool, input: &str, subject: &Subject) -> Option<&Rule> {
+        let wider: &[Tool] = match tool {
+            Tool::Edit | Tool::Grep | Tool::Glob => &[Tool::Read],
+            Tool::Write | Tool::HashlineEdit => &[Tool::Edit, Tool::Read],
+            _ => &[],
+        };
+        let asked = match subject {
+            Subject::Path { .. } => serde_json::from_str::<serde_json::Value>(input)
+                .ok()
+                .and_then(|value| value["path"].as_str().map(|raw| self.workspace.join(raw)))
+                .map(|absolute| Subject::Path {
+                    relative: absolute
+                        .strip_prefix(&self.workspace)
+                        .ok()
+                        .map(Path::to_path_buf),
+                    absolute,
+                }),
+            _ => None,
+        };
+        self.deny.iter().find(|rule| {
+            std::iter::once(tool)
+                .chain(wider.iter().copied())
+                .any(|as_tool| {
+                    rule.denies(as_tool, subject)
+                        || asked
+                            .as_ref()
+                            .is_some_and(|path| rule.denies(as_tool, path))
+                })
+        })
+    }
+
+    /// Whether a deny rule keeps search results from showing this file
+    /// (an absolute path). `None` when there are no deny rules.
+    pub(crate) fn search_filter(&self) -> Option<odin_tools::Hidden> {
+        if self.deny.is_empty() {
+            return None;
+        }
+        let guard = self.clone();
+        Some(odin_tools::Hidden(std::sync::Arc::new(
+            move |path: &Path| {
+                let input = serde_json::json!({ "path": path }).to_string();
+                let subject = guard.subject(Tool::Read, &input);
+                guard.denying(Tool::Read, &input, &subject).is_some()
+            },
+        )))
     }
 
     fn subject(&self, tool: Tool, input: &str) -> Subject {
@@ -446,6 +497,77 @@ mod tests {
 
     fn input(field: &str, value: &str) -> String {
         serde_json::json!({ field: value }).to_string()
+    }
+
+    #[test]
+    fn deny_rules_cover_the_other_file_tools() {
+        let edits = guard(Mode::Full, &[], &["edit(secret)"]);
+        let reads = guard(Mode::Full, &[], &["read(secret)"]);
+        let path = input("path", "secret");
+        for tool in [Tool::Edit, Tool::Write, Tool::HashlineEdit] {
+            for g in [&edits, &reads] {
+                assert!(
+                    matches!(g.check(tool, &path), Decision::Deny(_)),
+                    "{tool:?}"
+                );
+            }
+        }
+        for tool in [Tool::Read, Tool::Grep, Tool::Glob] {
+            assert!(
+                matches!(reads.check(tool, &path), Decision::Deny(_)),
+                "{tool:?}"
+            );
+            assert_eq!(edits.check(tool, &path), Decision::Allow, "{tool:?}");
+        }
+        for verb in ["Add", "Update"] {
+            let body = if verb == "Add" { "+x" } else { "@@\n-a\n+b" };
+            let patch = format!("*** Begin Patch\n*** {verb} File: secret\n{body}\n*** End Patch");
+            let patch = serde_json::json!({ "input": patch }).to_string();
+            assert!(
+                matches!(edits.check(Tool::ApplyPatch, &patch), Decision::Deny(_)),
+                "{verb}"
+            );
+        }
+        // The narrow rules stay narrow, and allow rules are not widened.
+        let writes = guard(Mode::Full, &[], &["write(secret)"]);
+        assert!(matches!(
+            writes.check(Tool::Write, &path),
+            Decision::Deny(_)
+        ));
+        assert_eq!(writes.check(Tool::Edit, &path), Decision::Allow);
+        let allowed = guard(Mode::Ask, &["read(secret)"], &[]);
+        assert!(matches!(allowed.check(Tool::Edit, &path), Decision::Ask(_)));
+        // Hook `if` rules keep naming one tool.
+        assert!(!rule_fits(
+            "Read(secret)",
+            "edit",
+            &path,
+            Path::new("/work")
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deny_rules_see_a_link_and_its_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::write(root.join("secret"), "x").unwrap();
+        std::os::unix::fs::symlink("secret", root.join("link")).unwrap();
+        for rule in ["read(secret)", "read(link)"] {
+            let g = Guard::new(
+                root.clone(),
+                Mode::Full,
+                Vec::new(),
+                vec![Rule::parse(rule).unwrap()],
+            );
+            assert!(
+                matches!(
+                    g.check(Tool::Read, &input("path", "link")),
+                    Decision::Deny(_)
+                ),
+                "{rule}"
+            );
+        }
     }
 
     #[test]
