@@ -305,7 +305,11 @@ commands, and anything outside the directory need approval. `--allow` and
 `--deny` take rules such as `bash(cargo test*)` or `edit(src/**)` (a deny
 rule may end with `: reason`, for example `bash(npm *): use pnpm instead`;
 the model sees the reason); deny wins,
-and allow patterns never cover chained shell commands. `odin check bash
+and allow patterns never cover chained shell commands. A deny rule for
+`edit` also covers `write`, `hashline_edit`, and `apply_patch`. A deny rule
+for `read` covers all of these too, and `grep` and `glob`, which leave
+matching files out of their results. Shell commands are matched only by
+`bash` rules. `odin check bash
 "cargo test"` (or `edit PATH`, `read PATH`, ...) prints what the guard
 decides with your mode and rules. API key variables are
 removed from tool processes. Session logs are created mode 0600 in folders

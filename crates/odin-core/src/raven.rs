@@ -50,6 +50,7 @@ impl Engine {
         // Its own tool state: what a raven reads does not count as read by
         // the main agent (edits require a read first).
         let ctx = Context::new(thread.cwd.clone(), thread.tools.spill_dir.clone());
+        self.hide_denied(&ctx);
         let tools: Vec<ToolSpec> = TOOLS.iter().map(|tool| tool.spec()).collect();
         let agent = json!({"agent_id": call_id, "agent_type": NAME});
         let start = self
