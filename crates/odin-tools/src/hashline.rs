@@ -123,6 +123,7 @@ pub(crate) async fn run(input: Input, ctx: &Context) -> Output {
     if let Err(error) = tokio::fs::write(&path, &updated).await {
         return Output::error(format!("Cannot write {}: {error}", input.path));
     }
+    ctx.wrote(&path);
     ctx.remember(&path);
     Output::ok(format!(
         "Edited {} ({} change{}). Line numbers after the edit may differ; read again before more edits.",

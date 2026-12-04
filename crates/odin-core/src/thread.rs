@@ -239,6 +239,11 @@ impl Thread {
         self.tools.undo()
     }
 
+    /// Files the last undo or rewind left alone.
+    pub fn kept_by_last_undo(&self) -> Vec<PathBuf> {
+        self.tools.kept_by_last_undo()
+    }
+
     /// Runs the user's own shell command in the thread's directory, outside
     /// the sandbox (the user typed it), with secrets scrubbed as for tools.
     pub async fn shell(&self, command: &str, call_id: &str) -> Output {

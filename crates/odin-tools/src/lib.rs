@@ -72,6 +72,8 @@ pub struct Context {
     seen: Mutex<HashMap<PathBuf, Stamp>>,
     /// File contents before write/edit changed them, per turn, for undo.
     journal: Mutex<Vec<Change>>,
+    /// Files the last undo left alone because someone else changed them.
+    kept: Mutex<Vec<PathBuf>>,
     turn: std::sync::atomic::AtomicU64,
 }
 
@@ -82,6 +84,9 @@ struct Change {
     turn: u64,
     path: PathBuf,
     before: Option<Vec<u8>>,
+    /// The file as the tool left it, once a change succeeded (inner
+    /// `None`: deleted). Undo restores only over this.
+    after: Option<Option<Vec<u8>>>,
 }
 
 /// Files larger than this are not kept for undo.
@@ -151,6 +156,7 @@ impl Context {
             hashline: false,
             seen: Mutex::default(),
             journal: Mutex::default(),
+            kept: Mutex::default(),
             turn: Default::default(),
         }
     }
@@ -182,7 +188,33 @@ impl Context {
             turn,
             path: path.to_owned(),
             before,
+            after: None,
         });
+    }
+
+    /// Notes what a successful change left in `path`.
+    fn wrote(&self, path: &Path) {
+        let turn = self.turn.load(std::sync::atomic::Ordering::Relaxed);
+        let mut journal = self
+            .journal
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(change) = journal
+            .iter_mut()
+            .rev()
+            .find(|change| change.turn == turn && change.path == path)
+        {
+            change.after = Some(std::fs::read(path).ok());
+        }
+    }
+
+    /// Files the last [`Self::undo`] or [`Self::undo_since`] did not restore:
+    /// they no longer hold what the tool wrote, so someone changed them.
+    pub fn kept_by_last_undo(&self) -> Vec<PathBuf> {
+        self.kept
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
     }
 
     /// Restores the files that write and edit changed in the latest turn
@@ -197,7 +229,13 @@ impl Context {
             .map(|change| change.turn);
         match last {
             Some(turn) => self.undo_since(turn),
-            None => Ok(Vec::new()),
+            None => {
+                self.kept
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .clear();
+                Ok(Vec::new())
+            }
         }
     }
 
@@ -209,8 +247,20 @@ impl Context {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let mut restored = Vec::new();
+        let mut kept = Vec::new();
         while journal.last().is_some_and(|change| change.turn >= turn) {
             let change = journal.pop().expect("checked");
+            // Never overwrite what someone wrote after the tool did.
+            if change
+                .after
+                .as_ref()
+                .is_some_and(|after| *after != std::fs::read(&change.path).ok())
+            {
+                if !kept.contains(&change.path) {
+                    kept.push(change.path);
+                }
+                continue;
+            }
             match &change.before {
                 Some(bytes) => std::fs::write(&change.path, bytes)?,
                 None => match std::fs::remove_file(&change.path) {
@@ -227,6 +277,9 @@ impl Context {
             restored.push(change.path);
         }
         restored.reverse();
+        restored.retain(|path| !kept.contains(path));
+        restored.dedup();
+        *self.kept.lock().unwrap_or_else(|error| error.into_inner()) = kept;
         Ok(restored)
     }
 
@@ -789,6 +842,7 @@ async fn write(input: WriteInput, ctx: &Context) -> Output {
     if let Err(error) = tokio::fs::write(&path, &input.content).await {
         return Output::error(format!("Cannot write {}: {error}", input.path));
     }
+    ctx.wrote(&path);
     ctx.remember(&path);
     Output::ok(format!(
         "Wrote {} bytes to {}.",
