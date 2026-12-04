@@ -71,6 +71,8 @@ pub struct Rule {
     /// Text after the rule (`bash(npm *): use pnpm instead`), shown to the
     /// model when a deny rule blocks it (Codex rule justifications).
     reason: Option<String>,
+    /// Written as `./path`: matches only there, never deeper.
+    anchored: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -112,7 +114,19 @@ impl Rule {
         };
         let tool = Tool::from_name(&name.to_lowercase())
             .ok_or_else(|| format!("rule `{text}`: unknown tool `{name}`"))?;
-        let pattern = match pattern.filter(|pattern| !pattern.is_empty() && pattern != "*") {
+        // Decided on the pattern as written: `./*` is not "any path".
+        let mut pattern = pattern.filter(|pattern| !pattern.is_empty() && pattern != "*");
+        let mut anchored = false;
+        if tool != Tool::Bash
+            && let Some(rest) = pattern.as_deref().and_then(|p| p.strip_prefix("./"))
+        {
+            if rest.is_empty() {
+                return Err(format!("rule `{text}`: nothing after `./`"));
+            }
+            anchored = true;
+            pattern = Some(rest.to_owned());
+        }
+        let pattern = match pattern {
             None => Pattern::Any,
             Some(pattern) => Pattern::Glob(
                 globset::GlobBuilder::new(&pattern)
@@ -128,6 +142,7 @@ impl Rule {
             tool,
             pattern,
             reason,
+            anchored,
         })
     }
 
@@ -143,7 +158,7 @@ impl Rule {
             (Pattern::Glob(glob), Subject::Command(command)) => glob.is_match(command.trim()),
             (Pattern::Glob(glob), Subject::Path { relative, absolute }) => {
                 relative.as_deref().is_some_and(|path| glob.is_match(path))
-                    || glob.is_match(absolute)
+                    || (!self.anchored && glob.is_match(absolute))
             }
         }
     }
@@ -164,7 +179,41 @@ impl Rule {
                 .split(SHELL_OPERATORS)
                 .chain([command.as_str()])
                 .any(|part| self.matches(tool, &Subject::Command(part.to_owned()))),
+            Subject::Path {
+                relative: Some(relative),
+                ..
+            } => {
+                self.matches(tool, subject) || (tool == self.tool && self.matches_deeper(relative))
+            }
             _ => self.matches(tool, subject),
+        }
+    }
+
+    /// Claude Code's depth for deny rules (permission docs): a bare name
+    /// matches at any depth, as in gitignore, and so does `dir/**` with one
+    /// directory; every other pattern matches only where it is written.
+    fn matches_deeper(&self, relative: &Path) -> bool {
+        let Pattern::Glob(glob) = &self.pattern else {
+            return false;
+        };
+        if self.anchored {
+            return false;
+        }
+        let pattern = glob.glob().glob();
+        let mut parts = relative.components();
+        if !pattern.contains('/') {
+            parts.any(|part| glob.is_match(part.as_os_str()))
+        } else if pattern
+            .strip_suffix("/**")
+            .is_some_and(|dir| !dir.contains('/') && dir != "**")
+        {
+            std::iter::from_fn(|| {
+                let rest = parts.as_path();
+                parts.next().map(|_| rest)
+            })
+            .any(|rest| glob.is_match(rest))
+        } else {
+            false
         }
     }
 }
@@ -218,6 +267,7 @@ impl Guard {
             tool,
             pattern: Pattern::Exact(exact),
             reason: None,
+            anchored: false,
         });
     }
 
@@ -544,6 +594,53 @@ mod tests {
             &path,
             Path::new("/work")
         ));
+    }
+
+    #[test]
+    fn deny_patterns_reach_any_depth() {
+        let denied = |rule: &str, path: &str| {
+            let g = guard(Mode::Full, &[], &[rule]);
+            matches!(g.check(Tool::Read, &input("path", path)), Decision::Deny(_))
+        };
+        for (rule, path) in [
+            ("read(.env)", ".env"),
+            ("read(.env)", "a/b/.env"),
+            ("read(*.pem)", "keys/x.pem"),
+            ("read(secrets)", "a/secrets/key"),
+            ("read(secrets/**)", "secrets/key"),
+            ("read(secrets/**)", "vendor/secrets/a/key"),
+            ("read(./.env)", ".env"),
+        ] {
+            assert!(denied(rule, path), "{rule} {path}");
+        }
+        for (rule, path) in [
+            ("read(.env)", "/elsewhere/.env"),
+            ("read(.env)", "a/.envrc"),
+            ("read(./.env)", "a/.env"),
+            ("read(src/lib/**)", "vendor/src/lib/x"),
+            ("read(secrets/*)", "vendor/secrets/key"),
+        ] {
+            assert!(!denied(rule, path), "{rule} {path}");
+        }
+        // Allow rules stay where they are written.
+        let g = guard(Mode::Ask, &["edit(src/**)", "edit(notes)"], &[]);
+        for path in ["vendor/src/x", "vendor/notes"] {
+            assert!(
+                matches!(g.check(Tool::Edit, &input("path", path)), Decision::Ask(_)),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn dot_slash_rules_stay_in_the_workspace_top() {
+        let g = guard(Mode::Ask, &["edit(./*)"], &[]);
+        let check = |path| g.check(Tool::Edit, &input("path", path));
+        assert_eq!(check("a.rs"), Decision::Allow);
+        for path in ["sub/a.rs", "/tmp/x", ".git/config/x"] {
+            assert!(matches!(check(path), Decision::Ask(_)), "{path}");
+        }
+        assert!(Rule::parse("edit(./)").is_err());
     }
 
     #[cfg(unix)]
