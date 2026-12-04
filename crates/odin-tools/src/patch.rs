@@ -245,6 +245,11 @@ fn apply_sections(text: &str, sections: &[Section], path: &str) -> Result<String
     Ok(out)
 }
 
+/// Both names lead to one existing file.
+fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Applies the patch: every file is computed first, so a bad section
 /// changes nothing. Changes go to the undo journal like write and edit.
 pub(crate) async fn run(input: &str, ctx: &Context) -> Output {
@@ -290,18 +295,35 @@ pub(crate) async fn run(input: &str, ctx: &Context) -> Output {
                     Ok(updated) => updated,
                     Err(error) => return Output::error(error),
                 };
-                match move_to {
-                    Some(to) => {
-                        writes.push((resolve_path(&ctx.cwd, to), Some(updated)));
+                let target = move_to.as_ref().map(|to| (to, resolve_path(&ctx.cwd, to)));
+                match target {
+                    Some((to, target)) if !same_file(&target, &full) => {
+                        // A move replaces nothing, as Add File does not.
+                        if target.symlink_metadata().is_ok() {
+                            return Output::error(format!(
+                                "{to} already exists; delete it first or choose another name."
+                            ));
+                        }
+                        writes.push((target, Some(updated)));
                         writes.push((full, None));
                         done.push(format!("moved {path} to {to}"));
                     }
-                    None => {
+                    _ => {
                         writes.push((full, Some(updated)));
                         done.push(format!("updated {path}"));
                     }
                 }
             }
+        }
+    }
+    // Each change is computed from the file as it is now, so a second one
+    // for the same file would silently discard the first.
+    for (index, (path, _)) in writes.iter().enumerate() {
+        if writes[..index].iter().any(|(earlier, _)| earlier == path) {
+            return Output::error(format!(
+                "The patch changes {} twice; put all its changes in one section.",
+                display(&ctx.cwd, path)
+            ));
         }
     }
     for (path, content) in &writes {
@@ -371,6 +393,38 @@ mod tests {
         let restored = ctx.undo().unwrap();
         assert_eq!(restored.len(), 5);
         assert!(dir.path().join("old.txt").exists() && dir.path().join("mv.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn a_move_never_overwrites_or_deletes_by_accident() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Context::new(dir.path().to_owned(), dir.path().join("spill"));
+        std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        std::fs::write(dir.path().join("b.txt"), "precious\n").unwrap();
+        let patch = |to: &str| {
+            input(&format!(
+                "*** Begin Patch\n*** Update File: a.txt\n*** Move to: {to}\n@@\n-one\n+two\n*** End Patch"
+            ))
+        };
+        // Onto another file: refused, nothing changes.
+        let out = run(&patch("b.txt"), &ctx).await;
+        assert!(out.is_error, "{}", out.content);
+        let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+        assert_eq!(
+            (read("a.txt"), read("b.txt")),
+            ("one\n".into(), "precious\n".into())
+        );
+        // The same file twice in one patch: refused.
+        let twice = input(
+            "*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+x\n*** Update File: a.txt\n@@\n-one\n+y\n*** End Patch",
+        );
+        let out = run(&twice, &ctx).await;
+        assert!(out.is_error, "{}", out.content);
+        assert_eq!(read("a.txt"), "one\n");
+        // Onto itself: an ordinary update, not a delete.
+        let out = run(&patch("./a.txt"), &ctx).await;
+        assert!(!out.is_error, "{}", out.content);
+        assert_eq!(read("a.txt"), "two\n");
     }
 
     #[tokio::test]
