@@ -53,6 +53,7 @@ target/release/odin --provider ollama --model <model>
   each other. Uncommitted changes are not copied; the worktree stays for
   review. `odin worktrees` lists them (clean or with uncommitted changes);
   `odin worktrees --prune` removes the clean ones and keeps their branches.
+  A worktree with ignored files or a detached HEAD is kept.
 - `odin run recipe.json --param name=value` runs a recipe: `{"prompt":
   "Update {{crate}}.", "params": {"crate": null}, "check": "cargo test -q",
   "retries": 2}`. `{{name}}` takes the parameter (a `null` default makes it

@@ -57,6 +57,8 @@ pub(crate) fn create(cwd: &std::path::Path) -> Result<PathBuf, String> {
 /// directory. A worktree with changes is never removed: `git worktree
 /// remove` without `--force` refuses it, and Odin checks first (lesson:
 /// never delete uncommitted work without a warning, notes `ui_ux_patterns.md`).
+/// Git does remove, without a word, ignored files and the commits of a
+/// detached HEAD (seen with git 2.54.0, 2026-12-04), so those are kept too.
 pub(crate) fn list(prune: bool) -> Result<ExitCode, String> {
     let git = |dir: &std::path::Path, args: &[&str]| -> Option<String> {
         let output = std::process::Command::new("git")
@@ -84,18 +86,23 @@ pub(crate) fn list(prune: bool) -> Result<ExitCode, String> {
     }
     for dir in dirs {
         let (Some(status), Some(branch)) = (
-            git(&dir, &["status", "--porcelain"]),
+            git(&dir, &["status", "--porcelain", "--ignored"]),
             git(&dir, &["branch", "--show-current"]),
         ) else {
             println!("{}  (not a git worktree any more)", dir.display());
             continue;
         };
-        let state = if status.is_empty() {
+        let ignored = status.lines().all(|line| line.starts_with("!!"));
+        let state = if branch.is_empty() {
+            "detached HEAD (its commits may be on no branch)"
+        } else if status.is_empty() {
             "clean"
+        } else if ignored {
+            "has ignored files"
         } else {
             "has uncommitted changes"
         };
-        if prune && status.is_empty() {
+        if prune && state == "clean" {
             // Remove it from the main checkout: a worktree cannot remove itself.
             let common = git(
                 &dir,
@@ -112,6 +119,7 @@ pub(crate) fn list(prune: bool) -> Result<ExitCode, String> {
                 continue;
             }
         }
+        let branch = if branch.is_empty() { "-" } else { &branch };
         println!("{}  {branch}  {state}", dir.display());
     }
     Ok(ExitCode::SUCCESS)
