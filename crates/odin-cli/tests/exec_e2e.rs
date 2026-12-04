@@ -1287,7 +1287,30 @@ fn worktree_runs_keep_the_checkout_untouched() {
     assert!(worktrees(false).contains("has uncommitted changes"));
     assert!(worktrees(true).contains("has uncommitted changes"));
     assert!(std::path::Path::new(worktree).join("made.txt").exists());
-    std::fs::remove_file(std::path::Path::new(worktree).join("made.txt")).unwrap();
+    // Git would silently delete ignored files and a detached HEAD's commits.
+    let inside = |args: &[&str]| {
+        let status = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-C"])
+            .arg(worktree)
+            .args(args)
+            .output()
+            .unwrap()
+            .status;
+        assert!(status.success(), "git {args:?}");
+    };
+    std::fs::rename(
+        std::path::Path::new(worktree).join("made.txt"),
+        std::path::Path::new(worktree).join("local.env"),
+    )
+    .unwrap();
+    std::fs::write(repo.path().join(".git/info/exclude"), "local.env\n").unwrap();
+    assert!(worktrees(true).contains("has ignored files"));
+    std::fs::remove_file(std::path::Path::new(worktree).join("local.env")).unwrap();
+    inside(&["checkout", "-q", "--detach"]);
+    inside(&["commit", "-q", "--allow-empty", "-m", "only here"]);
+    assert!(worktrees(true).contains("detached HEAD"));
+    assert!(std::path::Path::new(worktree).exists());
+    inside(&["checkout", "-q", "-"]);
     assert!(worktrees(true).contains("removed (branch odin/"));
     let branches = Command::new("git")
         .arg("-C")
