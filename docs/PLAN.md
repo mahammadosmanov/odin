@@ -1,11 +1,13 @@
 # Odin — build plan
 
-Status (2026-12-03): M0 and M1 done. M2–M7 built and tested against the
-scripted provider and fake servers; CI passes on macOS and Ubuntu. Not done:
-anything that needs real model calls (M1 first run, M3 baseline, Q8; the owner
-is not spending on API keys for now), the owner's daily-use check (M2), Zed or
-Toad driving `odin acp` (M6, needs a download), and the optional items (OTel,
-M8).
+Status (2026-12-12): M0 and M1 done. M2–M7 built and tested against the
+scripted provider and fake servers; CI passes on macOS and Ubuntu. Since
+2026-12-03 a security audit fixed data-loss and permission-rule bugs (pull
+requests 15 and 19–35; details in the M4 and M5 rows). Not done: anything that
+needs real model calls (M1 first run, M3 baseline, Q8; the owner is not
+spending on API keys for now, and no local model is downloaded), the owner's
+daily-use check (M2), Zed or Toad driving `odin acp` (M6, needs a download),
+and the optional items (OTel, M8).
 
 This is the canonical plan. It says what Odin is, which ideas it takes from
 which harness, how it is built, and in which order. Agents read it before any
