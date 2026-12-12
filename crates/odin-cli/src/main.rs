@@ -281,6 +281,10 @@ struct Common {
     /// Deny rule; deny always wins. Repeatable.
     #[arg(long = "deny", value_name = "RULE")]
     deny: Vec<String>,
+    /// Ask rule: a matching call always needs your approval, whatever the
+    /// mode or the allow rules say (`odin exec` refuses it). Repeatable.
+    #[arg(long = "ask", value_name = "RULE")]
+    ask: Vec<String>,
     /// Continue a session: its id or the path of its log file. Without a
     /// value: pick from a numbered list of recent sessions.
     #[arg(long, conflicts_with = "continue_last", num_args = 0..=1, default_missing_value = "")]
@@ -501,7 +505,8 @@ impl Common {
             mode,
             parse(&self.allow)?,
             parse(&self.deny)?,
-        );
+        )
+        .with_ask(parse(&self.ask)?);
         guard.sandbox = sandbox;
         let (hooks, warnings) =
             load_hooks(&thread.cwd, self.hooks_retrust, self.project_hooks_retrust)?;
@@ -564,6 +569,7 @@ impl Common {
 struct Settings {
     allow: Vec<String>,
     deny: Vec<String>,
+    ask: Vec<String>,
     allow_domains: Vec<String>,
     status_line: Option<StatusLine>,
 }
@@ -603,6 +609,7 @@ impl Settings {
     fn apply(self, common: &mut Common) {
         common.allow.extend(self.allow);
         common.deny.extend(self.deny);
+        common.ask.extend(self.ask);
         common.allow_domain.extend(self.allow_domains);
         common.status_line = self.status_line;
     }

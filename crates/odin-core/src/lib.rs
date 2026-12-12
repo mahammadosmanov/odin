@@ -384,6 +384,21 @@ impl Engine {
         }
     }
 
+    /// A reason this call needs a person whatever a hook said: ask rules,
+    /// wide `rm`, credential stores.
+    fn forced_ask(
+        &self,
+        tool: Runner,
+        mcp_tool: Option<&odin_mcp::McpTool>,
+        input: &str,
+    ) -> Option<String> {
+        match (tool, mcp_tool) {
+            (Runner::Tool(builtin), _) => self.guard().always_asks(builtin, input),
+            (Runner::Mcp, Some(mcp_tool)) => self.guard().mcp_asks(&mcp_tool.name),
+            _ => None,
+        }
+    }
+
     fn mcp_decision(&self, tool: &odin_mcp::McpTool) -> Decision {
         let approved = self
             .mcp_allowed
