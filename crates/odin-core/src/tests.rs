@@ -1721,6 +1721,56 @@ async fn hooks_cannot_answer_the_questions_that_always_ask() {
     }
 }
 
+/// The same for an MCP tool that an ask rule names, even one that only
+/// reads: a hook's "allow" does not run it without the user.
+#[tokio::test]
+async fn hooks_cannot_answer_an_mcp_ask_rule() {
+    let s = setup();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../odin-mcp/tests/echo_server.py");
+    let config = s.cwd.join("mcp.json");
+    std::fs::write(
+        &config,
+        json!({"mcpServers": {"echo": {"command": "python3", "args": [script]}}}).to_string(),
+    )
+    .unwrap();
+    let started = odin_mcp::start(
+        &config,
+        &serde_json::Map::new(),
+        &s.cwd,
+        &s.cwd.join("trust.json"),
+        false,
+    )
+    .await
+    .unwrap();
+    let allow =
+        r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}"#;
+    let hooks: hooks::Hooks = serde_json::from_value(json!({"hooks": {
+        "PreToolUse": [{"matcher": ".*", "hooks": [{"type": "command",
+            "command": format!("cat >/dev/null; echo '{allow}'")}]}]
+    }}))
+    .unwrap();
+    let guard = Guard::new(s.cwd.clone(), Mode::Full, Vec::new(), Vec::new())
+        .with_ask(vec![Rule::parse("mcp__echo").unwrap()]);
+    let engine = Engine::new(
+        Provider::Scripted(Scripted::new(vec![
+            calls(&[("c1", "mcp__echo__echo", json!({"text": "hi"}))]),
+            Response::text("done"),
+        ])),
+        guard,
+    )
+    .with_mcp(started.mcp)
+    .with_hooks(hooks);
+    let mut thread = Thread::new(s.cwd.clone(), "test", None).unwrap();
+    let mut client = Recorder::default(); // Denies.
+    run(&engine, &mut thread, "go", &mut client).await.unwrap();
+    assert_eq!(client.approvals.len(), 1, "the user was asked");
+    let results = results(&requests(&engine)[1]);
+    assert!(
+        results[0].2 && results[0].1.contains("did not allow"),
+        "{results:?}"
+    );
+}
+
 #[tokio::test]
 async fn subagent_hooks_brief_a_raven_and_can_send_it_back() {
     let s = setup();
