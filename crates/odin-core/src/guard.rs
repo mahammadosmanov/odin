@@ -425,6 +425,11 @@ impl Guard {
         }
     }
 
+    /// Whether a deny rule names this MCP tool, so the model need not see it.
+    pub(crate) fn hides_mcp(&self, name: &str) -> bool {
+        self.deny.iter().any(|rule| rule.denies_mcp(name))
+    }
+
     /// The decision for one call of an MCP tool. `approved`: the user
     /// allowed it for this session. `changed`: its definition is not the
     /// trusted one, so no allow rule covers it.
