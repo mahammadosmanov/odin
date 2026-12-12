@@ -287,6 +287,12 @@ every streamed event to FILE as JSON lines (mode 0600; headers, which carry
 API keys, are never written). It holds your conversation, so delete it when
 done.
 
+Tracing: `ODIN_OTEL_FILE=FILE` appends one OpenTelemetry span per line to FILE
+(OTLP JSON, the file exporter format; mode 0600; no network). Spans: one
+`invoke_agent` per turn, one `chat` per model call, one `execute_tool` per tool
+run. They hold names, token counts, and errors, never prompts, tool input or
+output, or paths. The GenAI span conventions are still in "Development" status.
+
 Images: `@shot.png` (also .jpg, .jpeg, .gif, .webp; up to 7.5 MB, which is
 10 MB as base64) attaches the image to your message. Anthropic and
 `openai-responses` models get images; other providers are told an image was

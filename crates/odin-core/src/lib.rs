@@ -12,6 +12,7 @@ mod context;
 pub mod guard;
 pub mod hooks;
 mod mimir;
+mod otel;
 mod question;
 mod run;
 use run::Runner;
@@ -190,6 +191,8 @@ pub struct Engine {
     raven_provider: Option<Provider>,
     /// Try the provider's own compaction before the handoff summary.
     server_compact: bool,
+    /// The running turn's trace, when `ODIN_OTEL_FILE` is set.
+    trace: Mutex<Option<Arc<otel::Turn>>>,
 }
 
 impl Engine {
@@ -219,7 +222,15 @@ impl Engine {
             oracle: None,
             raven_provider: None,
             server_compact: false,
+            trace: Mutex::new(None),
         }
+    }
+
+    fn trace(&self) -> Option<Arc<otel::Turn>> {
+        self.trace
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Sets the model that `/mimir` consults.
@@ -587,6 +598,10 @@ impl Engine {
         client.event(Event::TurnStarted {
             turn_id: turn_id.clone(),
         });
+        *self
+            .trace
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = otel::Turn::begin();
         let mut usage = Usage::default();
         let result = self
             .rounds(thread, input, client, &mut interrupt, &turn_id, &mut usage)
@@ -626,6 +641,28 @@ impl Engine {
             }
         };
         let logged = thread.finish_turn(stop.clone(), usage);
+        let ended = self
+            .trace
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(turn) = ended {
+            turn.finish(
+                &[
+                    ("gen_ai.operation.name", otel::Attr::Str("invoke_agent")),
+                    ("gen_ai.agent.name", otel::Attr::Str("odin")),
+                    (
+                        "gen_ai.usage.input_tokens",
+                        otel::Attr::Int(usage.input_tokens),
+                    ),
+                    (
+                        "gen_ai.usage.output_tokens",
+                        otel::Attr::Int(usage.output_tokens),
+                    ),
+                ],
+                (stop == StopReason::Error).then_some("error"),
+            );
+        }
         client.event(Event::TurnCompleted {
             turn_id,
             stop: stop.clone(),
@@ -790,11 +827,43 @@ impl Engine {
                 open: None,
             };
             let mut on_event = |event| stream.on(event);
+            let started = otel::now();
             let result = tokio::select! {
                 result = self.provider.stream(&request, &mut on_event) => Some(result),
                 () = &mut *interrupt => None,
             };
             stream.close();
+            if let Some(turn) = self.trace() {
+                let family = self.provider.family();
+                let model = self.provider.model();
+                let (used, error) = match &result {
+                    Some(Ok(response)) => (response.usage, None),
+                    Some(Err(_)) => (Usage::default(), Some("error")),
+                    None => (Usage::default(), Some("interrupted")),
+                };
+                turn.child(
+                    &format!("chat {model}"),
+                    otel::Kind::Client,
+                    started,
+                    &[
+                        ("gen_ai.operation.name", otel::Attr::Str("chat")),
+                        (
+                            "gen_ai.provider.name",
+                            otel::Attr::Str(otel::provider_name(family)),
+                        ),
+                        ("gen_ai.request.model", otel::Attr::Str(model)),
+                        (
+                            "gen_ai.usage.input_tokens",
+                            otel::Attr::Int(used.input_tokens),
+                        ),
+                        (
+                            "gen_ai.usage.output_tokens",
+                            otel::Attr::Int(used.output_tokens),
+                        ),
+                    ],
+                    error,
+                );
+            }
             // An interrupted response is dropped whole: a partial message
             // could hold blocks the provider would reject on replay.
             let Some(result) = result else {
