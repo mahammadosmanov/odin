@@ -287,8 +287,15 @@ impl Engine {
     /// Adds the tools of connected MCP servers. Call before the first turn:
     /// the tool list is part of the cached prompt prefix.
     pub fn with_mcp(mut self, mcp: Arc<odin_mcp::Mcp>) -> Self {
-        self.tool_specs
-            .extend(mcp.tools().iter().map(|tool| tool.spec.clone()));
+        // A tool a deny rule names is not offered (Claude Code removes it
+        // from the model's context too); a call of it is still refused.
+        let guard = self.guard().clone();
+        self.tool_specs.extend(
+            mcp.tools()
+                .iter()
+                .filter(|tool| !guard.hides_mcp(&tool.name))
+                .map(|tool| tool.spec.clone()),
+        );
         self.tool_specs.sort_by(|a, b| a.name.cmp(&b.name));
         self.mcp = Some(mcp);
         self

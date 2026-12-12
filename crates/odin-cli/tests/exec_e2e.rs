@@ -581,6 +581,11 @@ fn mcp_deny_rules_block_calls_in_full_mode() {
         String::from_utf8_lossy(&output.stderr)
     );
     let bodies = bodies.lock().unwrap();
+    let first: serde_json::Value = serde_json::from_str(&bodies[0]).unwrap();
+    assert!(
+        !first["tools"].to_string().contains("mcp__echo__echo"),
+        "a denied tool is not offered"
+    );
     let second: serde_json::Value = serde_json::from_str(&bodies[1]).unwrap();
     // readOnlyHint lets it run without asking, even though exec cannot ask.
     let result = second["messages"][2]["content"][0]["content"].to_string();
