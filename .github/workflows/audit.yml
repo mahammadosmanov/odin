@@ -1,0 +1,19 @@
+name: audit
+# A new RustSec advisory can appear any day (serde_json, 2026-12-06) and then
+# fails the next unrelated pull request. A weekly run shows it sooner.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain (rust-version from Cargo.toml)
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal
+          rustup default 1.98.1
+      - run: cargo install cargo-audit --version 0.22.2 --locked && cargo audit
