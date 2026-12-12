@@ -1918,6 +1918,84 @@ fn request_log_has_bodies_and_events_but_no_key() {
 }
 
 #[test]
+fn otel_file_has_spans_but_no_content() {
+    let work = tempfile::tempdir().unwrap();
+    let spans = work.path().join("spans.jsonl");
+    let (url, _) = serve(vec![
+        message(
+            &[(
+                "tool",
+                serde_json::json!({"id": "toolu_1", "name": "bash", "input": {"command": "echo sk-secret-fixture"}}),
+            )],
+            "tool_use",
+        ),
+        message(&[("text", "Done sk-secret-answer.".into())], "end_turn"),
+    ]);
+    let output = odin()
+        .args([
+            "exec",
+            "--provider",
+            "anthropic",
+            "--base-url",
+            &url,
+            "--no-log",
+            "--mode",
+            "full",
+            "--sandbox",
+            "off",
+            "-C",
+        ])
+        .arg(work.path())
+        .arg("run it sk-secret-prompt")
+        .env("ANTHROPIC_API_KEY", "fake-key")
+        .env("ODIN_OTEL_FILE", &spans)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = std::fs::read_to_string(&spans).unwrap();
+    assert!(
+        !text.contains("sk-secret") && !text.contains("fake-key"),
+        "{text}"
+    );
+    let lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let spans: Vec<&serde_json::Value> = lines
+        .iter()
+        .map(|line| &line["resourceSpans"][0]["scopeSpans"][0]["spans"][0])
+        .collect();
+    let named = |prefix: &str| {
+        spans
+            .iter()
+            .filter(|span| span["name"].as_str().unwrap().starts_with(prefix))
+            .collect::<Vec<_>>()
+    };
+    let agent = named("invoke_agent");
+    assert_eq!(agent.len(), 1, "{text}");
+    assert_eq!(agent[0]["parentSpanId"], "");
+    assert_eq!(named("chat ").len(), 2, "{text}");
+    assert_eq!(named("chat ")[0]["kind"], 3);
+    let tools = named("execute_tool bash");
+    assert_eq!(tools.len(), 1, "{text}");
+    assert_eq!(tools[0]["parentSpanId"], agent[0]["spanId"]);
+    assert_eq!(tools[0]["traceId"], agent[0]["traceId"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(work.path().join("spans.jsonl"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
+#[test]
 fn recipes_fill_parameters_and_retry_until_the_check_passes() {
     let work = tempfile::tempdir().unwrap();
     let recipe = work.path().join("recipe.json");

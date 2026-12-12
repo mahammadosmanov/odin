@@ -386,7 +386,9 @@ impl Engine {
                 let ctx = Arc::clone(&thread.tools);
                 let progress = progress.clone();
                 let mcp = self.mcp.clone();
+                let trace = self.trace();
                 tasks.spawn(async move {
+                    let started = crate::otel::now();
                     let output = match (tool, mcp) {
                         (Runner::Tool(tool), _) => {
                             tool.run(&input, &id, &ctx, Some(&progress)).await
@@ -399,6 +401,20 @@ impl Engine {
                         // Never batched: a raven runs alone, above.
                         (Runner::Raven, _) => Output::error("A raven cannot run here."),
                     };
+                    if let Some(turn) = trace {
+                        use crate::otel::Attr;
+                        turn.child(
+                            &format!("execute_tool {name}"),
+                            crate::otel::Kind::Internal,
+                            started,
+                            &[
+                                ("gen_ai.operation.name", Attr::Str("execute_tool")),
+                                ("gen_ai.tool.name", Attr::Str(&name)),
+                                ("gen_ai.tool.call.id", Attr::Str(&id)),
+                            ],
+                            output.is_error.then_some("tool_error"),
+                        );
+                    }
                     (index, output)
                 });
             }
