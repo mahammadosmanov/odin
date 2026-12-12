@@ -304,7 +304,9 @@ Mode `ask`: reads inside the working directory run freely; edits, shell
 commands, and anything outside the directory need approval. `--allow` and
 `--deny` take rules such as `bash(cargo test*)` or `edit(src/**)` (a deny
 rule may end with `: reason`, for example `bash(npm *): use pnpm instead`;
-the model sees the reason); deny wins,
+the model sees the reason). `--ask RULE` (or `"ask"` in settings)
+makes a matching call always need your approval, whatever the mode, an allow
+rule, or a hook says; `odin exec` refuses it, since it cannot ask. Deny wins over both,
 and allow patterns never cover chained shell commands. A deny rule for
 `edit` also covers `write`, `hashline_edit`, and `apply_patch`. A deny rule
 for `read` covers all of these too, and `grep` and `glob`, which leave

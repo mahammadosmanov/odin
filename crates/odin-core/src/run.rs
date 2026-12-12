@@ -161,8 +161,7 @@ impl Engine {
             }
             // A hook's "allow" does not answer the questions that always ask.
             if matches!(decision, Decision::Allow)
-                && let Runner::Tool(builtin) = tool
-                && let Some(reason) = self.guard().always_asks(builtin, &input)
+                && let Some(reason) = self.forced_ask(tool, mcp_tool, &input)
             {
                 decision = Decision::Ask(reason);
             }
@@ -235,8 +234,7 @@ impl Engine {
                         // Judged after any rewrite: a hook may deny such a
                         // call, but not allow it for the user.
                         if matches!(decision, Decision::Allow)
-                            && let Runner::Tool(builtin) = tool
-                            && let Some(reason) = self.guard().always_asks(builtin, &input)
+                            && let Some(reason) = self.forced_ask(tool, mcp_tool, &input)
                         {
                             decision = Decision::Ask(reason);
                         }

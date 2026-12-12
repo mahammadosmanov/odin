@@ -23,7 +23,8 @@ pub(crate) fn check(args: CheckArgs) -> Result<ExitCode, String> {
     let parse = |rules: &[String]| -> Result<Vec<Rule>, String> {
         rules.iter().map(|rule| Rule::parse(rule)).collect()
     };
-    let mut guard = Guard::new(cwd, mode, parse(&common.allow)?, parse(&common.deny)?);
+    let mut guard = Guard::new(cwd, mode, parse(&common.allow)?, parse(&common.deny)?)
+        .with_ask(parse(&common.ask)?);
     guard.sandbox = common.sandbox()?;
     // `apply_patch` takes the patch text; the others a command or a path.
     let field = match tool {
@@ -175,8 +176,9 @@ pub(crate) async fn doctor(common: Common) -> Result<ExitCode, String> {
     check(
         "settings",
         Ok(format!(
-            "{} allow, {} deny, {} domains, status line {}",
+            "{} allow, {} ask, {} deny, {} domains, status line {}",
             common.allow.len(),
+            common.ask.len(),
             common.deny.len(),
             common.allow_domain.len(),
             if common.status_line.is_some() {

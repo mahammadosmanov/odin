@@ -357,6 +357,8 @@ pub struct Guard {
     workspace: PathBuf,
     allow: Vec<Rule>,
     deny: Vec<Rule>,
+    /// Calls that always need a person, whatever the mode or allow rules.
+    ask: Vec<Rule>,
 }
 
 impl Guard {
@@ -369,7 +371,16 @@ impl Guard {
             workspace,
             allow,
             deny,
+            ask: Vec::new(),
         }
+    }
+
+    /// Adds ask rules: a call they match always needs a person (Claude
+    /// Code's `ask` rules); deny rules still win, and a hook's "allow" or
+    /// a mode does not answer them.
+    pub fn with_ask(mut self, ask: Vec<Rule>) -> Self {
+        self.ask = ask;
+        self
     }
 
     /// Allows this exact action (same command, or same file) from now on.
@@ -395,13 +406,18 @@ impl Guard {
     pub fn always_asks(&self, tool: Tool, input: &str) -> Option<String> {
         if tool == Tool::ApplyPatch {
             let paths = odin_tools::patch_paths(input).ok()?;
-            return paths.into_iter().find_map(|(path, _)| {
+            return paths.into_iter().find_map(|(path, creates)| {
                 let input = serde_json::json!({ "path": path }).to_string();
-                let reason = self.always_asks(Tool::Edit, &input)?;
+                let as_tool = if creates { Tool::Write } else { Tool::Edit };
+                let reason = self.always_asks(as_tool, &input)?;
                 Some(format!("{path}: {reason}"))
             });
         }
-        match self.subject(tool, input) {
+        let subject = self.subject(tool, input);
+        if let Some(rule) = self.find_rule(&self.ask, tool, input, &subject) {
+            return Some(format!("matches ask rule `{}`", rule.text));
+        }
+        match subject {
             // Claude Code 2.1.330 makes `rm` aimed at the root, home, a
             // top-level folder or the working folder ask, and refuses it
             // where nobody can answer (notes `claude_code_and_codex.md`).
@@ -425,6 +441,13 @@ impl Guard {
         }
     }
 
+    /// Why this MCP tool always needs a person (an ask rule names it), as
+    /// `always_asks` does for built-in tools.
+    pub fn mcp_asks(&self, name: &str) -> Option<String> {
+        let rule = self.ask.iter().find(|rule| rule.denies_mcp(name))?;
+        Some(format!("matches ask rule `{}`", rule.text))
+    }
+
     /// Whether a deny rule names this MCP tool, so the model need not see it.
     pub(crate) fn hides_mcp(&self, name: &str) -> bool {
         self.deny.iter().any(|rule| rule.denies_mcp(name))
@@ -444,11 +467,14 @@ impl Guard {
         if let Some(rule) = self.deny.iter().find(|rule| rule.denies_mcp(name)) {
             return Decision::Deny(blocked_by(rule));
         }
+        if self.mode == Mode::ReadOnly && !read_only {
+            return Decision::Deny("read-only mode allows only tools that only read".into());
+        }
+        if let Some(reason) = self.mcp_asks(name) {
+            return Decision::Ask(reason);
+        }
         match self.mode {
-            Mode::ReadOnly if read_only => Decision::Allow,
-            Mode::ReadOnly => {
-                Decision::Deny("read-only mode allows only tools that only read".into())
-            }
+            Mode::ReadOnly => Decision::Allow,
             _ if changed => {
                 Decision::Ask("its MCP server changed its tools since you trusted it".into())
             }
@@ -487,7 +513,7 @@ impl Guard {
             };
         }
         let subject = self.subject(tool, input);
-        if let Some(rule) = self.denying(tool, input, &subject) {
+        if let Some(rule) = self.find_rule(&self.deny, tool, input, &subject) {
             return Decision::Deny(blocked_by(rule));
         }
         if self.mode == Mode::ReadOnly && !tool.read_only() {
@@ -534,7 +560,13 @@ impl Guard {
     /// docs, an `edit` rule covers every tool that changes files and a
     /// `read` rule also covers searching and changing them; a path rule
     /// applies to the path as asked for and as resolved.
-    fn denying(&self, tool: Tool, input: &str, subject: &Subject) -> Option<&Rule> {
+    fn find_rule<'a>(
+        &self,
+        rules: &'a [Rule],
+        tool: Tool,
+        input: &str,
+        subject: &Subject,
+    ) -> Option<&'a Rule> {
         let wider: &[Tool] = match tool {
             Tool::Edit | Tool::Grep | Tool::Glob => &[Tool::Read],
             Tool::Write | Tool::HashlineEdit => &[Tool::Edit, Tool::Read],
@@ -553,7 +585,7 @@ impl Guard {
                 }),
             _ => None,
         };
-        self.deny.iter().find(|rule| {
+        rules.iter().find(|rule| {
             std::iter::once(tool)
                 .chain(wider.iter().copied())
                 .any(|as_tool| {
@@ -568,7 +600,7 @@ impl Guard {
     /// Whether a deny rule keeps search results from showing this file
     /// (an absolute path). `None` when there are no deny rules.
     pub(crate) fn search_filter(&self) -> Option<odin_tools::Hidden> {
-        if self.deny.is_empty() {
+        if self.deny.is_empty() && self.ask.is_empty() {
             return None;
         }
         let guard = self.clone();
@@ -576,7 +608,13 @@ impl Guard {
             move |path: &Path| {
                 let input = serde_json::json!({ "path": path }).to_string();
                 let subject = guard.subject(Tool::Read, &input);
-                guard.denying(Tool::Read, &input, &subject).is_some()
+                // Search cannot ask, so a file an ask rule covers stays out
+                // of its results too; `read` of it still asks.
+                [&guard.deny, &guard.ask].into_iter().any(|rules| {
+                    guard
+                        .find_rule(rules, Tool::Read, &input, &subject)
+                        .is_some()
+                })
             },
         )))
     }
@@ -1037,6 +1075,66 @@ mod tests {
         let g = guard(Mode::Full, &[], &["edit(Finance (2024)/**)"]);
         let edit = g.check(Tool::Edit, &input("path", "Finance (2024)/a"));
         assert!(matches!(edit, Decision::Deny(_)));
+    }
+
+    #[test]
+    fn ask_rules_beat_modes_and_allow_rules_but_not_deny_rules() {
+        let with = |mode, allow: &[&str], ask: &[&str], deny: &[&str]| {
+            let parse = |rules: &[&str]| rules.iter().map(|r| Rule::parse(r).unwrap()).collect();
+            guard(mode, allow, deny).with_ask(parse(ask))
+        };
+        let push = input("command", "FOO=1 git push origin");
+        for mode in [Mode::Full, Mode::AcceptEdits] {
+            let g = with(mode, &["bash(git push*)"], &["bash(git push *)"], &[]);
+            let decision = g.check(Tool::Bash, &push);
+            assert!(matches!(decision, Decision::Ask(_)), "{mode:?}");
+            // So a hook's "allow" does not answer it either.
+            assert!(g.always_asks(Tool::Bash, &push).is_some());
+        }
+        let g = with(Mode::Full, &[], &["bash(git push *)"], &["bash(git *)"]);
+        assert!(matches!(g.check(Tool::Bash, &push), Decision::Deny(_)));
+        let g = with(Mode::Full, &[], &["read(.env)", "mcp__gh"], &[]);
+        let env = g.check(Tool::Grep, &input("path", "a/.env"));
+        assert!(matches!(env, Decision::Ask(_)), "same tools as a deny rule");
+        assert!(matches!(
+            g.check(Tool::Read, &input("path", "a/.env")),
+            Decision::Ask(_)
+        ));
+        assert!(matches!(
+            g.check(Tool::Write, &input("path", ".env")),
+            Decision::Ask(_)
+        ));
+        assert!(matches!(
+            g.check_mcp("mcp__gh__x", "gh", false, false, false),
+            Decision::Ask(_)
+        ));
+        assert_eq!(
+            g.check_mcp("mcp__other__x", "other", false, false, false),
+            Decision::Allow
+        );
+        assert!(g.mcp_asks("mcp__gh__x").is_some() && g.mcp_asks("mcp__other__x").is_none());
+        // Read-only mode: a tool that reads still asks when a rule says so.
+        let ro = with(Mode::ReadOnly, &[], &["mcp__gh"], &[]);
+        assert!(matches!(
+            ro.check_mcp("mcp__gh__x", "gh", true, false, false),
+            Decision::Ask(_)
+        ));
+        assert!(matches!(
+            ro.check_mcp("mcp__gh__x", "gh", false, false, false),
+            Decision::Deny(_)
+        ));
+        // A patch that creates a file is judged as `write`.
+        let w = with(Mode::Full, &[], &["write(new.txt)"], &[]);
+        let patch = "*** Begin Patch\n*** Add File: new.txt\n+x\n*** End Patch";
+        let patch = serde_json::json!({ "input": patch }).to_string();
+        assert!(w.always_asks(Tool::ApplyPatch, &patch).is_some());
+        // Search leaves out a file an ask rule covers.
+        let hidden = with(Mode::Full, &[], &["read(notes.txt)"], &[])
+            .search_filter()
+            .unwrap();
+        assert!((hidden.0)(Path::new("/work/notes.txt")) && !(hidden.0)(Path::new("/work/a.txt")));
+        let plain = with(Mode::Full, &[], &[], &[]);
+        assert_eq!(plain.check(Tool::Bash, &push), Decision::Allow);
     }
 
     #[test]
