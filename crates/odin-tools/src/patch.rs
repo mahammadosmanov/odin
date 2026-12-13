@@ -97,6 +97,17 @@ fn parse(text: &str) -> Result<Vec<Action>, String> {
     while index < lines.len() {
         let line = lines[index];
         if line == "*** End Patch" {
+            // A second `*** Begin Patch` block would be dropped without a
+            // word: refuse it, so the model sends one patch with all files
+            // (found in the first real-model eval run, 2026-12-13).
+            if lines[index + 1..]
+                .iter()
+                .any(|rest| !rest.trim().is_empty())
+            {
+                return Err(
+                    "Text after the first `*** End Patch`. Put every file in one patch: one `*** Begin Patch`, then all `*** Update File`, `*** Add File`, and `*** Delete File` sections, then one `*** End Patch`.".into(),
+                );
+            }
             return Ok(actions);
         }
         if let Some(path) = line.strip_prefix("*** Add File: ") {
@@ -421,6 +432,18 @@ mod tests {
         let out = run(&twice, &ctx).await;
         assert!(out.is_error, "{}", out.content);
         assert_eq!(read("a.txt"), "one\n");
+        // Two blocks in one input: refused, not half applied.
+        let blocks = input(
+            "*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+x\n*** End Patch\n*** Begin Patch\n*** Add File: c.txt\n+c\n*** End Patch",
+        );
+        let out = run(&blocks, &ctx).await;
+        assert!(
+            out.is_error && out.content.contains("one patch"),
+            "{}",
+            out.content
+        );
+        assert_eq!(read("a.txt"), "one\n");
+        assert!(!dir.path().join("c.txt").exists());
         // Onto itself: an ordinary update, not a delete.
         let out = run(&patch("./a.txt"), &ctx).await;
         assert!(!out.is_error, "{}", out.content);
