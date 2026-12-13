@@ -478,7 +478,7 @@ the session logs: in 2 tasks the model wrote code as text and never called a too
 in `fix-fizzbuzz` it fixed one of two bugs and misread "Ran 0 tests" as success;
 2 tasks timed out at 300 s; in `rename-function` it sent two patch blocks and
 Odin applied only the first without a word (a harness bug, fixed the same day: a
-second block is now refused). An 8B local model is a weak baseline, not a
+second block is now refused). A system-prompt line saying that code in the answer changes no file did not help (the 2 text-only tasks failed the same way again, 2026-12-13); it was not kept. An 8B local model is a weak baseline, not a
 measure of the harness; one trial per task. Run the suite with a stronger model
 before drawing conclusions.
 
